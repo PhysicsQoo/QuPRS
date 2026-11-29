@@ -8,9 +8,10 @@ on:
       - 'rust/web/src/lib.rs'
       - 'rust/quprs/src/wmc.rs'
       - 'research/rawmocs_integration/wasm/**'
+      - 'scripts/web/**'
   workflow_dispatch:
 concurrency:
-  group: wasm-w3-${{ github.ref }}
+  group: wasm-w4-${{ github.ref }}
   cancel-in-progress: true
 permissions:
   contents: read
@@ -33,3 +34,85 @@ jobs:
           node web/tests/host.cjs
           node web/tests/solver-selector.cjs
           echo W3_SELECTOR_CONTRACT_PASS
+  official-site-e2e:
+    needs: selector-contract
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      QUPRS_SOLVER_PROVISION: external
+      QUPRS_WEB_SOURCE_REVISION: ${{ github.sha }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: PhysicsQoo/RaWMoCS
+          ref: 9e2d81587a5a07719512d2b1db1881acecdd86b9
+          path: provider
+          persist-credentials: false
+      - name: Verify official release and admitted comparison assets
+        run: |
+          set -euo pipefail
+          W="$RUNNER_TEMP/w4"
+          python3 research/rawmocs_integration/wasm/official_release.py provider "$W"
+          gh api repos/PhysicsQoo/QuPRS/actions/runs/46246772969 --jq '.head_sha + " " + .conclusion' | grep -Fx 'd0299694a50ddf811482481ad4b1daa27dbc3a3d success'
+          gh api repos/PhysicsQoo/QuPRS/actions/runs/46131469986 --jq '.head_sha + " " + .conclusion' | grep -Fx '2a510a7bba0d5af612c84fc2822cc29bcea45daa success'
+          gh api repos/PhysicsQoo/QuPRS/actions/artifacts/15258630253/zip > "$W/gpmc.zip"
+          gh api repos/PhysicsQoo/QuPRS/actions/runs/46239273621 --jq '.head_sha + " " + .conclusion' | grep -Fx '6898b833195620a082c468fa736450d127c2a872 success'
+          gh api repos/PhysicsQoo/QuPRS/actions/artifacts/15301755831/zip > "$W/phase-evidence.zip"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.100.1'
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust -> target
+          key: w4-browser-core
+          cache-workspace-crates: "false"
+          cache-on-failure: "true"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: w2-bindgen-0.2.100-rust-1.100.1-${{ runner.os }}-${{ runner.arch }}
+      - name: Build exact experiment QuPRS core only
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/core/web/pkg"
+          cargo test --locked --manifest-path rust/Cargo.toml -p quprs-web 2>&1 | tee "$RUNNER_TEMP/w4/evidence/native-adapter.log"
+          if ! command -v wasm-bindgen || [[ "$(wasm-bindgen --version)" != 'wasm-bindgen 0.2.100' ]]; then
+            cargo install wasm-bindgen-cli --locked --version 0.2.100 --force
+          fi
+          RUSTFLAGS='-C link-arg=--max-memory=536870912' cargo build --locked --manifest-path rust/Cargo.toml --release --target wasm32-unknown-unknown -p quprs-web
+          wasm-bindgen rust/target/wasm32-unknown-unknown/release/quprs_web.wasm --target web --out-dir "$RUNNER_TEMP/core/web/pkg"
+      - name: Assemble exact official binaries and sources
+        run: |
+          python3 scripts/web/test-build-provenance.py
+          python3 research/rawmocs_integration/wasm/stage_site.py "$RUNNER_TEMP/w4" "$RUNNER_TEMP/core" "$RUNNER_TEMP/site"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Bounded real browser E2E
+        env:
+          QUWEB_DIST: ${{ runner.temp }}/site
+          QUWEB_QA_OUT: ${{ runner.temp }}/w4/evidence
+          QUWEB_BASE_PATH: /QuPRS/playground/dev/
+          QUWEB_PLAYWRIGHT: ${{ runner.temp }}/qa/node_modules/playwright
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/qa" --no-save playwright@1.65.1
+          "$RUNNER_TEMP/qa/node_modules/.bin/playwright" install --with-deps chromium
+          node web/tests/solver-e2e.cjs 2>&1 | tee "$RUNNER_TEMP/w4/evidence/browser.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rawmocs-w4-experimental-evidence
+          path: ${{ runner.temp }}/w4/evidence/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: rawmocs-w4-tested-experiment-site
+          path: ${{ runner.temp }}/site/
+          if-no-files-found: error

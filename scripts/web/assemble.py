@@ -18,4 +18,8 @@ with tarfile.open(source) as src,tarfile.open(temp,'w:gz') as dst:
 source.write_bytes(temp.read_bytes());temp.unlink()
 d['sha256']['sources/gpmc-mpfr-browser-source.tar.gz']=hashlib.sha256(source.read_bytes()).hexdigest()
 p.write_text(json.dumps(d,indent=2)+'\n')
+# A current source tree with the release pin must have all companion assets.
+# Historical signed releases retain their original assembler and layout.
+import subprocess
+subprocess.run([sys.executable,"scripts/web/stage-rawmocs.py",str(counter),str(out)],check=True)
 shutil.rmtree(out/'tests',ignore_errors=True)

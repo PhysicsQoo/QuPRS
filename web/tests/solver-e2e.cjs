@@ -7,7 +7,7 @@ const digest=p=>crypto.createHash('sha256').update(fs.readFileSync(p)).digest('h
  const h=await open(),rows=[];
  try{
   const meta=JSON.parse(fs.readFileSync(path.join(dist,'build-provenance.json')));
-  assert.equal(meta.rawmocs_version,'0.5.0');assert.equal(meta.source_sha,process.env.GITHUB_SHA);
+  assert.equal(meta.rawmocs_version,'0.5.0');assert.equal(meta.source_sha,process.env.QUWEB_SOURCE_SHA||process.env.GITHUB_SHA);
   assert.equal(meta.phase_wasm_sha256,digest(path.join(dist,'engines/phase.wasm')));
   assert.equal(meta.core_wasm_sha256,digest(path.join(dist,'pkg/quprs_web_bg.wasm')));
   assert.equal(await h.page.locator('#solver').inputValue(),'gpmc');
@@ -55,6 +55,6 @@ const digest=p=>crypto.createHash('sha256').update(fs.readFileSync(p)).digest('h
   assert.equal(timeout.code,'TIMEOUT');assert(!timeout.report);
   const recovered=await h.run(request(q('t q[0];'),q(''),'wmc','rawmocs'),15000);
   assert.equal(recovered.report.actual_solver,'rawmocs');
-  console.log('W4_EXPERIMENTAL_BROWSER_E2E_PASS',rows.length);
+  console.log('W4_PRODUCTION_BROWSER_E2E_PASS',rows.length);
  }finally{fs.writeFileSync(path.join(out,'w4-browser.json'),JSON.stringify(rows,null,2));await h.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

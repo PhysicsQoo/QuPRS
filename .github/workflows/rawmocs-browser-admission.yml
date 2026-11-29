@@ -1,0 +1,15 @@
+name: QuPRS v0.18 integration browser admission
+# Temporary clean-branch validation only; normal PR/dev workflows take over.
+on:
+  push:
+    branches: [integration/v018-rawmocs-playground]
+    paths:
+      - 'web/**'
+      - 'scripts/web/**'
+      - '.github/workflows/browser-workbench.yml'
+      - '.github/workflows/rawmocs-browser-admission.yml'
+permissions:
+  contents: read
+jobs:
+  browser:
+    uses: ./.github/workflows/browser-workbench.yml

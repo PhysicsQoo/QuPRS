@@ -23,7 +23,7 @@ async function run(request,reply,immediate=false,missing=false){
    finish(stdout){calls.push(['gpmc',stdout]);return JSON.stringify({report:{solver_invoked:true}});}
    free(){freed=true;}
  }
- if(!missing)BrowserJob.prototype.finish_rawmocs=function(...args){calls.push(['rawmocs',...args]);return JSON.stringify({report:{solver_invoked:true,actual_solver:'rawmocs',solver_version:'0.5.0'}})};
+ if(!missing)BrowserJob.prototype.finish_rawmocs=function(...args){calls.push(['rawmocs',...args]);return JSON.stringify({report:{solver_invoked:true,actual_solver:'rawmocs',solver_version:'0.5.1'}})};
  const self={postMessage(message){sent.push(message);if(message.count_request)queueMicrotask(()=>self.onmessage({data:{count_result:reply}}))}};
  vm.runInNewContext(code,{self,BrowserJob,init:async()=>{},normalizeWorkerRequest,URL});
  await self.onmessage({data:{request}});assert(freed||sent.at(-1).error);

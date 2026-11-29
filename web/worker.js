@@ -29,7 +29,7 @@ self.onmessage=async({data})=>{
     :prepared.finish(result.stdout));
   if(finished.error)throw Error(finished.error);
   if(!finished.report?.solver_invoked)throw Error('Counter result not consumed');
-  if(engine==='rawmocs'&&(finished.report.actual_solver!=='rawmocs'||finished.report.solver_version!=='0.5.0'))throw Error('RaWMoCS replay identity mismatch');
+  if(engine==='rawmocs'&&(finished.report.actual_solver!=='rawmocs'||finished.report.solver_version!=='0.5.1'))throw Error('RaWMoCS replay identity mismatch');
   finished.report.requested_solver=engine;
   finished.report.actual_solver=engine;
   finished.report.engine_timing={load_ms:result.load_ms,solve_ms:result.elapsed_ms,heap_bytes:result.heap_bytes};

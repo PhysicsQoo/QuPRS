@@ -351,7 +351,7 @@ $('form').addEventListener('submit',async event=>{
     $('warning').textContent=[report.warning,explanation].filter(Boolean).join(' ');
     $('method').textContent='Method: '+String(report.method||request.mode)+' · Strategy: '+String(report.strategy||request.strategy);
     $('timing').textContent='Wall time: '+(last.wall_ms/1000).toFixed(3)+' s · '+
-      (report.solver_invoked?`Local ${report.actual_solver==='rawmocs'?'RaWMoCS v0.5.0':'GPMC'} weighted counter used`:`No weighted counter used (selected: ${request.solver})`);
+      (report.solver_invoked?`Local ${report.actual_solver==='rawmocs'?'RaWMoCS v0.5.1':'GPMC'} weighted counter used`:`No weighted counter used (selected: ${request.solver})`);
     $('download').disabled=false;
     $('results').scrollIntoView({block:'nearest',behavior:
       matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});

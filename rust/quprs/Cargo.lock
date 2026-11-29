@@ -1148,9 +1148,9 @@ dependencies = [
 
 [[package]]
 name = "rawmocs"
-version = "0.5.0"
+version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e8140609b54a1e968fba156407459b577bbe1337aa3a8ae2cd7f0fbfb95d38ea"
+checksum = "56cefca6ef80756ea591823c76da7da64703fefcc2e677465bed79529f5b3615"
 dependencies = [
  "num-rational",
  "num-traits",

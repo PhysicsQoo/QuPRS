@@ -289,7 +289,7 @@ impl BrowserJob {
             let mut value: Value = serde_json::from_str(&self.finish(&normalized)).map_err(|e| e.to_string())?;
             if let Some(report) = value.get_mut("report") {
                 report["actual_solver"] = json!("rawmocs");
-                report["solver_version"] = json!("0.5.0");
+                report["solver_version"] = json!("0.5.1");
                 report["solver_precision_digits"] = json!(30);
                 report["solver_sat"] = json!(stdout.lines().next() == Some("s SATISFIABLE"));
             }

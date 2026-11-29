@@ -7,7 +7,7 @@ const digest=p=>crypto.createHash('sha256').update(fs.readFileSync(p)).digest('h
  const h=await open(),rows=[];
  try{
   const meta=JSON.parse(fs.readFileSync(path.join(dist,'build-provenance.json')));
-  assert.equal(meta.rawmocs_version,'0.5.0');assert.equal(meta.source_sha,process.env.QUWEB_SOURCE_SHA||process.env.GITHUB_SHA);
+  assert.equal(meta.rawmocs_version,'0.5.1');assert.equal(meta.source_sha,process.env.QUWEB_SOURCE_SHA||process.env.GITHUB_SHA);
   assert.equal(meta.phase_wasm_sha256,digest(path.join(dist,'engines/phase.wasm')));
   assert.equal(meta.core_wasm_sha256,digest(path.join(dist,'pkg/quprs_web_bg.wasm')));
   assert.equal(await h.page.locator('#solver').inputValue(),'gpmc');
@@ -19,7 +19,7 @@ const digest=p=>crypto.createHash('sha256').update(fs.readFileSync(p)).digest('h
     const r=await h.run(request(a,b,'wmc',solver,strategy),15000);
     assert(!r.error,JSON.stringify({name,solver,r}));assert.equal(r.report.status,want);
     assert.equal(r.report.requested_solver,solver);assert.equal(r.report.actual_solver,solver);assert.equal(r.report.solver_invoked,true);
-    if(solver==='rawmocs')assert.equal(r.report.solver_version,'0.5.0');
+    if(solver==='rawmocs')assert.equal(r.report.solver_version,'0.5.1');
     pair.push(r.report);rows.push({name,solver,strategy,report:r.report});
    }
    for(const k of ['status','numerical_verdict','qubits','distance_kind'])assert.equal(pair[0][k],pair[1][k]);
@@ -47,10 +47,10 @@ const digest=p=>crypto.createHash('sha256').update(fs.readFileSync(p)).digest('h
   await page.waitForFunction(()=>document.querySelector('#state').textContent.includes('Imported case'));
   assert.equal(await page.locator('#solver').inputValue(),'rawmocs');assert(await page.locator('#download').isDisabled());
   // Deny only the official solver worker. Must fail rather than use GPMC.
-  await page.route('**/rawmocs-v0.5.0/worker.js*',r=>r.abort());
+  await page.route('**/rawmocs-v0.5.1/worker.js*',r=>r.abort());
   const failed=await h.run(request(q('t q[0];'),q(''),'wmc','rawmocs'),10000);
   assert(failed.error&&!failed.report,JSON.stringify(failed));
-  await page.unroute('**/rawmocs-v0.5.0/worker.js*');
+  await page.unroute('**/rawmocs-v0.5.1/worker.js*');
   const timeout=await h.run(request(q('t q[0];'),q(''),'wmc','rawmocs'),1);
   assert.equal(timeout.code,'TIMEOUT');assert(!timeout.report);
   const recovered=await h.run(request(q('t q[0];'),q(''),'wmc','rawmocs'),15000);

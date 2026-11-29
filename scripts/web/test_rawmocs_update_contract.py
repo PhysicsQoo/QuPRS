@@ -80,7 +80,7 @@ class UpdateContract(unittest.TestCase):
         downgrade=copy.deepcopy(self.old)
         downgrade["version"]="0.0.0"
         downgrade["assets"]={n.replace(self.old["version"],"0.0.0"):a
-                             for n,a in downgrade["assets"].items()}
+                             for n,a in downgrade["assets"].items() if n.replace(self.old["version"],"0.0.0") in release.names("0.0.0")}
         for candidate in (altered,downgrade):
             before=self.snapshot()
             with patch.object(release,"metadata",return_value=candidate),                  patch.object(release,"verify_downloads") as fetch:
@@ -88,6 +88,32 @@ class UpdateContract(unittest.TestCase):
                     release.refresh("latest")
                 fetch.assert_not_called()
             self.assertEqual(before,self.snapshot())
+
+    def test_wheel_manifest_and_review_bind_all_platforms(self):
+        p=self.old;v=p["version"]
+        if not release.wheel_names(v):
+            self.skipTest("pre-wheel release")
+        manifest={"schema":1,"version":v,"revision":p["revision"],"platforms":{}}
+        for platform in release.WHEEL_PLATFORMS:
+            names={"wheel":f"rawmocs-{v}-cp312-cp312-{platform}.whl",
+                   "source":f"rawmocs-{v}-{platform}-wheel-source.tar.gz"}
+            manifest["platforms"][platform]={k:{"name":n,"sha256":p["assets"][n]["sha256"]} for k,n in names.items()}
+        review={"status":"APPROVED_FOR_REDISTRIBUTION","version":v,"revision":p["revision"],
+                "scope":"native-wheel-corresponding-source-licenses-relink","review_reference":"test",
+                "assets":{n:p["assets"][n]["sha256"] for n in release.wheel_names(v)-{"wheel-review.json"}}}
+        release.wheel_contract(p,manifest,review)
+        broken=copy.deepcopy(manifest)
+        broken["platforms"].pop(release.WHEEL_PLATFORMS[0])
+        with self.assertRaisesRegex(ValueError,"wheel manifest identity"):
+            release.wheel_contract(p,broken,review)
+        broken=copy.deepcopy(review)
+        broken["assets"].pop("wheel-distribution.json")
+        with self.assertRaisesRegex(ValueError,"wheel review asset"):
+            release.wheel_contract(p,manifest,broken)
+        broken=copy.deepcopy(manifest)
+        broken["platforms"][release.WHEEL_PLATFORMS[0]]["source"]["sha256"]="0"*64
+        with self.assertRaisesRegex(ValueError,"wheel manifest asset"):
+            release.wheel_contract(p,broken,review)
 
     def test_bad_release_assets_fail_before_mutation(self):
         before=self.snapshot()

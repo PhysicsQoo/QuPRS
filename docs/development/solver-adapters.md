@@ -91,3 +91,14 @@ fresh full validation. Explicit manual release refresh remains separate:
 an unchanged version needs no build unless full validation is requested.
 The browser integration remains owned by Website CI; the full platform
 and release artifact checks are not replaced by this scoped admission.
+
+For RaWMoCS v0.5.1, the official Python wheels are CPython 3.12 only
+(Linux x86_64/ARM64 and macOS Intel/ARM64). This is separate from QuPRS's
+own Python compatibility and its Rust-native solver capability. The
+version pin includes the four wheels, their corresponding-source
+archives and reviewed distribution manifest. Full version admission
+replays the official Linux x86_64 wheel against the same installed
+QuPRS FFI used for source-distribution tests, without another QuPRS
+build. The other platform wheel identities are checked against the
+upstream release metadata and review; QuPRS consumer replay on those
+platforms is a separate qualification, not implied by this Linux test.

@@ -45,7 +45,7 @@ export function createWorkerHost(root,engineRoot,timeoutMs=200000,options={}) {
             if((data.ack??'')!==ack||data.cnf.split(/\r?\n/).some(l=>l.startsWith('c p quprs-phase ')))throw Error('Invalid phase acknowledgement');
             const cnf=data.cnf;retire();
             let ready=false,loaded;
-            const counter=launch('rawmocs-v0.5.0/worker.js',(message,current)=>{
+            const counter=launch('rawmocs-v0.5.1/worker.js',(message,current)=>{
               if(message.type==='ready'&&!ready){ready=true;loaded=Date.now();current.postMessage({type:'solve',id:job.id});return}
               if(!ready||message.type!=='count'||message.status!==0||typeof message.stdout!=='string'||typeof message.stderr!=='string')throw Error(message.message||message.stderr||'RaWMoCS counter failed');
               reply({status:message.status,stdout:message.stdout,stderr:message.stderr,ack,

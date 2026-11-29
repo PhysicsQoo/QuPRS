@@ -24,7 +24,12 @@ MIRRORS={
 def require(ok,reason):
     if not ok: raise ValueError(reason)
 def digest(path):return hashlib.sha256(path.read_bytes()).hexdigest()
-def names(v):return {f"rawmocs-{v}.crate",f"rawmocs-{v}.tar.gz",f"rawmocs-{v}-wasm.zip",f"rawmocs-{v}-wasm-source.zip","wasm-provenance.json","wasm-review.json","wasm-SHA256SUMS"}
+WHEEL_PLATFORMS = ("manylinux_2_28_x86_64", "manylinux_2_28_aarch64", "macosx_10_12_x86_64", "macosx_11_0_arm64")
+def base_names(v):return {f"rawmocs-{v}.crate",f"rawmocs-{v}.tar.gz",f"rawmocs-{v}-wasm.zip",f"rawmocs-{v}-wasm-source.zip","wasm-provenance.json","wasm-review.json","wasm-SHA256SUMS"}
+def wheel_names(v):
+    if tuple(map(int,v.split("."))) < (0,5,1): return set()
+    return {"wheel-distribution.json","wheel-review.json"} | {name for platform in WHEEL_PLATFORMS for name in (f"rawmocs-{v}-cp312-cp312-{platform}.whl",f"rawmocs-{v}-{platform}-wheel-source.tar.gz")}
+def names(v):return base_names(v) | wheel_names(v)
 def load():
     p=json.loads(PIN.read_text());validate(p);return p
 def validate(p):
@@ -68,9 +73,12 @@ def metadata(version):
 def verify_downloads(p,d):
     v=p["version"];d.mkdir(parents=True,exist_ok=True)
     args=["gh","release","download","v"+v,"-R",REPO,"--dir",str(d)]
-    for n in sorted(p["assets"]):args+=["--pattern",n]
+    # Native/browser release validation does not download unrelated platform
+    # wheels and their large corresponding-source archives. Their identities
+    # are still pinned and checked against official metadata.
+    for n in sorted(base_names(v)):args+=["--pattern",n]
     subprocess.run(args,check=True,timeout=240)
-    for n,a in p["assets"].items():require(digest(d/n)==a["sha256"],"download digest mismatch "+n)
+    for n in base_names(v):require(digest(d/n)==p["assets"][n]["sha256"],"download digest mismatch "+n)
     with tarfile.open(d/f"rawmocs-{v}.tar.gz","r:gz") as archive:
         rows=archive.getmembers()
         require(len(rows)==len({x.name for x in rows}) and sum(x.size for x in rows)<=512*1024*1024,"invalid Python source archive")
@@ -98,6 +106,28 @@ def verify_downloads(p,d):
         for n,h in expected.items():require(hashlib.sha256(z.read(n)).hexdigest()==h,"archive member mismatch "+n)
         require(z.read("rawmocs.wasm")[:4]==b"\x00asm","not WASM")
     return m
+def wheel_contract(p,manifest,review):
+    v=p["version"];revision=p["revision"]
+    require(manifest["schema"]==1 and manifest["version"]==v and manifest["revision"]==revision and set(manifest["platforms"])==set(WHEEL_PLATFORMS),"wheel manifest identity mismatch")
+    require(review["status"]=="APPROVED_FOR_REDISTRIBUTION" and review["version"]==v and review["revision"]==revision and review["scope"]=="native-wheel-corresponding-source-licenses-relink" and isinstance(review["review_reference"],str) and bool(review["review_reference"].strip()),"wheel review identity mismatch")
+    expected={n:p["assets"][n]["sha256"] for n in wheel_names(v)-{"wheel-review.json"}}
+    require(review["assets"]==expected,"wheel review asset mismatch")
+    for platform,item in manifest["platforms"].items():
+        for key,n in (("wheel",f"rawmocs-{v}-cp312-cp312-{platform}.whl"),("source",f"rawmocs-{v}-{platform}-wheel-source.tar.gz")):
+            require(item[key]=={"name":n,"sha256":p["assets"][n]["sha256"]},"wheel manifest asset mismatch "+n)
+
+def fetch_wheel(p,d,platform):
+    require(platform in WHEEL_PLATFORMS and bool(wheel_names(p["version"])),"unsupported official wheel platform or version")
+    v=p["version"];d.mkdir(parents=True,exist_ok=True)
+    name=f"rawmocs-{v}-cp312-cp312-{platform}.whl"
+    wanted={"wheel-distribution.json","wheel-review.json",name}
+    args=["gh","release","download","v"+v,"-R",REPO,"--dir",str(d)]
+    for n in sorted(wanted):args+=["--pattern",n]
+    subprocess.run(args,check=True,timeout=240)
+    for n in wanted:require(digest(d/n)==p["assets"][n]["sha256"],"wheel download digest mismatch "+n)
+    wheel_contract(p,json.loads((d/"wheel-distribution.json").read_text()),json.loads((d/"wheel-review.json").read_text()))
+    print("RAWMOCS_OFFICIAL_WHEEL_PASS",v,platform,flush=True)
+
 def plan_refresh(version):
     old=load();check(old);p=metadata(version)
     validate(p)
@@ -132,7 +162,7 @@ def refresh(version):
     apply_refresh(plan_refresh(version))
 
 if __name__=="__main__":
-    ap=argparse.ArgumentParser();ap.add_argument("command",choices=["check","refresh","fetch","plan","apply-plan"]);ap.add_argument("argument",nargs="?");ap.add_argument("--plan-file",type=Path);ap.add_argument("--download-dir",type=Path);a=ap.parse_args()
+    ap=argparse.ArgumentParser();ap.add_argument("command",choices=["check","refresh","fetch","plan","apply-plan","fetch-wheel"]);ap.add_argument("argument",nargs="?");ap.add_argument("--plan-file",type=Path);ap.add_argument("--download-dir",type=Path);ap.add_argument("--wheel-platform",choices=WHEEL_PLATFORMS);a=ap.parse_args()
     if a.command=="check":check(load())
     elif a.command in {"refresh","plan"}:
         require(a.argument=="latest" or bool(re.fullmatch(VERSION,a.argument or "")),"specify stable version or latest")
@@ -148,4 +178,7 @@ if __name__=="__main__":
         apply_refresh(json.loads(a.plan_file.read_text()),a.download_dir)
     else:
         p=load();check(p);require(metadata(p["version"])==p,"official release identity changed")
-        verify_downloads(p,Path(a.argument));print("RAWMOCS_OFFICIAL_RELEASE_PASS",p["version"])
+        if a.command=="fetch-wheel":
+            fetch_wheel(p,Path(a.argument),a.wheel_platform)
+        else:
+            verify_downloads(p,Path(a.argument));print("RAWMOCS_OFFICIAL_RELEASE_PASS",p["version"])

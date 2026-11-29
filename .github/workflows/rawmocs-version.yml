@@ -197,6 +197,14 @@ jobs:
           echo R4_DEFAULT_RUST_ADMISSION_PASS
           python -m pip freeze > "$RUNNER_TEMP/python-evidence/pip-freeze.txt"
           echo RAWMOCS_PYTHON_API_ADMISSION_PASS
+          # Replay the reviewed official wheel against the same installed
+          # QuPRS FFI; no second QuPRS or RaWMoCS native compilation.
+          python3 scripts/web/rawmocs-release.py fetch-wheel "$RUNNER_TEMP/rawmocs-wheel" --wheel-platform manylinux_2_28_x86_64
+          python -m pip install --force-reinstall --no-deps "$RUNNER_TEMP/rawmocs-wheel/"*.whl
+          python -m pip check
+          python -m pytest -q test/test_rawmocs_python_api.py test/test_default_rust_backend.py --junitxml="$RUNNER_TEMP/python-evidence/official-wheel-junit.xml" 2>&1 | tee "$RUNNER_TEMP/python-evidence/official-wheel-pytest.log"
+          cp "$RUNNER_TEMP/rawmocs-wheel/"wheel-{distribution,review}.json "$RUNNER_TEMP/python-evidence/"
+          echo RAWMOCS_OFFICIAL_WHEEL_API_ADMISSION_PASS
       - uses: actions/upload-artifact@v4
         if: always() && steps.full.outputs.run == 'true'
         with:

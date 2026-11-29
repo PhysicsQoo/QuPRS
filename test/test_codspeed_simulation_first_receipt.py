@@ -1,0 +1,89 @@
+"""Offline fail-closed receipt tests; never execute solvers or measure performance."""
+import json
+from pathlib import Path
+
+import pytest
+
+from benchmarks.codspeed.case_registry import ALL_WALLTIME_CASE_IDS
+from scripts.check_codspeed_walltime_handoff import audit
+
+
+SHA = "a" * 40
+BASE = "b" * 40
+
+
+def put(root, relative, value):
+    path = root / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value))
+    return path
+
+
+@pytest.fixture
+def receipts(tmp_path):
+    handoff = put(tmp_path, "quprs-sha-walltime-handoff/walltime-handoff.json", {
+        "sha": SHA, "status": "HEAD_SEMANTIC_HANDOFF_PASS",
+        "cases": {name: {"verdict": "equivalent", "status": "PASS"}
+                  for name in ALL_WALLTIME_CASE_IDS},
+    })
+    native = put(tmp_path, "quprs-sha-rawmocs-cpu-rust/evidence.json", {
+        "sha": SHA, "status": "NATIVE_SIMULATION_OUTPUT_PARITY_PASS",
+        "completed_output_count": 12, "simulation_track_subprocess": True,
+    })
+    return tmp_path, handoff, native
+
+
+def walltime(root, base=BASE):
+    return put(root, "walltime-report/paired-walltime-report.json", {
+        "head_sha": SHA, "base_sha": base, "errors": [],
+        "cases": [{"case": name, "verdict_head": "equivalent", "solver_invoked_head": True}
+                  for name in ALL_WALLTIME_CASE_IDS],
+    })
+
+
+def test_routine_simulation_only(receipts):
+    root, _, _ = receipts
+    assert audit(SHA, root)["walltime"] == "NOT_REQUESTED"
+
+
+def test_explicit_manual_walltime(receipts):
+    root, _, _ = receipts
+    walltime(root)
+    assert audit(SHA, root, BASE)["walltime"] == "MANUAL_HEAD_PARITY_PASS"
+
+
+def test_missing_manual_report_fails(receipts):
+    root, _, _ = receipts
+    with pytest.raises(AssertionError):
+        audit(SHA, root, BASE)
+
+
+def test_unrequested_walltime_report_fails(receipts):
+    root, _, _ = receipts
+    walltime(root)
+    with pytest.raises(AssertionError):
+        audit(SHA, root)
+
+
+def test_wrong_base_fails(receipts):
+    root, _, _ = receipts
+    walltime(root, "c" * 40)
+    with pytest.raises(AssertionError):
+        audit(SHA, root, BASE)
+
+
+@pytest.mark.parametrize("kind", ["native", "handoff"])
+def test_required_receipt_missing_fails(receipts, kind):
+    root, handoff, native = receipts
+    (native if kind == "native" else handoff).unlink()
+    with pytest.raises(AssertionError):
+        audit(SHA, root)
+
+
+def test_wrong_head_fails(receipts):
+    root, _, native = receipts
+    value = json.loads(native.read_text())
+    value["sha"] = BASE
+    native.write_text(json.dumps(value))
+    with pytest.raises(AssertionError):
+        audit(SHA, root)

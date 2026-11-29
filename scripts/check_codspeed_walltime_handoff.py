@@ -111,7 +111,7 @@ def one(folder, pattern):
     return json.loads(found[0].read_text())
 
 
-def audit(sha, artifacts):
+def audit(sha, artifacts, walltime_base_sha="", output=None, summary=None):
     handoff = one(artifacts, "quprs-sha-walltime-handoff/**/walltime-handoff.json")
     assert handoff["sha"] == sha and handoff["status"] == "HEAD_SEMANTIC_HANDOFF_PASS"
     assert handoff["cases"].keys() == ALL_WALLTIME_CASE_IDS
@@ -119,20 +119,44 @@ def audit(sha, artifacts):
     assert native["sha"] == sha and native["status"] == "NATIVE_SIMULATION_OUTPUT_PARITY_PASS"
     assert native["completed_output_count"] in {12, 20}
     assert native["simulation_track_subprocess"] is True
-    # During overlap (and future manually requested WallTime), verify same-HEAD
-    # semantic verdicts exactly, including global phase and legacy base gaps.
+    # Fail closed when manual WallTime is requested but its report is missing.
+    # On recurring CI, do not silently admit a WallTime report at all.
     reports = list(artifacts.glob("walltime-report/**/paired-walltime-report.json"))
-    if reports:
-        assert len(reports) == 1
+    assert len(reports) == int(bool(walltime_base_sha)), ("WallTime request/report mismatch", reports)
+    if walltime_base_sha:
         wall = json.loads(reports[0].read_text())
-        assert wall["head_sha"] == sha and not wall["errors"]
+        assert wall["head_sha"] == sha and wall["base_sha"] == walltime_base_sha and not wall["errors"]
         paired = {r["case"]:r for r in wall["cases"]}
         assert paired.keys() == ALL_WALLTIME_CASE_IDS
         for name, row in handoff["cases"].items():
             assert row["verdict"] == paired[name]["verdict_head"], name
             assert paired[name]["solver_invoked_head"] is True, name
         print("WALLTIME_HEAD_OVERLAP_PASS", len(paired))
-    print("NATIVE_SIMULATION_AND_HEAD_HANDOFF_PASS", len(handoff["cases"]))
+    receipt = {
+        "schema": "quprs-simulation-first-v1",
+        "sha": sha,
+        "status": "NATIVE_SIMULATION_AND_HEAD_HANDOFF_PASS",
+        "native_simulation_completed_output_count": native["completed_output_count"],
+        "semantic_case_count": len(handoff["cases"]),
+        "walltime": "MANUAL_HEAD_PARITY_PASS" if walltime_base_sha else "NOT_REQUESTED",
+        "walltime_base_sha": walltime_base_sha or None,
+        "semantic_statuses": {name: row["status"] for name, row in handoff["cases"].items()},
+        "performance_certified": False,
+    }
+    if output:
+        output.write_text(json.dumps(receipt, indent=2)+"\n")
+    if summary:
+        with summary.open("a") as stream:
+            stream.write(
+                "## Simulation-first exact-HEAD admission\n\n"
+                f"- HEAD: {sha}\n"
+                f"- Native Simulation output parity: {native['completed_output_count']}\n"
+                f"- HEAD semantic handoff: {len(handoff['cases'])}/10\n"
+                f"- Paired WallTime: {receipt['walltime']}\n"
+                "- CPU Simulation is not elapsed-time certification.\n\n"
+            )
+    print("NATIVE_SIMULATION_AND_HEAD_HANDOFF_PASS", len(handoff["cases"]), receipt["walltime"])
+    return receipt
 
 
 if __name__ == "__main__":
@@ -141,8 +165,10 @@ if __name__ == "__main__":
     p.add_argument("--sha", required=True)
     p.add_argument("--output", type=Path)
     p.add_argument("--artifacts", type=Path)
+    p.add_argument("--walltime-base-sha", default="")
+    p.add_argument("--summary", type=Path)
     a = p.parse_args()
     if a.stage == "prepare":
         prepare(a.sha, a.output)
     else:
-        audit(a.sha, a.artifacts)
+        audit(a.sha, a.artifacts, a.walltime_base_sha, a.output, a.summary)

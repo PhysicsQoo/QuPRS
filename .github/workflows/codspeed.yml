@@ -23,6 +23,8 @@ on:
       - '.github/scripts/codspeed-metadata-only.cjs'
       - '.github/scripts/test-ci-impact-reuse.cjs'
       - 'scripts/check_codspeed_shards.py'
+      - 'scripts/check_codspeed_walltime_handoff.py'
+      - 'scripts/report_codspeed_cross_instrument.py'
       - 'test/test_codspeed_qasm261_simulation_additive.py'
   # Cheap source-impact admission protects the complete CodSpeed suite from
   # CI-only/docs-only PRs. PR metadata edits do not trigger another run;
@@ -49,7 +51,7 @@ on:
         required: false
         default: false
       base_sha:
-        description: 'Manual paired source baseline'
+        description: 'Explicit manual base SHA for paired WallTime (otherwise Simulation only)'
         required: false
         type: string
       include_solver_cpu:
@@ -293,6 +295,7 @@ jobs:
       - name: HEAD-only semantic handoff of all ten paired WallTime cases
         if: matrix.shard_id == 0
         run: |
+          python -m pytest -q test/test_codspeed_simulation_first_receipt.py
           python scripts/check_codspeed_walltime_handoff.py prepare --sha "$HEAD_SHA" --output "$RUNNER_TEMP/walltime-handoff.json"
       - name: Preserve semantic handoff evidence
         if: matrix.shard_id == 0
@@ -335,12 +338,13 @@ jobs:
   pr-solver-inclusive-walltime:
     needs: [ci-impact, ganak-prefetch]
     name: Paired Solver-inclusive CodSpeed WallTime
-    # Unlike CPU Simulation, measure complete verifier + GPMC/Ganak elapsed time.
-    if: ${{ needs.ci-impact.outputs.run_heavy == 'true' && github.event.action != 'edited' && !(github.event_name == 'workflow_dispatch' && inputs.pilot_only) && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.base_sha != '')) }}
+    # Manual only after d8c51a1's same-HEAD ten-case semantic overlap PASS.
+    # Retain the historical job/check identity and full elapsed-time experiment.
+    if: ${{ needs.ci-impact.outputs.run_heavy == 'true' && github.event_name == 'workflow_dispatch' && !inputs.pilot_only && inputs.base_sha != '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
-      BASE_SHA: ${{ github.event.pull_request.base.sha || inputs.base_sha }}
+      BASE_SHA: ${{ inputs.base_sha }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
       - name: Checkout PR HEAD with benchmark harness
@@ -353,7 +357,7 @@ jobs:
       - name: Checkout exact PR base on the SAME runner
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.base.sha || inputs.base_sha }}
+          ref: ${{ inputs.base_sha }}
           submodules: recursive
           persist-credentials: false
           path: pr-walltime-base
@@ -739,7 +743,8 @@ jobs:
       actions: read
     env:
       HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-      BASE_SHA: ${{ github.event.pull_request.base.sha || inputs.base_sha || '' }}
+      # Base SHA is an explicit manual WallTime request, never an implicit PR base.
+      BASE_SHA: ${{ github.event_name == 'workflow_dispatch' && inputs.base_sha || '' }}
       SOLVER_CPU: ${{ github.event_name == 'workflow_dispatch' && inputs.include_solver_cpu }}
       RUST_MEMORY: ${{ github.event_name == 'workflow_dispatch' && inputs.include_rust_memory }}
       CROSS_METHOD: ${{ github.event_name == 'workflow_dispatch' && inputs.include_cross_method }}
@@ -758,6 +763,8 @@ jobs:
           test "${{ needs.native-core.result }}" = success
           if [[ -n "$BASE_SHA" ]]; then
             test "${{ needs.pr-solver-inclusive-walltime.result }}" = success
+          else
+            test "${{ needs.pr-solver-inclusive-walltime.result }}" = skipped
           fi
           test "${{ needs.solver-inclusive-cpu.result }}" = success
           if [[ "$RUST_MEMORY" == true ]]; then
@@ -781,10 +788,12 @@ jobs:
         with:
           name: paired-codspeed-walltime-provenance
           path: cross-evidence/walltime-report
-      - name: Verify native receipt and semantic handoff against concurrent WallTime HEAD
+      - name: Require exact-SHA native Simulation and ten-case semantic handoff
         run: |
           set -euo pipefail
-          python scripts/check_codspeed_walltime_handoff.py audit --sha "$HEAD_SHA" --artifacts cross-evidence
+          python scripts/check_codspeed_walltime_handoff.py audit --sha "$HEAD_SHA" --artifacts cross-evidence \
+            --walltime-base-sha "$BASE_SHA" --summary "$GITHUB_STEP_SUMMARY" \
+            --output simulation-first-receipt.json
       - name: Check exact SHA, five shards, native core, and Solver verdict
         shell: bash
         run: |
@@ -803,7 +812,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: quprs-cross-instrument-audit
-          path: cross-instrument-report.json
+          path: |
+            cross-instrument-report.json
+            simulation-first-receipt.json
           if-no-files-found: warn
           retention-days: 14
 

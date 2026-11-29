@@ -31,3 +31,27 @@ assert.equal(decide(p,mutate(m,q=>q[0].source.command_contract='native-12-python
 assert.equal(decide(p,mutate(m,q=>q[0].slot=q[1].slot)).certified,false,'duplicate slot blocks reuse');
 assert.equal(decide(p,[]).certified,false);
 process.stdout.write('native-matrix-reuse: 16-slot positive and 14 fail-closed contracts passed\n');
+
+
+// Phase ownership contract: avoid a second 16-slot allocation on every dev PR.
+// Explicit label/manual remains possible and uses the complete original matrix.
+// This is not a claim that different runner images or dependency sets match.
+const fs = require('node:fs');
+const pr = fs.readFileSync('.github/workflows/native-cross-platform-pr.yml','utf8');
+const push = fs.readFileSync('.github/workflows/pytest.yml','utf8');
+const dev = fs.readFileSync('.github/workflows/dev-fast.yml','utf8');
+const release = fs.readFileSync('.github/workflows/release-ready-main.yml','utf8');
+assert.match(pr, /types: \[opened, synchronize, reopened, ready_for_review, labeled, unlabeled\]/);
+assert.match(pr, /REQUESTED: \$\{\{ github\.event_name == 'workflow_dispatch' \|\| contains\(github\.event\.pull_request\.labels\.\*\.name, 'ci-full-native'\) \}\}/);
+assert.match(pr, /run_heavy: \$\{\{ steps\.request\.outputs\.selected == 'true' && steps\.resolve\.outputs\.run_heavy == 'true' \}\}/);
+assert.match(pr, /- id: resolve\n        if: steps\.request\.outputs\.selected == 'true'/);
+assert.match(pr, /native-source-matrix:\n    needs: \[ci-impact\]\n    if: \$\{\{ needs\.ci-impact\.outputs\.run_heavy == 'true' \}\}/);
+assert.match(pr, /uses: \.\/\.github\/workflows\/pytest\.yml\n    with:\n      require_full_matrix: true/);
+assert.match(push, /push:\n    branches: \[main, dev\]/);
+assert.match(push, /python-version: \["3\.11", "3\.12", "3\.13", "3\.14"\]/);
+assert.match(push, /os: \[ubuntu-latest, ubuntu-24\.04-arm, macos-15-intel, macos-15\]/);
+assert.match(dev, /pull_request:\n    branches: \[dev\]/);
+assert.match(dev, /python -m pytest -n auto -q -ra/);
+assert.match(release, /source-correctness:\n    name: Source correctness\n    uses: \.\/\.github\/workflows\/pytest\.yml/);
+assert.match(release, /\['Source correctness \/ build \(', 16\]/);
+process.stdout.write('native-matrix phase ownership: explicit PR, full integration and release contracts passed\n');

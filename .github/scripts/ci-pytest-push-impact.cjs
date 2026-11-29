@@ -2,7 +2,7 @@
 
 // Conservative post-merge Pytest source gate. Unlike CodSpeed, changes to
 // arbitrary test/**, fixtures, build scripts and metadata are NEVER ignored.
-// Only changed full-file Rustdoc lines in Rust source may skip the 12-slot
+// Only changed full-file Rustdoc lines in Rust source may skip the 16-slot
 // push matrix. Reusable and manual callers always run their full matrix.
 const {isRustDocOnlyChange} = require('./codspeed-pr-impact.cjs');
 const validSHA = s => typeof s === 'string' && /^[0-9a-f]{40}$/.test(s) &&
@@ -68,7 +68,7 @@ module.exports = async function decidePytestPush({github, context, forceFullMatr
     }
     return skip('Verified Rustdoc-only push using exact commit and complete file content (' +
       before.slice(0,12) + ' -> ' + after.slice(0,12) +
-      '); omit 12-platform Pytest while Rust API documentation remains enabled.');
+      '); omit 16-platform Pytest while Rust API documentation remains enabled.');
   } catch (error) {
     return run('Pytest source comparison unavailable; fail closed: ' +
       (error?.message || String(error)));

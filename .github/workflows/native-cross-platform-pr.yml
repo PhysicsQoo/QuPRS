@@ -1,11 +1,13 @@
-# Additional pre-merge correctness validation for native/FFI/solver-sensitive dev PRs.
-# Reuse exactly the same 16-platform Rust/Python tests that protect dev integration.
-# This workflow is informational; protect-dev has no required status check.
+# Explicit pre-merge cross-platform qualification, not another routine matrix.
+# Dev Fast owns ordinary dev PR correctness. pytest.yml owns the automatic
+# 16-slot dev/main integration matrix; Release-Ready Main retains its full gate.
+# Retain this informational job identity and the explicit pre-merge option.
 name: Native Cross-Platform PR
 
 on:
   pull_request:
     branches: [dev]
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
     paths:
       - 'rust/**'
       - 'src/QuPRS/utils/**'
@@ -20,8 +22,6 @@ on:
       - '.github/scripts/test-ci-impact-reuse.cjs'
       - '.github/scripts/native-matrix-reuse-admission.cjs'
       - '.github/scripts/test-native-matrix-reuse-admission.cjs'
-      - '.github/scripts/ci-docs-only-admission.cjs'
-      - '.github/scripts/test-ci-docs-only-admission.cjs'
       - '.github/scripts/codspeed-pr-impact.cjs'
   workflow_dispatch:
 
@@ -41,9 +41,8 @@ jobs:
     permissions:
       contents: read
       actions: read
-      pull-requests: read
     outputs:
-      run_heavy: ${{ steps.source_scope.outputs.run_source == 'true' && steps.resolve.outputs.run_heavy == 'true' }}
+      run_heavy: ${{ steps.request.outputs.selected == 'true' && steps.resolve.outputs.run_heavy == 'true' }}
       reused_run_id: ${{ steps.resolve.outputs.reused_run_id }}
       measured_head_sha: ${{ steps.resolve.outputs.measured_head_sha }}
     steps:
@@ -51,22 +50,25 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Verify incremental routing and fail-closed native matrix reuse policy
+      - name: Verify explicit full-matrix request policy
+        run: node .github/scripts/test-native-matrix-reuse-admission.cjs
+      - id: request
+        name: Select explicit pre-merge cross-platform qualification
+        env:
+          REQUESTED: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'ci-full-native') }}
         run: |
-          node .github/scripts/test-ci-impact-reuse.cjs
-          node .github/scripts/test-native-matrix-reuse-admission.cjs
-          node .github/scripts/test-ci-docs-only-admission.cjs
-      - id: source_scope
-        name: Exclude proven Rustdoc-only first-run PRs
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const admit = require('./.github/scripts/ci-docs-only-admission.cjs');
-            const verdict = await admit({github, context, baseBranches: ["dev"]});
-            core.setOutput('run_source', String(verdict.run));
-            core.info(verdict.reason);
+          set -euo pipefail
+          case "$REQUESTED" in
+            true|false) echo "selected=$REQUESTED" >> "$GITHUB_OUTPUT" ;;
+            *) echo "Invalid full matrix request"; exit 1 ;;
+          esac
+          if [[ "$REQUESTED" == true ]]; then
+            echo "NATIVE_PR_FULL_MATRIX_REQUESTED"
+          else
+            echo "NATIVE_PR_FULL_MATRIX_NOT_REQUESTED; routine correctness belongs to Dev Fast; complete 16-slot source matrix remains on dev/main integration and Release-Ready Main."
+          fi
       - id: resolve
-        if: ${{ steps.source_scope.outputs.run_source == 'true' }}
+        if: steps.request.outputs.selected == 'true'
         name: Validate source and successful previous CI evidence
         uses: actions/github-script@v7
         with:
@@ -90,3 +92,5 @@ jobs:
     if: ${{ needs.ci-impact.outputs.run_heavy == 'true' }}
     name: Native source correctness matrix
     uses: ./.github/workflows/pytest.yml
+    with:
+      require_full_matrix: true

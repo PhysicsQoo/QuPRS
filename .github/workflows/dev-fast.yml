@@ -1,6 +1,8 @@
 name: Dev Fast CI
 
-# Check only code-affecting dev PRs; the 12-platform matrix covers dev integration pushes.
+# Ordinary code-affecting dev PR correctness owner. The full 16-slot matrix
+# runs automatically on dev/main integration; explicit PR qualification
+# is available via ci-full-native or workflow_dispatch.
 # No required status is configured on dev, so documentation-only PRs need no CI status.
 on:
   pull_request:

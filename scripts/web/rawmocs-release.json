@@ -1,0 +1,31 @@
+{
+  "version": "0.5.0",
+  "revision": "9e2d81587a5a07719512d2b1db1881acecdd86b9",
+  "release_id": 461581881,
+  "assets": {
+    "rawmocs-0.5.0.crate": {
+      "id": 804683301,
+      "sha256": "e8140609b54a1e968fba156407459b577bbe1337aa3a8ae2cd7f0fbfb95d38ea"
+    },
+    "rawmocs-0.5.0-wasm.zip": {
+      "id": 804683329,
+      "sha256": "133c2e25aad450b27d4dfd06f2643cc01c7c404c3889f1bf0549b94df2783be5"
+    },
+    "rawmocs-0.5.0-wasm-source.zip": {
+      "id": 804683326,
+      "sha256": "f1bd35632929eb308feb1a5f6fbdf28cd24d91f2d525ce0b0850d813e9995a5b"
+    },
+    "wasm-provenance.json": {
+      "id": 804683328,
+      "sha256": "16df9f5b7f1ef533b76a2d9d92b7f135dcec39f30d7f407c226643b1c2867d5c"
+    },
+    "wasm-review.json": {
+      "id": 804683330,
+      "sha256": "8c282364452cb8520bdb24fd6503a7e6a5f8b95f782753e3d97cf72c2033aa37"
+    },
+    "wasm-SHA256SUMS": {
+      "id": 804683333,
+      "sha256": "ec1e6a0da151cc9d2ebb9717a792bf483fe59eede022ede2a09c1d276347a518"
+    }
+  }
+}

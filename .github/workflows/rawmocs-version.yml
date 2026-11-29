@@ -1,0 +1,103 @@
+name: RaWMoCS version admission
+on:
+  push:
+    branches: [integration/v018-rawmocs-playground]
+    paths:
+      - 'scripts/web/rawmocs-release.json'
+      - 'scripts/web/rawmocs-release.py'
+      - 'rust/Cargo.lock'
+      - 'rust/quprs/Cargo.lock'
+      - 'rust/quprs/Cargo.toml'
+      - '.github/workflows/rawmocs-version.yml'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact newer stable RaWMoCS version, or latest (explicit refresh)
+        required: true
+        default: latest
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: rawmocs-version-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  admission:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      QUPRS_SOLVER_PROVISION: external
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust -> target
+          key: rawmocs-version-admission
+          cache-workspace-crates: "false"
+      - name: Synchronize requested release (manual only)
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
+        run: python3 scripts/web/rawmocs-release.py refresh "$REQUESTED_VERSION"
+      - name: Check unified manifest and official bytes
+        run: |
+          python3 scripts/web/rawmocs-release.py check
+          python3 scripts/web/rawmocs-release.py fetch "$RUNNER_TEMP/rawmocs"
+      - name: Native registry dependency and scoped tests
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libgmp-dev libmpfr-dev m4 make gcc g++
+          cargo test --locked --manifest-path rust/Cargo.toml -p quprs --features rawmocs-native --test rawmocs_native
+          node web/tests/host.cjs
+          node web/tests/solver-selector.cjs
+      - name: Save candidate diff for review
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          git diff --check
+          git diff --binary > "$RUNNER_TEMP/rawmocs-update.patch"
+          git diff --stat
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: rawmocs-update-candidate
+          path: ${{ runner.temp }}/rawmocs-update.patch
+  propose:
+    if: github.event_name == 'workflow_dispatch'
+    needs: admission
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: rawmocs-update-candidate
+          path: ${{ runner.temp }}/candidate
+      - name: Propose verified update, never merge or publish automatically
+        run: |
+          set -euo pipefail
+          patch="$RUNNER_TEMP/candidate/rawmocs-update.patch"
+          if [[ ! -s "$patch" ]]; then echo 'Already current; no PR'; exit 0; fi
+          git apply --check "$patch"
+          git apply "$patch"
+          python3 scripts/web/rawmocs-release.py check
+          v=$(python3 -c 'import json;print(json.load(open("scripts/web/rawmocs-release.json"))["version"])')
+          branch="automation/rawmocs-$v-${GITHUB_RUN_ID}"
+          git switch -c "$branch"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -u
+          git commit -m "chore: update unified RaWMoCS to $v"
+          git push origin "$branch"
+          gh pr create --draft --base "$GITHUB_REF_NAME" --head "$branch" --title "chore: update RaWMoCS to $v" --body "Unified release pin, exact Cargo lock checksums, official WASM/source review and scoped native tests passed in run $GITHUB_RUN_ID. Full browser/release CI required before merge. No automatic publication."

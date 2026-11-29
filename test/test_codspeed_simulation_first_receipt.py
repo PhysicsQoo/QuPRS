@@ -29,12 +29,15 @@ def receipts(tmp_path):
     })
     native = put(tmp_path, "quprs-sha-rawmocs-cpu-rust/evidence.json", {
         "sha": SHA, "status": "NATIVE_SIMULATION_OUTPUT_PARITY_PASS",
-         "completed_output_count": 16, "simulation_track_subprocess": True,
+         "completed_output_count": 14, "simulation_track_subprocess": True,
         "ganak_version": "2.8.0",
         "ganak_printed_count_contract": "componentwise_print_interval_overlap_v1",
+        "ganak_e2e_measurement": "UNTIMED_SEMANTIC_ONLY",
         "cases": {name: {"source_sha256": ["a"*64, "b"*64],
                          "verdicts": {"ganak":"equivalent"},
                          "ganak_resolution": "PASS", "ganak_weight_records": 2,
+                         "ganak_e2e_scope": "UNTIMED_SEMANTIC_ONLY",
+                         "ganak_e2e_witness_sha256": "d"*64,
                          "ganak_cnf_sha256": "c"*64,
                          "ganak_print_diagnostic": {
                              "status": "PRINT_INTERVAL_OVERLAP",
@@ -116,6 +119,15 @@ def test_ganak_disjoint_interval_receipt_fails(receipts):
     root, _, native = receipts
     value = json.loads(native.read_text())
     value["cases"]["vqe4"]["ganak_print_diagnostic"]["component_overlap"] = [True, False]
+    native.write_text(json.dumps(value))
+    with pytest.raises(AssertionError):
+        audit(SHA, root)
+
+
+def test_ganak_untimed_evidence_cannot_be_counted_as_simulation(receipts):
+    root, _, native = receipts
+    value = json.loads(native.read_text())
+    value["completed_output_count"] = 16
     native.write_text(json.dumps(value))
     with pytest.raises(AssertionError):
         audit(SHA, root)

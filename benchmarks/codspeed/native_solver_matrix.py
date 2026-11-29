@@ -3,8 +3,10 @@
 Solver-inclusive native verifier and solver-only direct binaries use separate
 identities. GPMC and RaWMoCS read identical CNF bytes. Ganak reads a syntax-only
 translation, preserving literal weights exactly but not claiming matched
-working/print precision. Its production E2E arm has separate precision-limit
-admission. CPU attribution still requires CodSpeed process/flamegraph readback.
+working/print precision. Ganak production E2E is an untimed semantic witness:
+the instrumented cold verifier exceeded its bounded timeout (run 46267918126).
+Measure the direct counter separately, without changing production deadlines.
+CPU attribution still requires CodSpeed process/flamegraph readback.
 """
 import hashlib
 import json
@@ -135,6 +137,8 @@ def prepare():
               "ganak_sha256":digest(GANAK), "ganak_version":"2.8.0",
               "ganak_solver_only_scope":"same_exact_decimal_weights_distinct_dialect_and_precision",
               "ganak_printed_count_contract":"componentwise_print_interval_overlap_v1",
+              "ganak_e2e_measurement":"UNTIMED_SEMANTIC_ONLY",
+              "ganak_e2e_exclusion_reason":"instrumented_cold_verifier_timeout_46267918126",
               "requested_digits":30, "rawmocs_working_bits":100,
               "simulation_track_subprocess":True,
               "child_cpu_attribution":"PENDING_CODSPEED_PROCESS_READBACK",
@@ -184,9 +188,12 @@ def prepare():
         if name in GANAK_CASES:
             cmd = [BIN,"verify","ganak",method,strategy,left,right,"ganak-source-positive"]
             stdout = run(cmd)
+            witness = OUT/f"e2e-{name}-ganak.preflight.stdout"
+            witness.write_text(stdout)
             row["verdicts"]["ganak"] = verify_marker(stdout,"ganak")
             row["ganak_resolution"] = ganak_resolution(stdout)
-            register(config,f"e2e-{name}-ganak",cmd)
+            row["ganak_e2e_scope"] = "UNTIMED_SEMANTIC_ONLY"
+            row["ganak_e2e_witness_sha256"] = digest(witness)
             translated = OUT/f"{name}.ganak.cnf"
             row["ganak_weight_records"] = ganak_dialect(cnf,translated)
             row["ganak_cnf_sha256"] = digest(translated)
@@ -228,7 +235,10 @@ def audit():
                     assert count_marker(p.read_text(),solver,p)==row["counts"][solver]
                 count+=1
         if name in GANAK_CASES:
-            p=OUT/f"e2e-{name}-ganak.simulation.stdout"
+            p=OUT/f"e2e-{name}-ganak.preflight.stdout"
+            assert row["ganak_e2e_scope"] == "UNTIMED_SEMANTIC_ONLY"
+            assert digest(p) == row["ganak_e2e_witness_sha256"]
+            assert not (OUT/f"e2e-{name}-ganak.simulation.stdout").exists()
             stdout=p.read_text()
             assert verify_marker(stdout,"ganak")==row["verdicts"]["ganak"]
             assert ganak_resolution(stdout)==row["ganak_resolution"]
@@ -237,8 +247,8 @@ def audit():
             printed = count_marker(p.read_text(),"ganak",p,include_interval=True)
             assert printed == row["ganak_printed_count"]
             assert compare_print_intervals(row["gpmc_printed_count"],printed) == row["ganak_print_diagnostic"]
-            count+=2
-    assert count == (24 if EXTENDED else 16), count
+            count+=1
+    assert count == (22 if EXTENDED else 14), count
     report.update(status="NATIVE_SIMULATION_OUTPUT_PARITY_PASS",
                   completed_output_count=count,
                   codspeed_run_id=os.environ.get("CODSPEED_RUN_ID") or None)

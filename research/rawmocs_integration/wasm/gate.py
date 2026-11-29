@@ -86,6 +86,42 @@ def main():
     R["phase_artifact"]=15301755831
     run("phase-native-c",["cc","-O2","-c",str(c),"-o",str(W/"phase-native.o")])
     run("phase-native",["c++","-O2","-I"+str(h),str(ROOT/"bridge.cc"),str(W/"phase-native.o"),"-lmpfr","-lgmpxx","-lgmp","-o",str(W/"phase-native")])
+    # Deterministic traversal experiment, scoped to browser-transport builds.
+    # The exact failed HH evidence showed a 2<->3 unweighted-variable permutation.
+    # Do not change the replay equality rule, source phases or native production path.
+    wmc=Q/"rust/quprs/src/wmc.rs"
+    before=wmc.read_text()
+    R["original_encoder_sha256"]=sha(wmc)
+    phase_old="        for (mono, coeff) in &ps.p.terms {"
+    phase_new="""        // Canonical monomial traversal for cross-target browser capture/replay.
+        // FxHash bucket order is not a stable cross-architecture contract.
+        #[cfg(feature="browser-transport")]
+        let ordered_terms = if crate::browser_transport::active() {
+            let mut terms: Vec<_> = ps.p.terms.iter().collect();
+            terms.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+            Some(terms)
+        } else {
+            None
+        };
+        #[cfg(feature="browser-transport")]
+        let terms = ordered_terms.iter().flatten().copied()
+            .chain(ps.p.terms.iter().filter(|_| ordered_terms.is_none()));
+        #[cfg(not(feature="browser-transport"))]
+        let terms = &ps.p.terms;
+        for (mono, coeff) in terms {"""
+    anf_old="            let anf_vec: Vec<Monomial> = ps.f.functions[i].iter().cloned().collect();"
+    anf_new="""            #[allow(unused_mut)]
+            let mut anf_vec: Vec<Monomial> = ps.f.functions[i].iter().cloned().collect();
+            #[cfg(feature="browser-transport")]
+            if crate::browser_transport::active() {
+                anf_vec.sort_unstable();
+            }"""
+    assert before.count(phase_old)==1 and before.count(anf_old)==1
+    wmc.write_text(before.replace(phase_old,phase_new).replace(anf_old,anf_new))
+    R["staged_encoder_sha256"]=sha(wmc)
+    patch=subprocess.check_output(["git","diff","--","rust/quprs/src/wmc.rs"],cwd=Q,text=True)
+    assert patch
+    (E/"encoder-determinism.patch").write_text(patch)
     # Stage only the existing adapter in the pinned QuPRS core; never alter the production source.
     lib=Q/"rust/web/src/lib.rs"
     R["original_browser_adapter_sha256"]=sha(lib)

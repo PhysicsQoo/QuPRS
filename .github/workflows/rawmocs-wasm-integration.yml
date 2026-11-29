@@ -13,35 +13,74 @@ permissions:
   contents: read
   actions: read
 jobs:
-  hh-capture-diagnostic:
+  official-circuit-replay:
     if: github.repository == 'PhysicsQoo/QuPRS' && github.ref == 'refs/heads/experiment/rawmocs-integration'
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: 30
+    env:
+      QUPRS_SOLVER_PROVISION: external
     steps:
-      - name: Read exact failed capture evidence; do not rebuild
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: PhysicsQoo/RaWMoCS
+          ref: 9e2d81587a5a07719512d2b1db1881acecdd86b9
+          path: provider
+          persist-credentials: false
+      - name: Verify official release, corresponding source, notices and runtime bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -m py_compile research/rawmocs_integration/wasm/official_release.py
+          python3 research/rawmocs_integration/wasm/official_release.py provider "$RUNNER_TEMP/w2"
+      - uses: actions/checkout@v4
+        with:
+          repository: PhysicsQoo/QuPRS
+          ref: 2a510a7bba0d5af612c84fc2822cc29bcea45daa
+          path: quprs
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.100.1'
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: quprs/rust -> target
+          key: w2-circuit-2a510a7
+          cache-workspace-crates: "false"
+          cache-on-failure: "true"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: w2-bindgen-0.2.100-rust-1.100.1-${{ runner.os }}-${{ runner.arch }}
+      - name: Syntax and bounded dependency setup
+        run: |
+          python3 -m py_compile research/rawmocs_integration/wasm/*.py
+          node --check research/rawmocs_integration/wasm/phase-worker.js
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends m4 make gcc g++ libgmp-dev libmpfr-dev zlib1g-dev
+          python3 -m pip install playwright==1.65.2
+          python3 -m playwright install --with-deps chromium
+      - name: Fetch exact QuPRS comparator and official native crate
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/diagnostic"
-          cd "$RUNNER_TEMP/diagnostic"
-          gh api repos/PhysicsQoo/QuPRS/actions/runs/46243265838 --jq '.head_sha + " " + .conclusion' | grep -Fx '40fb6b9704f1e7c6d41344b00872b952911db79b failure'
-          gh api repos/PhysicsQoo/QuPRS/actions/artifacts/15303335641/zip > evidence.zip
-          echo '671d67016a141374982057ab4614feb746912a0902507bc79221e10002fb6b5c  evidence.zip' | sha256sum -c -
-          python3 - <<'PY'
-          import json,zipfile,collections,hashlib
-          with zipfile.ZipFile("evidence.zip") as z:
-              captures=json.loads(z.read("captures.json"))
-              mismatches=json.loads(z.read("capture-mismatch.json"))
-          assert len(captures)==24 and len(mismatches)==2
-          assert {(r["case"],r["mode"],r["strategy"]) for r in mismatches}=={("HH","wmc","difference"),("HH","wmc","proportional")}
-          for r in mismatches:
-              print("W2_HH_DIAGNOSTIC",r["strategy"],flush=True)
-              for side in ("native","browser"):
-                  print(side,json.dumps(r[side],sort_keys=True),flush=True)
-              n=collections.Counter(r["native"].get("cnf","").splitlines())
-              w=collections.Counter(r["browser"].get("cnf","").splitlines())
-              print("NATIVE_ONLY",json.dumps(list((n-w).elements())),flush=True)
-              print("BROWSER_ONLY",json.dumps(list((w-n).elements())),flush=True)
-          print("W2_CAPTURE_DIAGNOSTIC_PASS; W2 admission remains HOLD",flush=True)
-          PY
+          gh api repos/PhysicsQoo/QuPRS/actions/runs/46131469986 --jq '.head_sha + " " + .conclusion' | grep -Fx '2a510a7bba0d5af612c84fc2822cc29bcea45daa success'
+          gh api repos/PhysicsQoo/QuPRS/actions/artifacts/15258630253/zip > "$RUNNER_TEMP/w2/gpmc.zip"
+          echo '9c3b6aded7fd0d186ad073128ab900b4eba182261774c0f8afb87b09783c00ec  '"$RUNNER_TEMP/w2/gpmc.zip" | sha256sum -c -
+          gh release download v0.5.0 -R PhysicsQoo/RaWMoCS --pattern rawmocs-0.5.0.crate --dir "$RUNNER_TEMP/w2"
+          echo 'e8140609b54a1e968fba156407459b577bbe1337aa3a8ae2cd7f0fbfb95d38ea  '"$RUNNER_TEMP/w2/rawmocs-0.5.0.crate" | sha256sum -c -
+          gh api repos/PhysicsQoo/QuPRS/actions/runs/46239273621 --jq '.head_sha + " " + .conclusion' | grep -Fx '6898b833195620a082c468fa736450d127c2a872 success'
+          gh api repos/PhysicsQoo/QuPRS/actions/artifacts/15301755831/zip > "$RUNNER_TEMP/w2/phase-evidence.zip"
+          echo '684652099c30e0d9d28e0149546fdf27d42f5f8a426ef9e2800dafc97f6c8ee8  '"$RUNNER_TEMP/w2/phase-evidence.zip" | sha256sum -c -
+      - name: Actual QuPRS circuit capture and official counter replay
+        run: python3 research/rawmocs_integration/wasm/gate.py "$RUNNER_TEMP/w2" "$GITHUB_WORKSPACE/quprs"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rawmocs-w2-official-circuit-evidence
+          path: ${{ runner.temp }}/w2/evidence/
+          if-no-files-found: error

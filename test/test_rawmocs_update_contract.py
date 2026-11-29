@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""Bounded offline future-version contract plus explicit official current-release check."""
+import copy
+import importlib.util
+import json
+import re
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT=Path(__file__).resolve().parents[1]
+spec=importlib.util.spec_from_file_location("release",ROOT/"scripts/web/rawmocs-release.py")
+release=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(release)
+
+class UpdateContract(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root=Path(self.tmp.name)
+        self.old=release.load()
+        self.paths=["scripts/web/rawmocs-release.json","rust/quprs/Cargo.toml",
+                    "rust/Cargo.lock","rust/quprs/Cargo.lock",*release.MIRRORS]
+        for n in self.paths:
+            p=self.root/n;p.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copy2(ROOT/n,p)
+        self.addCleanup(patch.stopall)
+        patch.object(release,"ROOT",self.root).start()
+        patch.object(release,"PIN",self.root/self.paths[0]).start()
+
+    def snapshot(self):
+        return {n:(self.root/n).read_bytes() for n in self.paths}
+
+    def future(self):
+        p=copy.deepcopy(self.old)
+        old=p["version"]
+        major,minor,patchlevel=map(int,old.split("."))
+        v=f"{major}.{minor}.{patchlevel+1}"
+        p.update(version=v,revision="a"*40,release_id=p["release_id"]+1)
+        p["assets"]={n.replace(old,v):{"id":a["id"]+100,"sha256":"b"*64}
+                     for n,a in p["assets"].items()}
+        return p
+
+    def test_already_current_no_mutation(self):
+        before=self.snapshot()
+        with patch.object(release,"metadata",return_value=self.old) as lookup,              patch.object(release,"verify_downloads") as fetch,              patch.object(release.subprocess,"run") as cargo:
+            release.refresh("latest")
+            lookup.assert_called_once_with("latest")
+            fetch.assert_not_called();cargo.assert_not_called()
+        self.assertEqual(before,self.snapshot())
+
+    def test_changed_same_version_or_downgrade_rejected(self):
+        altered=copy.deepcopy(self.old);altered["release_id"]+=1
+        downgrade=copy.deepcopy(self.old)
+        downgrade["version"]="0.0.0"
+        downgrade["assets"]={n.replace(self.old["version"],"0.0.0"):a
+                             for n,a in downgrade["assets"].items()}
+        for candidate in (altered,downgrade):
+            before=self.snapshot()
+            with patch.object(release,"metadata",return_value=candidate),                  patch.object(release,"verify_downloads") as fetch:
+                with self.assertRaisesRegex(ValueError,"downgrade or changed same-version"):
+                    release.refresh("latest")
+                fetch.assert_not_called()
+            self.assertEqual(before,self.snapshot())
+
+    def test_bad_release_assets_fail_before_mutation(self):
+        before=self.snapshot()
+        with patch.object(release,"metadata",return_value=self.future()),              patch.object(release,"verify_downloads",side_effect=ValueError("bad digest")):
+            with self.assertRaisesRegex(ValueError,"bad digest"):
+                release.refresh("latest")
+        self.assertEqual(before,self.snapshot())
+
+    def test_mirror_drift_rejected_before_lookup(self):
+        p=self.root/"web/worker.js"
+        p.write_text(p.read_text().replace("solver_version!=='"+self.old["version"]+"'",
+                                           "solver_version!=='0.0.0'"))
+        with patch.object(release,"metadata") as lookup:
+            with self.assertRaisesRegex(ValueError,"generated version mismatch"):
+                release.refresh("latest")
+            lookup.assert_not_called()
+
+    def test_future_sync_simulated_cargo_resolution(self):
+        p=self.future();v=p["version"];old=self.old["version"];calls=[]
+        def cargo(args,**kwargs):
+            calls.append(args)
+            self.assertEqual(args[-4:],["-p","rawmocs","--precise",v])
+            self.assertEqual(kwargs["cwd"],self.root)
+            lock=self.root/Path(args[args.index("--manifest-path")+1]).with_name("Cargo.lock")
+            s=lock.read_text()
+            pattern=r'(\[\[package\]\]\nname = "rawmocs"\nversion = ")'+re.escape(old)+r'("\nsource = "registry\+https://github\.com/rust-lang/crates\.io-index"\nchecksum = ")[0-9a-f]{64}(")'
+            s,n=re.subn(pattern,lambda m:m[1]+v+m[2]+p["assets"][f"rawmocs-{v}.crate"]["sha256"]+m[3],s)
+            self.assertEqual(n,1);lock.write_text(s)
+        with patch.object(release,"metadata",return_value=p),              patch.object(release,"verify_downloads") as fetch,              patch.object(release.subprocess,"run",side_effect=cargo):
+            release.refresh(v)
+            fetch.assert_called_once()
+        self.assertEqual(len(calls),2)
+        self.assertEqual(release.load(),p)
+        release.check(p)
+        print("RAWMOCS_SIMULATED_FUTURE_SYNC_PASS",v)
+
+if __name__=="__main__":unittest.main()

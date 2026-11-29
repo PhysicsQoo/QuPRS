@@ -26,20 +26,9 @@ QASM = 'OPENQASM 2.0;\ninclude "qelib1.inc";\nqreg q[1];\n'
 
 # The small WMC-only controls are already covered by the production API gate.
 # Positive MQT cases are a first candidate for bounded recurring admission.
-SHORT = (
-    ("t1_neq", None, "Difference", False, "wmc_only", "not_equivalent"),
-    ("hh1_eq", None, "Difference", False, "wmc_only", "equivalent"),
-    ("vqe4", "vqe_nativegates_ibm_qiskit_opt0_4.qasm",
-     "proportional", False, "hybrid", "positive"),
-    ("grover4", "grover-noancilla_nativegates_ibm_qiskit_opt0_4.qasm",
-     "proportional", True, "hybrid", "positive"),
-)
-LONG = (
-    ("qaoa7", "qaoa_nativegates_ibm_qiskit_opt0_7.qasm",
-     "proportional", False, "hybrid", "positive"),
-    ("qft16", "qft_nativegates_ibm_qiskit_opt0_16.qasm",
-     "proportional", True, "hybrid", "positive"),
-)
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from benchmarks.codspeed.case_registry import RAWMOCS_MATRIX_SHORT as SHORT, RAWMOCS_MATRIX_LONG as LONG
 CASES = SHORT + LONG if EXTENDED else SHORT
 
 

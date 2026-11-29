@@ -117,8 +117,16 @@ def audit(sha, artifacts, walltime_base_sha="", output=None, summary=None):
     assert handoff["cases"].keys() == ALL_WALLTIME_CASE_IDS
     native = one(artifacts, "quprs-sha-rawmocs-cpu-rust/**/evidence.json")
     assert native["sha"] == sha and native["status"] == "NATIVE_SIMULATION_OUTPUT_PARITY_PASS"
-    assert native["completed_output_count"] in {12, 20}
+    assert native["completed_output_count"] in {16, 24}
     assert native["simulation_track_subprocess"] is True
+    assert native["ganak_version"] == "2.8.0"
+    for case in ("vqe4", "grover4"):
+        measured = native["cases"][case]
+        semantic = handoff["cases"][f"{case}_ganak"]
+        assert measured["source_sha256"] == semantic["source_sha256"]
+        assert measured["verdicts"]["ganak"] == semantic["verdict"]
+        assert measured["ganak_resolution"] == semantic["status"]
+        assert measured["ganak_weight_records"] > 0 and len(measured["ganak_cnf_sha256"]) == 64
     # Fail closed when manual WallTime is requested but its report is missing.
     # On recurring CI, do not silently admit a WallTime report at all.
     reports = list(artifacts.glob("walltime-report/**/paired-walltime-report.json"))

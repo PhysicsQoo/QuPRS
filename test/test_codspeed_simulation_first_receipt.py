@@ -23,12 +23,19 @@ def put(root, relative, value):
 def receipts(tmp_path):
     handoff = put(tmp_path, "quprs-sha-walltime-handoff/walltime-handoff.json", {
         "sha": SHA, "status": "HEAD_SEMANTIC_HANDOFF_PASS",
-        "cases": {name: {"verdict": "equivalent", "status": "PASS"}
+         "cases": {name: {"verdict": "equivalent", "status": "PASS",
+                          "source_sha256": ["a"*64, "b"*64]}
                   for name in ALL_WALLTIME_CASE_IDS},
     })
     native = put(tmp_path, "quprs-sha-rawmocs-cpu-rust/evidence.json", {
         "sha": SHA, "status": "NATIVE_SIMULATION_OUTPUT_PARITY_PASS",
-        "completed_output_count": 12, "simulation_track_subprocess": True,
+         "completed_output_count": 16, "simulation_track_subprocess": True,
+        "ganak_version": "2.8.0",
+        "cases": {name: {"source_sha256": ["a"*64, "b"*64],
+                         "verdicts": {"ganak":"equivalent"},
+                         "ganak_resolution": "PASS", "ganak_weight_records": 2,
+                         "ganak_cnf_sha256": "c"*64}
+                  for name in ("vqe4","grover4")},
     })
     return tmp_path, handoff, native
 
@@ -84,6 +91,15 @@ def test_wrong_head_fails(receipts):
     root, _, native = receipts
     value = json.loads(native.read_text())
     value["sha"] = BASE
+    native.write_text(json.dumps(value))
+    with pytest.raises(AssertionError):
+        audit(SHA, root)
+
+
+def test_ganak_native_semantic_mismatch_fails(receipts):
+    root, _, native = receipts
+    value = json.loads(native.read_text())
+    value["cases"]["vqe4"]["verdicts"]["ganak"] = "not_equivalent"
     native.write_text(json.dumps(value))
     with pytest.raises(AssertionError):
         audit(SHA, root)

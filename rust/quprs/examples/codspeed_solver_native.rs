@@ -23,7 +23,7 @@ fn main() -> anyhow::Result<()> {
                 "proportional" => VerificationStrategy::Proportional,
                 _ => anyhow::bail!("unsupported strategy"),
             };
-            ensure!(matches!(a[2].as_str(), "gpmc" | "rawmocs"), "unsupported solver");
+            ensure!(matches!(a[2].as_str(), "gpmc" | "rawmocs" | "ganak"), "unsupported solver");
             let options = VerificationOptions {
                 method, strategy, tool_name: a[2].clone(),
                 timeout_secs: if env::var("QUPRS_RAWMOCS_MATRIX_EXTENDED").as_deref() == Ok("1") {120} else {30},
@@ -34,8 +34,20 @@ fn main() -> anyhow::Result<()> {
             let result = check_equivalence_with_options(n, &left, &right, &options)?;
             ensure!(result.solver_invoked && result.tool_name == a[2], "solver not invoked");
             let verdict = result.equivalent();
-            ensure!(if a[7] == "positive" {matches!(verdict, "equivalent" | "equivalent*")} else {verdict == a[7]}, "unexpected verdict {verdict}");
+            let positive = matches!(verdict, "equivalent" | "equivalent*");
+            let ganak_limit = a[2] == "ganak" && verdict == "not_equivalent"
+                && result.wmc_printed_verdict == Some("unknown")
+                && result.wmc_precision_reason == Some("ganak_point_estimate_resolution_limited")
+                && result.wmc_print_resolution_distance.is_some_and(|d| d.is_finite() && d > 1e-8);
+            ensure!(match a[7].as_str() {
+                "positive" => positive,
+                "ganak-source-positive" => a[2] == "ganak" && (positive || ganak_limit),
+                _ => verdict == a[7],
+            }, "unexpected verdict {verdict}");
             println!("NATIVE_VERIFY {} {} {}", a[2], verdict, result.solver_invoked);
+            if a[2] == "ganak" {
+                println!("NATIVE_GANAK_RESOLUTION {}", if ganak_limit {"EXTERNAL_GANAK_PRINT_LIMITATION"} else {"PASS"});
+            }
         }
         Some("rawmocs-count") => {
             ensure!(a.len() == 3);
@@ -48,15 +60,17 @@ fn main() -> anyhow::Result<()> {
             ensure!(r.real_mpfr().binary().precision_bits == 100 && r.imag_mpfr().binary().precision_bits == 100);
             println!("NATIVE_COUNT {} {}", r.real, r.imag);
         }
-        Some("parse-gpmc") => {
+        Some("parse-gpmc" | "parse-ganak") => {
             ensure!(a.len() == 3);
             let out = fs::read_to_string(&a[2])?;
             let precision: Vec<_> = out.lines().filter_map(|l| l.strip_prefix("c o precision ")).collect();
-            ensure!(precision.len() == 1 && precision[0].trim() == "30", "unexpected GPMC precision");
+            if a[1] == "parse-gpmc" {
+                ensure!(precision.len() == 1 && precision[0].trim() == "30", "unexpected GPMC precision");
+            }
             let count = quprs::precision_count::parse_stdout(&out)?;
             println!("NATIVE_COUNT {} {}", count.real, count.imag);
         }
-        _ => anyhow::bail!("expected verify, rawmocs-count, or parse-gpmc"),
+        _ => anyhow::bail!("expected verify, rawmocs-count, parse-gpmc, or parse-ganak"),
     }
     Ok(())
 }

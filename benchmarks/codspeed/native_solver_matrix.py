@@ -1,9 +1,10 @@
 """Native Simulation qualification and audit. Python only orchestrates; never measured.
 
 Solver-inclusive native verifier and solver-only direct binaries use separate
-identities. Both solver-only arms read the exact GPMC-produced weighted CNF.
-The simulation runner must separately prove child CPU attribution via CodSpeed
-process/flamegraph readback before any historical WallTime job is retired.
+identities. GPMC and RaWMoCS read identical CNF bytes. Ganak reads a syntax-only
+translation, preserving literal weights exactly but not claiming matched
+working/print precision. Its production E2E arm has separate precision-limit
+admission. CPU attribution still requires CodSpeed process/flamegraph readback.
 """
 import hashlib
 import json
@@ -22,17 +23,14 @@ EXTENDED = os.environ.get("QUPRS_RAWMOCS_MATRIX_EXTENDED") == "1"
 PIN = json.loads((ROOT / "scripts/web/rawmocs-release.json").read_text())
 QASM = 'OPENQASM 2.0;\ninclude "qelib1.inc";\nqreg q[1];\n'
 ARMS = ("gpmc", "rawmocs")
-CASES = [
-    ("t1_neq", None, "Difference", False, "wmc_only", "not_equivalent"),
-    ("hh1_eq", None, "Difference", False, "wmc_only", "equivalent"),
-    ("vqe4", "vqe_nativegates_ibm_qiskit_opt0_4.qasm", "proportional", False, "hybrid", "positive"),
-    ("grover4", "grover-noancilla_nativegates_ibm_qiskit_opt0_4.qasm", "proportional", True, "hybrid", "positive"),
-]
-if EXTENDED:
-    CASES += [
-        ("qaoa7", "qaoa_nativegates_ibm_qiskit_opt0_7.qasm", "proportional", False, "hybrid", "positive"),
-        ("qft16", "qft_nativegates_ibm_qiskit_opt0_16.qasm", "proportional", True, "hybrid", "positive"),
-    ]
+sys.path.insert(0, str(ROOT))
+from benchmarks.codspeed.case_registry import RAWMOCS_MATRIX_SHORT, RAWMOCS_MATRIX_LONG
+
+CASES = RAWMOCS_MATRIX_SHORT + RAWMOCS_MATRIX_LONG if EXTENDED else RAWMOCS_MATRIX_SHORT
+# Start with the two historically admitted source/precision-limit cases.
+GANAK_CASES = {"vqe4", "grover4"}
+GANAK = Path(os.environ["QUPRS_GANAK_PATH"]).resolve()
+
 
 
 def digest(path):
@@ -68,8 +66,8 @@ def verify_marker(stdout, solver):
 
 
 def count_marker(stdout, solver, path):
-    if solver == "gpmc":
-        stdout = run([BIN, "parse-gpmc", path])
+    if solver in {"gpmc", "ganak"}:
+        stdout = run([BIN, f"parse-{solver}", path])
     rows = [line.split() for line in stdout.splitlines() if line.startswith("NATIVE_COUNT ")]
     assert len(rows) == 1 and len(rows[0]) == 3, rows
     return [str(Fraction(x)) for x in rows[0][1:]]
@@ -79,6 +77,45 @@ def parity(g, r):
     g, r = [Fraction(x) for x in g], [Fraction(x) for x in r]
     scale = max(Fraction(1), *(abs(x) for x in g+r))
     assert max(abs(a-b) for a,b in zip(g,r)) <= scale / 10**24, (g,r)
+
+
+def ganak_dialect(source, target):
+    """Preserve clauses, literal IDs and exact decimal values; syntax only."""
+    lines = []
+    weights = 0
+    for line in source.read_text().splitlines(keepends=True):
+        if line.startswith("c p weight "):
+            parts = line.split()
+            assert len(parts) == 7 and parts[-1] == "0", line
+            _, _, _, literal, real, imag, _ = parts
+            int(literal)
+            re, im = Fraction(real), Fraction(imag)
+            # Do not pass through binary float; retain decimal token spelling.
+            imag_abs = imag.lstrip("+-")
+            assert Fraction(imag_abs) == abs(im)
+            sign = "-" if im < 0 else "+"
+            assert Fraction(real) == re
+            lines.append(f"c p weight {literal} {real} {sign} {imag_abs}i 0\n")
+            weights += 1
+        else:
+            lines.append(line)
+    assert weights > 0
+    target.write_text("".join(lines))
+    return weights
+
+
+def ganak_resolution(stdout):
+    prefix = "NATIVE_GANAK_RESOLUTION "
+    rows = [line[len(prefix):] for line in stdout.splitlines() if line.startswith(prefix)]
+    assert len(rows) == 1 and rows[0] in {"PASS", "EXTERNAL_GANAK_PRINT_LIMITATION"}
+    return rows[0]
+
+
+def count_compatibility(g, a):
+    # A bounded printed-count diagnostic only, never a 30-digit or distance proof.
+    g, a = [Fraction(x) for x in g], [Fraction(x) for x in a]
+    scale = max(Fraction(1), *(abs(x) for x in g+a))
+    assert max(abs(x-y) for x,y in zip(g,a)) <= scale / 10**12, (g,a)
 
 
 def register(config, label, cmd):
@@ -95,6 +132,9 @@ def prepare():
     report = {"status":"PREPARING", "sha":os.environ["HEAD_SHA"],
               "rawmocs_version":PIN["version"], "rawmocs_revision":PIN["revision"],
               "gpmc_sha256":digest(GPMC), "native_binary_sha256":digest(BIN),
+              "ganak_sha256":digest(GANAK), "ganak_version":"2.8.0",
+              "ganak_solver_only_scope":"same_exact_decimal_weights_distinct_dialect_and_precision",
+              "ganak_printed_count_diagnostic_relative_or_absolute_tolerance":"1e-12",
               "requested_digits":30, "rawmocs_working_bits":100,
               "simulation_track_subprocess":True,
               "child_cpu_attribution":"PENDING_CODSPEED_PROCESS_READBACK",
@@ -137,6 +177,21 @@ def prepare():
                 register(config,f"count-{name}-{solver}",cmd)
             parity(counts["gpmc"],counts["rawmocs"])
             row["counts"] = counts
+        if name in GANAK_CASES:
+            cmd = [BIN,"verify","ganak",method,strategy,left,right,"ganak-source-positive"]
+            stdout = run(cmd)
+            row["verdicts"]["ganak"] = verify_marker(stdout,"ganak")
+            row["ganak_resolution"] = ganak_resolution(stdout)
+            register(config,f"e2e-{name}-ganak",cmd)
+            translated = OUT/f"{name}.ganak.cnf"
+            row["ganak_weight_records"] = ganak_dialect(cnf,translated)
+            row["ganak_cnf_sha256"] = digest(translated)
+            cmd = [GANAK,"--mode=6",translated]
+            output = OUT/f"count-dialect-{name}-ganak.preflight.stdout"
+            output.write_text(run(cmd))
+            row["ganak_count"] = count_marker(output.read_text(),"ganak",output)
+            count_compatibility(row["counts"]["gpmc"],row["ganak_count"])
+            register(config,f"count-dialect-{name}-ganak",cmd)
     report["status"] = "PREFLIGHT_PASS"
     (ROOT/"codspeed-native.generated.yml").write_text("\n".join(config)+"\n")
     (OUT/"evidence.json").write_text(json.dumps(report,indent=2)+"\n")
@@ -148,6 +203,7 @@ def audit():
     report=json.loads(path.read_text())
     assert report["status"]=="PREFLIGHT_PASS" and report["sha"]==os.environ["HEAD_SHA"]
     assert report["native_binary_sha256"]==digest(BIN) and report["gpmc_sha256"]==digest(GPMC)
+    assert report["ganak_sha256"]==digest(GANAK)
     count=0
     for name,row in report["cases"].items():
         assert [digest(Path(p)) for p in row["source"]]==row["source_sha256"]
@@ -160,7 +216,17 @@ def audit():
                 p=OUT/f"count-{name}-{solver}.simulation.stdout"
                 assert count_marker(p.read_text(),solver,p)==row["counts"][solver]
                 count+=1
-    assert count == (20 if EXTENDED else 12), count
+        if name in GANAK_CASES:
+            p=OUT/f"e2e-{name}-ganak.simulation.stdout"
+            stdout=p.read_text()
+            assert verify_marker(stdout,"ganak")==row["verdicts"]["ganak"]
+            assert ganak_resolution(stdout)==row["ganak_resolution"]
+            p=OUT/f"count-dialect-{name}-ganak.simulation.stdout"
+            assert digest(OUT/f"{name}.ganak.cnf")==row["ganak_cnf_sha256"]
+            assert count_marker(p.read_text(),"ganak",p)==row["ganak_count"]
+            count_compatibility(row["counts"]["gpmc"],row["ganak_count"])
+            count+=2
+    assert count == (24 if EXTENDED else 16), count
     report.update(status="NATIVE_SIMULATION_OUTPUT_PARITY_PASS",
                   completed_output_count=count,
                   codspeed_run_id=os.environ.get("CODSPEED_RUN_ID") or None)

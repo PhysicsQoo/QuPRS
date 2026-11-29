@@ -589,7 +589,7 @@ jobs:
   solver-inclusive-cpu:
     # Keep the existing manual subprocess cohort and add an independent,
     # bounded production Native matrix; no second workflow or legacy ID drift.
-    needs: [ci-impact]
+    needs: [ci-impact, ganak-prefetch]
     if: ${{ (needs.ci-impact.outputs.run_heavy == 'true' && github.event.action != 'edited' && !(github.event_name == 'workflow_dispatch' && inputs.pilot_only)) || (github.event_name == 'workflow_dispatch' && inputs.include_solver_cpu) }}
     name: ${{ matrix.cohort == 'legacy' && 'Same SHA Solver subprocess CPU (manual)' || format('Same SHA RaWMoCS / GPMC CPU ({0})', matrix.cohort) }}
     runs-on: ubuntu-24.04
@@ -622,7 +622,13 @@ jobs:
       - name: Restore pinned Ganak archive when available
         if: matrix.cohort != 'rust'
         uses: ./.github/actions/cache-ganak-release
-      - name: Build locked Rust native verifier and provision pinned C++ GPMC
+      - name: Restore exact-run Ganak archive for native matrix
+        if: matrix.cohort == 'rust'
+        uses: actions/download-artifact@v4
+        with:
+          name: quprs-ganak-2-8-0-linux-x64
+          path: rust/target/ganak-release-cache
+      - name: Build locked Rust native verifier and provision pinned C++ solvers
         if: matrix.cohort == 'rust'
         env:
           QUPRS_SOLVER_PROVISION: external
@@ -634,6 +640,13 @@ jobs:
           python scripts/web/rawmocs-release.py check
           python scripts/install_gpmc_release.py --dest "$RUNNER_TEMP/gpmc" > "$RUNNER_TEMP/gpmc-provenance.json"
           echo "QUPRS_GPMC_PATH=$RUNNER_TEMP/gpmc" >> "$GITHUB_ENV"
+          read -r archive archive_hash exe_hash <<<"$(awk '$1=="linux" && $2=="x86_64" {print $3, $4, $5}' src/QuPRS/utils/ganak-release.txt)"
+          echo "$archive_hash  rust/target/ganak-release-cache/$archive" | sha256sum --check
+          tar -xOzf "rust/target/ganak-release-cache/$archive" ganak > "$RUNNER_TEMP/ganak"
+          echo "$exe_hash  $RUNNER_TEMP/ganak" | sha256sum --check
+          chmod 755 "$RUNNER_TEMP/ganak"
+          "$RUNNER_TEMP/ganak" --version | grep -F b4ca02f78301aadeb7fa9acb5ed1524dc3fa0281
+          echo "QUPRS_GANAK_PATH=$RUNNER_TEMP/ganak" >> "$GITHUB_ENV"
           cargo build --locked --release --manifest-path rust/Cargo.toml -p quprs --features rawmocs-native --example codspeed_solver_native
       - name: Capture exact CNF and qualify native pairs outside Simulation
         if: matrix.cohort == 'rust'

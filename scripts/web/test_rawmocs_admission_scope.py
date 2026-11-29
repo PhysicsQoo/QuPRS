@@ -2,7 +2,7 @@
 import sys
 from pathlib import Path
 import unittest
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"scripts/web"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from rawmocs_admission_scope import full_required
 
 

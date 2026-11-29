@@ -1,6 +1,6 @@
 """Conservative routing for the existing RaWMoCS admission job.
 
-Browser-only changes still run the offline pin/mirror/selector contracts;
+Browser-only changes still run the offline pin/mirror contracts;
 Website CI owns browser integration. Native/Python boundary or release
 contract changes keep the full official API gate until coverage transfers.
 """
@@ -10,8 +10,8 @@ from pathlib import Path
 
 FULL_PATHS = {
     "scripts/web/rawmocs-release.json", "scripts/web/rawmocs-release.py",
-    "scripts/web/rawmocs_admission_scope.py", "test/test_rawmocs_admission_scope.py",
-    "test/test_rawmocs_update_contract.py", ".github/workflows/rawmocs-version.yml",
+    "scripts/web/rawmocs_admission_scope.py", "scripts/web/test_rawmocs_admission_scope.py",
+    "scripts/web/test_rawmocs_update_contract.py", ".github/workflows/rawmocs-version.yml",
     "rust/Cargo.lock", "rust/quprs/Cargo.lock", "rust/quprs/Cargo.toml",
     "rust/quprs/src/lib.rs", "rust/quprs/tests/rawmocs_native.rs",
     "src/QuPRS/interface/load_qiskit.py", "src/QuPRS/interface/rust_isolation.py",

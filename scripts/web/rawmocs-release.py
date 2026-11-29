@@ -98,11 +98,23 @@ def verify_downloads(p,d):
         for n,h in expected.items():require(hashlib.sha256(z.read(n)).hexdigest()==h,"archive member mismatch "+n)
         require(z.read("rawmocs.wasm")[:4]==b"\x00asm","not WASM")
     return m
-def refresh(version):
-    old=load();check(old);p=metadata(version);v=p["version"]
+def plan_refresh(version):
+    old=load();check(old);p=metadata(version)
+    validate(p)
+    require(p==old or tuple(map(int,p["version"].split(".")))>tuple(map(int,old["version"].split("."))),"downgrade or changed same-version release refused")
+    return {"base":old,"candidate":p}
+
+def apply_refresh(plan,download_dir=None):
+    old=load();check(old)
+    require(set(plan)=={"base","candidate"} and plan["base"]==old,"stale release update plan")
+    p=plan["candidate"];validate(p);v=p["version"]
     if p==old:print("RAWMOCS_ALREADY_CURRENT",v);return
     require(tuple(map(int,v.split(".")))>tuple(map(int,old["version"].split("."))),"downgrade or changed same-version release refused")
-    with tempfile.TemporaryDirectory() as d:verify_downloads(p,Path(d))
+    if download_dir is None:
+        with tempfile.TemporaryDirectory() as d:verify_downloads(p,Path(d))
+    else:
+        # Reuse these already verified official assets in this exact admission job.
+        verify_downloads(p,Path(download_dir))
     manifest=ROOT/"rust/quprs/Cargo.toml";s=manifest.read_text();needle='version = "='+old["version"]+'"'
     require(s.count(needle)==1,"native manifest anchor");manifest.write_text(s.replace(needle,'version = "='+v+'"'))
     for name,patterns in MIRRORS.items():
@@ -116,12 +128,24 @@ def refresh(version):
     check(p)
     PIN.write_text(json.dumps(p,indent=2,sort_keys=True)+"\n")
     print("RAWMOCS_UPDATE_CANDIDATE",v,flush=True)
+def refresh(version):
+    apply_refresh(plan_refresh(version))
+
 if __name__=="__main__":
-    ap=argparse.ArgumentParser();ap.add_argument("command",choices=["check","refresh","fetch"]);ap.add_argument("argument",nargs="?");a=ap.parse_args()
+    ap=argparse.ArgumentParser();ap.add_argument("command",choices=["check","refresh","fetch","plan","apply-plan"]);ap.add_argument("argument",nargs="?");ap.add_argument("--plan-file",type=Path);ap.add_argument("--download-dir",type=Path);a=ap.parse_args()
     if a.command=="check":check(load())
-    elif a.command=="refresh":
+    elif a.command in {"refresh","plan"}:
         require(a.argument=="latest" or bool(re.fullmatch(VERSION,a.argument or "")),"specify stable version or latest")
-        refresh(a.argument)
+        if a.command=="refresh":
+            refresh(a.argument)
+        else:
+            require(a.plan_file is not None,"plan file required")
+            plan=plan_refresh(a.argument)
+            a.plan_file.write_text(json.dumps(plan,sort_keys=True)+"\n")
+            print("RAWMOCS_REFRESH_PLAN", "UPDATE" if plan["base"]!=plan["candidate"] else "ALREADY_CURRENT")
+    elif a.command=="apply-plan":
+        require(a.plan_file is not None and a.download_dir is not None,"plan file and download directory required")
+        apply_refresh(json.loads(a.plan_file.read_text()),a.download_dir)
     else:
         p=load();check(p);require(metadata(p["version"])==p,"official release identity changed")
         verify_downloads(p,Path(a.argument));print("RAWMOCS_OFFICIAL_RELEASE_PASS",p["version"])

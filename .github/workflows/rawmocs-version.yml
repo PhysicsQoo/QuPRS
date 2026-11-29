@@ -17,9 +17,9 @@ on:
       - 'src/QuPRS/utils/precision_count.py'
       - 'test/test_rawmocs_python_api.py'
       - 'test/test_default_rust_backend.py'
-      - 'test/test_rawmocs_update_contract.py'
+      - 'scripts/web/test_rawmocs_update_contract.py'
       - 'scripts/web/rawmocs_admission_scope.py'
-      - 'test/test_rawmocs_admission_scope.py'
+      - 'scripts/web/test_rawmocs_admission_scope.py'
       - 'web/**'
       - 'rust/web/src/lib.rs'
       - '.github/workflows/rawmocs-version.yml'
@@ -42,6 +42,8 @@ concurrency:
   cancel-in-progress: false
 jobs:
   admission:
+    outputs:
+      changed: ${{ steps.plan.outputs.changed }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -58,13 +60,11 @@ jobs:
           python-version: '3.12'
       - name: Offline unified pin and update contracts
         run: |
-          python3 test/test_rawmocs_update_contract.py -v
-          python3 test/test_rawmocs_admission_scope.py -v
+          python3 scripts/web/test_rawmocs_update_contract.py -v
+          python3 scripts/web/test_rawmocs_admission_scope.py -v
           python3 scripts/web/rawmocs-release.py check
           python3 -m py_compile src/QuPRS/interface/load_qiskit.py src/QuPRS/interface/rust_isolation.py
           if git grep -n 'rawmocs_rust_native' -- rust/quprs/src rust/quprs/tests src/QuPRS web; then exit 1; fi
-          node web/tests/host.cjs
-          node web/tests/solver-selector.cjs
       - name: Select full release admission only when necessary
         id: scope
         env:
@@ -72,38 +72,53 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           EVENT: ${{ github.event_name }}
         run: python3 scripts/web/rawmocs_admission_scope.py
-      - uses: dtolnay/rust-toolchain@stable
-        if: steps.scope.outputs.full == 'true'
-      - uses: Swatinem/rust-cache@v2
-        if: steps.scope.outputs.full == 'true'
-        with:
-          workspaces: rust -> target
-          key: rawmocs-version-admission
-          cache-workspace-crates: "false"
-      - name: Synchronize requested release (manual only)
+      - name: Resolve official release metadata before allocating Rust
         if: github.event_name == 'workflow_dispatch'
+        id: plan
         env:
           REQUESTED_VERSION: ${{ inputs.version }}
-        run: python3 scripts/web/rawmocs-release.py refresh "$REQUESTED_VERSION"
+        run: |
+          set -euo pipefail
+          python3 scripts/web/rawmocs-release.py plan "$REQUESTED_VERSION" --plan-file "$RUNNER_TEMP/rawmocs-plan.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          p=json.loads((Path(os.environ["RUNNER_TEMP"])/"rawmocs-plan.json").read_text())
+          with open(os.environ["GITHUB_OUTPUT"],"a") as f:
+              f.write("changed="+str(p["base"]!=p["candidate"]).lower()+"\n")
+          PY
       - name: Select expensive asset and API validation
         id: full
         env:
           ROUTED_FULL: ${{ steps.scope.outputs.full }}
           FORCE_FULL: ${{ inputs.full_validation }}
           EVENT: ${{ github.event_name }}
+          CHANGED: ${{ steps.plan.outputs.changed }}
         run: |
           set -euo pipefail
           full="$ROUTED_FULL"
           if [[ "$EVENT" == workflow_dispatch ]]; then
-            if git diff --quiet && [[ "$FORCE_FULL" != true ]]; then full=false; fi
+            test "$CHANGED" = true || test "$CHANGED" = false
+            full=false
+            if [[ "$CHANGED" == true || "$FORCE_FULL" == true ]]; then full=true; fi
           fi
           echo "run=$full" >> "$GITHUB_OUTPUT"
           echo "RAWMOCS_FULL_ADMISSION=$full"
-      - name: Check unified manifest and official bytes
+      - uses: dtolnay/rust-toolchain@stable
         if: steps.full.outputs.run == 'true'
+      - uses: Swatinem/rust-cache@v2
+        if: steps.full.outputs.run == 'true'
+        with:
+          workspaces: rust -> target
+          key: rawmocs-version-admission
+          cache-workspace-crates: "false"
+      - name: Apply planned update and retain verified official assets
+        if: github.event_name == 'workflow_dispatch' && steps.plan.outputs.changed == 'true'
         run: |
-          python3 scripts/web/rawmocs-release.py check
-          python3 scripts/web/rawmocs-release.py fetch "$RUNNER_TEMP/rawmocs"
+          python3 scripts/web/rawmocs-release.py apply-plan --plan-file "$RUNNER_TEMP/rawmocs-plan.json" --download-dir "$RUNNER_TEMP/rawmocs"
+      - name: Verify current official assets (PR or explicit full revalidation)
+        if: steps.full.outputs.run == 'true' && steps.plan.outputs.changed != 'true'
+        run: python3 scripts/web/rawmocs-release.py fetch "$RUNNER_TEMP/rawmocs"
       - name: Native registry dependency and scoped tests
         if: steps.full.outputs.run == 'true'
         run: |
@@ -136,18 +151,18 @@ jobs:
           path: ${{ runner.temp }}/python-evidence/
           if-no-files-found: ignore
       - name: Save candidate diff for review
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && steps.plan.outputs.changed == 'true'
         run: |
           git diff --check
           git diff --binary > "$RUNNER_TEMP/rawmocs-update.patch"
           git diff --stat
       - uses: actions/upload-artifact@v4
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && steps.plan.outputs.changed == 'true'
         with:
           name: rawmocs-update-candidate
           path: ${{ runner.temp }}/rawmocs-update.patch
   propose:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && needs.admission.outputs.changed == 'true'
     needs: admission
     runs-on: ubuntu-24.04
     timeout-minutes: 5

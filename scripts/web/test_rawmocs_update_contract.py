@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-ROOT=Path(__file__).resolve().parents[1]
+ROOT=Path(__file__).resolve().parents[2]
 spec=importlib.util.spec_from_file_location("release",ROOT/"scripts/web/rawmocs-release.py")
 release=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(release)
@@ -48,6 +48,30 @@ class UpdateContract(unittest.TestCase):
         with patch.object(release,"metadata",return_value=self.old) as lookup,              patch.object(release,"verify_downloads") as fetch,              patch.object(release.subprocess,"run") as cargo:
             release.refresh("latest")
             lookup.assert_called_once_with("latest")
+            fetch.assert_not_called();cargo.assert_not_called()
+        self.assertEqual(before,self.snapshot())
+
+    def test_plan_only_never_downloads_or_runs_cargo(self):
+        before=self.snapshot()
+        with patch.object(release,"metadata",return_value=self.future()), patch.object(release,"verify_downloads") as fetch, patch.object(release.subprocess,"run") as cargo:
+            plan=release.plan_refresh("latest")
+            self.assertNotEqual(plan["base"],plan["candidate"])
+            fetch.assert_not_called();cargo.assert_not_called()
+        self.assertEqual(before,self.snapshot())
+
+    def test_stale_plan_fails_without_assets_or_mutation(self):
+        before=self.snapshot()
+        plan={"base":self.future(),"candidate":self.future()}
+        with patch.object(release,"verify_downloads") as fetch, patch.object(release.subprocess,"run") as cargo:
+            with self.assertRaisesRegex(ValueError,"stale release update plan"):
+                release.apply_refresh(plan,self.root/"assets")
+            fetch.assert_not_called();cargo.assert_not_called()
+        self.assertEqual(before,self.snapshot())
+
+    def test_current_plan_skips_assets_and_cargo(self):
+        before=self.snapshot()
+        with patch.object(release,"verify_downloads") as fetch, patch.object(release.subprocess,"run") as cargo:
+            release.apply_refresh({"base":self.old,"candidate":self.old},self.root/"assets")
             fetch.assert_not_called();cargo.assert_not_called()
         self.assertEqual(before,self.snapshot())
 
@@ -93,8 +117,9 @@ class UpdateContract(unittest.TestCase):
             s,n=re.subn(pattern,lambda m:m[1]+v+m[2]+p["assets"][f"rawmocs-{v}.crate"]["sha256"]+m[3],s)
             self.assertEqual(n,1);lock.write_text(s)
         with patch.object(release,"metadata",return_value=p),              patch.object(release,"verify_downloads") as fetch,              patch.object(release.subprocess,"run",side_effect=cargo):
-            release.refresh(v)
-            fetch.assert_called_once()
+            plan=release.plan_refresh(v)
+            release.apply_refresh(plan,self.root/"verified-assets")
+            fetch.assert_called_once_with(p,self.root/"verified-assets")
         self.assertEqual(len(calls),2)
         self.assertEqual(release.load(),p)
         release.check(p)

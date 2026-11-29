@@ -12,6 +12,10 @@ on:
       - 'rust/quprs/tests/rawmocs_native.rs'
       - 'src/QuPRS/interface/load_qiskit.py'
       - 'src/QuPRS/interface/rust_isolation.py'
+      - 'src/QuPRS/interface/ps2wmc.py'
+      - 'src/QuPRS/utils/solver_adapter.py'
+      - 'src/QuPRS/utils/precision_count.py'
+      - 'test/test_rawmocs_python_api.py'
       - '.github/workflows/rawmocs-version.yml'
   workflow_dispatch:
     inputs:
@@ -28,7 +32,7 @@ concurrency:
 jobs:
   admission:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     env:
       GH_TOKEN: ${{ github.token }}
       QUPRS_SOLVER_PROVISION: external
@@ -36,6 +40,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -61,6 +68,25 @@ jobs:
           if git grep -n 'rawmocs_rust_native' -- rust/quprs/src rust/quprs/tests src/QuPRS web; then exit 1; fi
           node web/tests/host.cjs
           node web/tests/solver-selector.cjs
+      - name: Python API and public Rust FFI admission (official source distribution)
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/python-evidence" "$RUNNER_TEMP/quprs-wheel"
+          python -m pip install 'maturin>=1.8,<2' 'pytest>=8,<9'
+          v=$(python -c 'import json;print(json.load(open("scripts/web/rawmocs-release.json"))["version"])')
+          CARGO_TARGET_DIR="$RUNNER_TEMP/rawmocs-python-target" python -m pip install "$RUNNER_TEMP/rawmocs/rawmocs-$v.tar.gz"
+          maturin build --locked --features rawmocs-native --interpreter python --out "$RUNNER_TEMP/quprs-wheel" --compatibility off
+          python -m pip install "$RUNNER_TEMP/quprs-wheel/"*.whl
+          python -m pip check
+          python -m pytest -q test/test_rawmocs_python_api.py --junitxml="$RUNNER_TEMP/python-evidence/junit.xml" 2>&1 | tee "$RUNNER_TEMP/python-evidence/pytest.log"
+          python -m pip freeze > "$RUNNER_TEMP/python-evidence/pip-freeze.txt"
+          echo RAWMOCS_PYTHON_API_ADMISSION_PASS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rawmocs-python-admission-evidence
+          path: ${{ runner.temp }}/python-evidence/
+          if-no-files-found: ignore
       - name: Save candidate diff for review
         if: github.event_name == 'workflow_dispatch'
         run: |

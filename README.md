@@ -566,3 +566,15 @@ This project utilizes `gpmc`, a binary component developed by Kenji Hashimoto, f
 
 
 
+
+
+### Optional RaWMoCS solver (integration candidate)
+
+Use `tool_name="rawmocs"` for either QuPRS backend. The Python backend calls
+RaWMoCS's public Python API directly; install the exact official Python source
+package matching the unified release pin in `scripts/web/rawmocs-release.json`.
+At v0.5.0 the Python package supports CPython 3.12 only. This optional solver
+does not change QuPRS's supported Python versions or default dependencies.
+The Rust backend instead needs a QuPRS extension built with `rawmocs-native`;
+it does not import the RaWMoCS Python package. Missing or mismatched packages
+fail explicitly when the Python WMC counter is needed, without fallback.

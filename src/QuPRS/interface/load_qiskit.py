@@ -329,8 +329,9 @@ def check_equivalence(
             - 'Naive': Uses a naive strategy.
             - 'Straightforward': Uses a straightforward strategy.
         tool_name (str, optional): External WMC solver selection: "gpmc"
-            (default), "ganak", or "rawmocs" (Rust backend and
-            an extension built with the optional rawmocs-native feature).
+            (default), "ganak", or "rawmocs". RaWMoCS uses its optional
+            Python API for backend="python" and the rawmocs-native Cargo
+            feature for backend="rust".
             This applies when a weighted count is
             required, including Hybrid fallback and WMC-only runs. QuPRS
             does not silently switch to another solver on failure.
@@ -405,9 +406,6 @@ def check_equivalence(
             "Invalid method parameter. Choose from 'hybrid', "
             "'reduction_rules', or 'wmc_only'."
         )
-
-    if tool_name == "rawmocs" and backend != "rust":
-        raise ValueError("rawmocs requires backend=\"rust\"")
 
     if backend == "rust":
         scalar_options = _rust_qiskit_scalar_options(circuit1, circuit2)

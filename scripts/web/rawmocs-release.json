@@ -26,6 +26,10 @@
     "wasm-SHA256SUMS": {
       "id": 804683333,
       "sha256": "ec1e6a0da151cc9d2ebb9717a792bf483fe59eede022ede2a09c1d276347a518"
+    },
+    "rawmocs-0.5.0.tar.gz": {
+      "id": 804683264,
+      "sha256": "554bc6019c12f365ba4d4e9420914eaad20ca5fa14ff3f5dc5937eeb99b56ecc"
     }
   }
 }

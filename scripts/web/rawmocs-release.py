@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """One immutable RaWMoCS release pin for native and browser. Network only on explicit refresh/stage."""
 from pathlib import Path, PurePosixPath
-import argparse, hashlib, json, re, stat, subprocess, tempfile, tomllib, zipfile
+import argparse, hashlib, json, re, stat, subprocess, tarfile, tempfile, tomllib, zipfile
+from email.parser import BytesParser
 ROOT=Path(__file__).resolve().parents[2]
 PIN=ROOT/"scripts/web/rawmocs-release.json"
 REPO="PhysicsQoo/RaWMoCS"
@@ -11,6 +12,7 @@ REV=r"[0-9a-f]{40}"
 # Version strings below are generated mirrors. The updater replaces only these
 # known contexts, then checks every mirror against the single release pin.
 MIRRORS={
+ "src/QuPRS/utils/solver_adapter.py":[r'RAWMOCS_VERSION = "('+VERSION+r')"'],
  "rust/web/src/lib.rs":[r'report\["solver_version"\] = json!\("('+VERSION+r')"\)'],
  "web/engines/host.js":[r"launch\('rawmocs-v("+VERSION+r")/worker\.js'"],
  "web/worker.js":[r"solver_version!=='("+VERSION+r")'"],
@@ -22,7 +24,7 @@ MIRRORS={
 def require(ok,reason):
     if not ok: raise ValueError(reason)
 def digest(path):return hashlib.sha256(path.read_bytes()).hexdigest()
-def names(v):return {f"rawmocs-{v}.crate",f"rawmocs-{v}-wasm.zip",f"rawmocs-{v}-wasm-source.zip","wasm-provenance.json","wasm-review.json","wasm-SHA256SUMS"}
+def names(v):return {f"rawmocs-{v}.crate",f"rawmocs-{v}.tar.gz",f"rawmocs-{v}-wasm.zip",f"rawmocs-{v}-wasm-source.zip","wasm-provenance.json","wasm-review.json","wasm-SHA256SUMS"}
 def load():
     p=json.loads(PIN.read_text());validate(p);return p
 def validate(p):
@@ -69,6 +71,16 @@ def verify_downloads(p,d):
     for n in sorted(p["assets"]):args+=["--pattern",n]
     subprocess.run(args,check=True,timeout=240)
     for n,a in p["assets"].items():require(digest(d/n)==a["sha256"],"download digest mismatch "+n)
+    with tarfile.open(d/f"rawmocs-{v}.tar.gz","r:gz") as archive:
+        rows=archive.getmembers()
+        require(len(rows)==len({x.name for x in rows}) and sum(x.size for x in rows)<=512*1024*1024,"invalid Python source archive")
+        for x in rows:
+            name=PurePosixPath(x.name)
+            require(not name.is_absolute() and ".." not in name.parts and (x.isfile() or x.isdir()),"unsafe Python source member")
+        info=archive.extractfile(f"rawmocs-{v}/PKG-INFO")
+        require(info is not None,"missing Python package metadata")
+        meta=BytesParser().parsebytes(info.read())
+        require(meta["Name"]=="rawmocs" and meta["Version"]==v,"Python package version mismatch")
     m=json.loads((d/"wasm-provenance.json").read_text())
     require(m["solver"]=="RaWMoCS" and m["status"]=="released" and m["version"]==v and m["revision"]==p["revision"],"release provenance mismatch")
     for name,field in [(f"rawmocs-{v}.crate","crate_sha256"),(f"rawmocs-{v}-wasm.zip","distribution_zip_sha256"),(f"rawmocs-{v}-wasm-source.zip","source_zip_sha256"),("wasm-review.json","review_sha256")]:

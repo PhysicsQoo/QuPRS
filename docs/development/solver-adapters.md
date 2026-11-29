@@ -102,3 +102,17 @@ QuPRS FFI used for source-distribution tests, without another QuPRS
 build. The other platform wheel identities are checked against the
 upstream release metadata and review; QuPRS consumer replay on those
 platforms is a separate qualification, not implied by this Linux test.
+
+### QuPRS release artifact qualification
+
+The shared release wheel builder explicitly enables `rawmocs-native` and
+tests the installed wheel under Python 3.11–3.14 without the Python
+`rawmocs` module. The CPython 3.12 consumer on each supported Linux/macOS
+platform then installs the exact official upstream wheel and exercises
+both public backends. Source-install qualification enables the same
+feature explicitly; ordinary source builds retain the opt-in contract
+(`pip install . --config-settings="build-args=--features rawmocs-native"`).
+This does not change the default GPMC solver or force installation of
+the optional upstream Python package. The candidate is for qualification
+only: tag publication is blocked until the QuPRS wheel's own native
+corresponding-source and exact-artifact redistribution review is complete.

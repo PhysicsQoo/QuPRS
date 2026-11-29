@@ -23,6 +23,8 @@ from QuPRS import check_equivalence
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--expected-version", required=True)
+    parser.add_argument("--require-rawmocs-native", action="store_true",
+                        help="require the actual installed Rust-native solver, without Python RaWMoCS")
     args = parser.parse_args()
 
     package = distribution("QuPRS")
@@ -100,6 +102,26 @@ def main() -> None:
                     "case": label, "backend": backend, "solver": solver,
                     "equivalent": result.equivalent, "tool_time": result.tool_time,
                 })
+    if args.require_rawmocs_native:
+        # Rust selection must work independently of the optional CP312
+        # Python package, including when installed under Python 3.11/3.13/3.14.
+        import importlib.util
+        if importlib.util.find_spec("rawmocs") is not None:
+            raise AssertionError("Native-only smoke must not rely on Python rawmocs")
+        for label, circuit, should_match in cases:
+            for safe_mode in (False, True):
+                result = check_equivalence(
+                    identity, circuit, method="wmc_only", tool_name="rawmocs",
+                    backend="rust", timeout=60, safe_mode=safe_mode,
+                )
+                valid = (result.equivalent in {"equivalent", "equivalent*"}
+                         if should_match else result.equivalent == "not_equivalent")
+                if not valid or result.tool_name != "rawmocs" or not result.wmc_solver_invoked:
+                    raise AssertionError(f"Installed native RaWMoCS failed: {label}, safe={safe_mode}, {result}")
+                measurements.append({"case": label, "backend": "rust", "solver": "rawmocs",
+                                     "safe_mode": safe_mode, "equivalent": result.equivalent})
+        print("QUPRS_INSTALLED_RAWMOCS_NATIVE_PASS", flush=True)
+
     # Preserve the Rust QASM2 transport contract: unequal explicit scalar
     # phases cannot be serialized faithfully and must fail closed, even when
     # their operators are equal up to global phase.

@@ -94,10 +94,8 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Run incremental routing and source-impact negative contracts
-        run: |
-          node .github/scripts/test-ci-impact-reuse.cjs
-          node .github/scripts/test-codspeed-pr-impact.cjs
+      - name: CodSpeed-specific source-impact negative contracts
+        run: node .github/scripts/test-codspeed-pr-impact.cjs
       - id: source_scope
         name: Require performance-bearing source changes before recurring measurement
         uses: actions/github-script@v7

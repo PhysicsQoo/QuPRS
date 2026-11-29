@@ -93,7 +93,6 @@ async function check() {
     size:150001,content:'QQ=='}},'oversized Rust source');
 
   for (const path of [
-    '.github/workflows/native-cross-platform-pr.yml',
     '.github/workflows/docker-build.yml'
   ]) {
     const yml=fs.readFileSync(path,'utf8');
@@ -112,6 +111,9 @@ async function check() {
     assert.doesNotThrow(()=>new AsyncFunction('github','context','core',js),
       'parse exact inline GitHub Actions JavaScript');
   }
+  const native=fs.readFileSync('.github/workflows/native-cross-platform-pr.yml','utf8');
+  assert.doesNotMatch(native,/ci-docs-only-admission\.cjs/,'explicit matrix request must not depend on obsolete docs filter');
+  assert.match(native,/ci-full-native/);
   const docker=fs.readFileSync('.github/workflows/docker-build.yml','utf8');
   assert.match(docker,/startsWith\(github\.ref, 'refs\/tags\/v'\)/,
     'release image publication must remain unchanged');

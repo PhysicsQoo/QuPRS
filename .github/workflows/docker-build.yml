@@ -78,10 +78,8 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Run incremental routing negative contracts
-        run: |
-          node .github/scripts/test-ci-impact-reuse.cjs
-          node .github/scripts/test-ci-docs-only-admission.cjs
+      - name: Docker-specific Rustdoc routing negative contracts
+        run: node .github/scripts/test-ci-docs-only-admission.cjs
       - id: source_scope
         name: Exclude proven Rustdoc-only first-run PRs
         uses: actions/github-script@v7

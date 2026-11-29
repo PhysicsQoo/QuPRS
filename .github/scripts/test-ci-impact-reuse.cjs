@@ -96,12 +96,6 @@ async function execute({files = [{filename: 'docs/development/notes.md'}], prior
   assert.equal(await execute({files: [{filename: '.github/workflows/wmc-conservative-policy.yml'}]}), false, 'unrelated WMC workflow does not force CodSpeed');
   assert.equal(await execute({workflowFile: 'wmc-conservative-policy.yml', files: [{filename: '.github/workflows/wmc-conservative-policy.yml'}]}), true, 'own workflow change forces validation');
   assert.equal(await execute({workflowFile: 'native-cross-platform-pr.yml', files: [{filename: '.github/workflows/pytest.yml'}]}), true, 'called pytest workflow invalidates native evidence');
-  assert.equal(await execute({jobs: [{name:'Native parser and QASM source semantics',status:'completed',conclusion:'success'}],
-      workflowFile:'rust-qasm-source-guard.yml', requiredJobs:[{name:'Native parser and QASM source semantics',count:1}]}), false, 'single current Rust QASM job is reusable');
-  assert.equal(await execute({jobs: [{name:'Native parser and QASM source semantics',status:'completed',conclusion:'skipped'}],
-      workflowFile:'rust-qasm-source-guard.yml', requiredJobs:[{name:'Native parser and QASM source semantics',count:1}]}), true, 'skipped Rust QASM job cannot be reused');
-  assert.equal(await execute({jobs: [{name:'Native parser and QASM source semantics (old)',status:'completed',conclusion:'success'}],
-      workflowFile:'rust-qasm-source-guard.yml', requiredJobs:[{name:'Native parser and QASM source semantics',count:1}]}), true, 'mismatched Rust QASM job identity cannot be reused');
   const {expectedSlots} = require('./native-matrix-reuse-admission.cjs');
   const names = expectedSlots.map(slot => {
     const [py, os] = slot.split('|');
@@ -119,3 +113,14 @@ async function execute({files = [{filename: 'docs/development/notes.md'}], prior
   assert.equal(await reuse(fullJobs.map((job,i)=>i===0?{...job,conclusion:'skipped'}:job)),true,'skipped slot cannot reuse');
   process.stdout.write('ci-impact-reuse: exact sixteen-slot and fail-closed contracts passed\\n');
 })().catch(error => { console.error(error); process.exitCode = 1; });
+
+
+// One current owner of the shared PR reuse fixture. Actual per-lane routing
+// and lane-specific fail-closed controls still execute in their own jobs.
+{
+  const fs=require('node:fs');
+  const root='.github/workflows/';
+  const owners=fs.readdirSync(root).filter(name=>name.endsWith('.yml') &&
+    fs.readFileSync(root+name,'utf8').split('\n').some(line=>/^\s*(?:run:\s*)?node \.github\/scripts\/test-ci-impact-reuse\.cjs\s*$/.test(line)));
+  assert.deepEqual(owners,['dev-fast.yml']);
+}

@@ -1,14 +1,9 @@
-name: Opt-in Rust One-Qubit Matrix Oracle
+# One manual owner of historical pinned-Qiskit native semantic diagnostics.
+# Ordinary resolved-dependency regressions remain in native-qasm3-contract
+# and Dev Fast. Old research branches retain their historical workflows.
+name: Opt-in Native QASM and Qiskit Compatibility
 
 on:
-  push:
-    branches:
-      - research/rust-one-qubit-matrix-oracle-20261023
-    paths:
-      - 'rust/quprs/src/gates.rs'
-      - 'test/test_rust_u2_semantics.py'
-      - 'test/test_rust_p_phase_semantics.py'
-      - '.github/workflows/rust-one-qubit-matrix-oracle.yml'
   workflow_dispatch:
 
 permissions:
@@ -16,7 +11,7 @@ permissions:
 
 jobs:
   qasm-guard:
-    name: Independent PathSum matrix oracle Qiskit ${{ matrix.qiskit }} source semantics
+    name: Native QASM and phase semantics / Qiskit ${{ matrix.qiskit }}
     strategy:
       fail-fast: false
       matrix:
@@ -73,39 +68,29 @@ jobs:
           if [ "$QISKIT_VERSION" = "1.4.6" ]; then
             test "$(cat evidence/pip-check-status.txt)" -eq 0
           fi
-      - name: Check independently reconstructed native gate matrices
+      # Native Rust library tests are independent of the Python resolver.
+      # Includes cp_unreduced, one-qubit matrix, U2, P/U1, exact phase.
+      - name: Complete native library semantic suite (once)
+        if: matrix.qiskit == '1.4.6'
         shell: bash
         run: |
           set -euo pipefail
-          cargo test --manifest-path rust/Cargo.toml -p quprs gates::tests::test_one_qubit_raw_pathsum_against_independent_unitary_matrices --lib --release -- --nocapture \
-            2>&1 | tee evidence/rust-qasm-tests.log
-      - name: Verify exact native P/U1 phase-normalization gate regressions
-        shell: bash
-        run: |
-          set -euo pipefail
-          cargo test --manifest-path rust/Cargo.toml -p quprs gates::tests::test_apply_p --lib --release -- --nocapture \
-            2>&1 | tee evidence/rust-p-phase-tests.log
-          cargo test --manifest-path rust/Cargo.toml -p quprs gates::tests::test_p_u1_relative_phase_unit_contract --lib --release -- --nocapture \
-            2>&1 | tee evidence/rust-p-u1-tests.log
-      - name: Test public Python→Rust gate/parse behavior
+          cargo test --locked --manifest-path rust/Cargo.toml -p quprs --lib --release -- --nocapture \
+            2>&1 | tee evidence/native-library-semantics.log
+      - name: Pinned Qiskit public FFI semantic regressions (each once)
         shell: bash
         run: |
           set -euo pipefail
           python -m pytest -q -ra \
             test/test_rust_u2_semantics.py \
             test/test_rust_p_phase_semantics.py \
-            --junitxml=evidence/qasm-python-rust-junit.xml \
-            2>&1 | tee evidence/public-rust-qasm-tests.log
-      - name: Recheck existing native QASM and P/U1 source semantic controls
-        shell: bash
-        run: |
-          set -euo pipefail
-          python -m pytest -q -ra \
             test/test_rust_qasm_fail_closed.py \
-            test/test_rust_p_phase_semantics.py \
-            --junitxml=evidence/native-gate-regression-junit.xml \
-            2>&1 | tee evidence/native-gate-regression.log
-      - name: Recheck original register partition regression through real Rust FFI
+            test/test_rust_qasm_cp_exact.py \
+            test/test_rust_exact_global_phase_verdict.py \
+            test/test_rust_global_phase_qasm_contract.py \
+            --junitxml=evidence/native-qiskit-semantics.xml \
+            2>&1 | tee evidence/native-qiskit-semantics.log
+      - name: Original register partition regression through real Rust FFI
         shell: bash
         run: |
           set -euo pipefail
@@ -120,8 +105,18 @@ jobs:
           mkdir -p evidence
           sha256sum \
             rust/quprs/src/gates.rs \
+            rust/quprs/src/qasm.rs \
+            rust/quprs/src/lib.rs \
+            rust/quprs/src/rational.rs \
+            rust/Cargo.lock \
+            src/QuPRS/interface/load_qiskit.py \
             test/test_rust_u2_semantics.py \
             test/test_rust_p_phase_semantics.py \
+            test/test_rust_qasm_fail_closed.py \
+            test/test_rust_qasm_cp_exact.py \
+            test/test_rust_exact_global_phase_verdict.py \
+            test/test_rust_global_phase_qasm_contract.py \
+            test/test_issue21_register_partitions.py \
             .github/workflows/rust-one-qubit-matrix-oracle.yml > evidence/source-sha256.txt
           (
             cd evidence
@@ -133,7 +128,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: rust-one-qubit-matrix-oracle-${{ matrix.qiskit }}
+          name: native-qasm-qiskit-compatibility-${{ matrix.qiskit }}
           path: evidence/
           retention-days: 30
           if-no-files-found: error

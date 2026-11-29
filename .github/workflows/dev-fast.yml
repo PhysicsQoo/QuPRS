@@ -24,6 +24,12 @@ on:
       - '.github/workflows/dev-fast.yml'
       - '.github/scripts/ci-impact-reuse.cjs'
       - '.github/scripts/test-ci-impact-reuse.cjs'
+      - '.github/scripts/native-matrix-reuse-admission.cjs'
+      - '.github/workflows/codspeed.yml'
+      - '.github/workflows/benchmarks.yml'
+      - '.github/workflows/docker-build.yml'
+      - '.github/workflows/solver-cross-backend-conformance.yml'
+      - '.github/workflows/wmc-conservative-policy.yml'
       - 'scripts/check_coverage_xml.py'
       - '.github/workflows/pytest.yml'
       - '.github/workflows/native-cross-platform-pr.yml'
@@ -52,7 +58,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Run incremental routing negative contracts
+      - name: Shared incremental routing contract owner
         run: node .github/scripts/test-ci-impact-reuse.cjs
       - name: Verify release-policy contracts without native/package matrix
         run: node scripts/test_release_ready_policy.js

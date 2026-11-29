@@ -396,9 +396,9 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
   const definitions = fs.readdirSync(".github/workflows")
     .filter(name => /\.ya?ml$/.test(name))
     .sort();
-  const workflowBudget = 36; // ratcheted after historical wrapper retirement
+  const workflowBudget = 35; // ratcheted after historical wrapper retirement
   const checkBudget = entries => assert.ok(entries.length <= workflowBudget,
-    "Workflow inventory exceeds 36; consolidate or explicitly review budget");
+    "Workflow inventory exceeds 35; consolidate or explicitly review budget");
   checkBudget(definitions);
   assert.ok(!definitions.includes("python-reduction-profile-paired.yml"),
     "Retired Python-only profiling must not return as a standalone Action");
@@ -467,7 +467,16 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
   const hosted=fs.readFileSync('.github/workflows/hosted-solver-comparison.yml','utf8');
   assert.doesNotMatch(hosted,/^  push:|^  pull_request:/m);
   assert.match(hosted,/^  workflow_dispatch:/m);
-  assert.match(hosted,/options:\n          - original\n          - expanded/);
+  assert.match(hosted,/options:\n          - original\n          - expanded\n          - historical-adapter-ab/);
+  assert.match(hosted,/if: inputs\.cohort == 'original' \|\| inputs\.cohort == 'expanded'/);
+  assert.match(hosted,/if: inputs\.cohort == 'historical-adapter-ab'/);
+  assert.ok(!fs.existsSync('.github/workflows/rust-solver-adapter-ab.yml'), 'historical adapter A/B must use the existing manual owner');
+  assert.ok(fs.existsSync('scripts/measure_solver_adapter_ab.py'), 'retain historical adapter timing reproduction script');
+  assert.match(hosted,/BASE_SHA: 2cda80a03686abe1de785d5741101781f12d6c4f/);
+  assert.match(hosted,/for pair in "base 1" "head 1" "head 2" "base 2"/);
+  assert.match(hosted,/scripts\/measure_solver_adapter_ab\.py/);
+  assert.match(hosted,/name: rust-wmc-same-host-ab/);
+  assert.match(hosted,/timeout-minutes: 45/);
   assert.match(hosted,/if: inputs\.cohort == 'expanded'/);
   assert.match(hosted,/--case vqe4 --case graphstate16/);
   assert.match(hosted,/--case grover4 --case qaoa7 --case qft16/);

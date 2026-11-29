@@ -1,7 +1,7 @@
 name: RaWMoCS version admission
 on:
-  push:
-    branches: [integration/v018-rawmocs-playground]
+  pull_request:
+    branches: [dev]
     paths:
       - 'scripts/web/rawmocs-release.json'
       - 'scripts/web/rawmocs-release.py'
@@ -17,6 +17,9 @@ on:
       - 'src/QuPRS/utils/precision_count.py'
       - 'test/test_rawmocs_python_api.py'
       - 'test/test_default_rust_backend.py'
+      - 'test/test_rawmocs_update_contract.py'
+      - 'web/**'
+      - 'rust/web/src/lib.rs'
       - '.github/workflows/rawmocs-version.yml'
   workflow_dispatch:
     inputs:
@@ -28,7 +31,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: rawmocs-version-${{ github.ref }}
+  group: rawmocs-version-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: false
 jobs:
   admission:
@@ -40,6 +43,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -57,6 +61,7 @@ jobs:
         run: python3 scripts/web/rawmocs-release.py refresh "$REQUESTED_VERSION"
       - name: Check unified manifest and official bytes
         run: |
+          python3 test/test_rawmocs_update_contract.py -v
           python3 scripts/web/rawmocs-release.py check
           python3 scripts/web/rawmocs-release.py fetch "$RUNNER_TEMP/rawmocs"
       - name: Native registry dependency and scoped tests
@@ -137,4 +142,4 @@ jobs:
           git add -u
           git commit -m "chore: update unified RaWMoCS to $v"
           git push origin "$branch"
-          gh pr create --draft --base "$GITHUB_REF_NAME" --head "$branch" --title "chore: update RaWMoCS to $v" --body "Unified release pin, exact Cargo lock checksums, official WASM/source review and scoped native tests passed in run $GITHUB_RUN_ID. Full browser/release CI required before merge. No automatic publication."
+          gh pr create --draft --base "$GITHUB_REF_NAME" --head "$branch" --title "chore: update RaWMoCS to $v" --body "Unified release pin, exact Cargo lock checksums, official WASM/source review and scoped native tests passed in run $GITHUB_RUN_ID. Full browser/release CI required before merge. If token-created PR events do not start CI, explicitly run the normal PR gates before merge. No automatic publication."

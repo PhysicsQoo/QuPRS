@@ -568,6 +568,15 @@ This project utilizes `gpmc`, a binary component developed by Kenji Hashimoto, f
 
 
 
+### Backend selection (v0.18.0 integration candidate)
+
+`check_equivalence` defaults to `backend="rust"` and `tool_name="gpmc"`.
+Pass `backend="python"` to retain the original symbolic Python implementation.
+The chosen backend is not silently replaced if its extension or solver is
+unavailable. Backend-specific diagnostic representations (including
+`final_pathsum` and `Statistics`) may differ; use the public verdict for
+cross-backend comparison.
+
 ### Optional RaWMoCS solver (integration candidate)
 
 Use `tool_name="rawmocs"` for either QuPRS backend. The Python backend calls

@@ -296,7 +296,7 @@ def check_equivalence(
     tool_name: str = "gpmc",
     timeout: int = 600,
     safe_mode: bool = False,
-    backend: str = "python",
+    backend: str = "rust",
     wmc_phase_tolerance: float | None = None,
     approximate_distance_tolerance: float | None = 1e-8,
     rr_tolerance: float | None = None,
@@ -335,9 +335,9 @@ def check_equivalence(
             This applies when a weighted count is
             required, including Hybrid fallback and WMC-only runs. QuPRS
             does not silently switch to another solver on failure.
-        backend (str, optional): "python" (default) uses the Python
-            symbolic implementation; "rust" invokes the native engine
-            through the PyO3 extension. With safe_mode=True, the Rust
+        backend (str, optional): "rust" (default) invokes the native engine
+            through the PyO3 extension; "python" explicitly selects the
+            original Python symbolic implementation. With safe_mode=True, the Rust
             backend is supervised in an isolated worker, not via the
             standalone Rust CLI.
         timeout (int, optional): Requested deadline in seconds (default 600).
@@ -373,6 +373,8 @@ def check_equivalence(
             in the equivalent field, timing/solver diagnostics, and the
             final symbolic PathSum. This is not a result dictionary.
     """
+    if backend not in ("rust", "python"):
+        raise ValueError("backend must be \"rust\" or \"python\"")
     rr_tolerance = validate_rr_tolerance(
         DEFAULT_RR_TOLERANCE if rr_tolerance is None else rr_tolerance
     )

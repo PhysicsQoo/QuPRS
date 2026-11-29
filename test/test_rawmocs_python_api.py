@@ -2,6 +2,7 @@
 from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
+import os
 import sys
 import pytest
 
@@ -90,6 +91,8 @@ def test_tiny_component_lossless():
     count=rawmocs_count_from_result(r)
     assert count.imag!=0 and abs(count.imag-Fraction(1,2**1000))<=count.imag_print_half_unit
 
+@pytest.mark.skipif(os.environ.get("QUPRS_RAWMOCS_ADMISSION") != "1",
+                    reason="requires the admitted optional Python sdist and native-feature wheel")
 def test_real_api_and_both_quprs_backends(tmp_path, monkeypatch):
     import rawmocs
     assert rawmocs.__version__==sa.RAWMOCS_VERSION

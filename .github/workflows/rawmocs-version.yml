@@ -16,6 +16,7 @@ on:
       - 'src/QuPRS/utils/solver_adapter.py'
       - 'src/QuPRS/utils/precision_count.py'
       - 'test/test_rawmocs_python_api.py'
+      - 'test/test_default_rust_backend.py'
       - '.github/workflows/rawmocs-version.yml'
   workflow_dispatch:
     inputs:
@@ -78,7 +79,11 @@ jobs:
           maturin build --locked --features rawmocs-native --interpreter python --out "$RUNNER_TEMP/quprs-wheel" --compatibility off
           python -m pip install "$RUNNER_TEMP/quprs-wheel/"*.whl
           python -m pip check
-          python -m pytest -q test/test_rawmocs_python_api.py --junitxml="$RUNNER_TEMP/python-evidence/junit.xml" 2>&1 | tee "$RUNNER_TEMP/python-evidence/pytest.log"
+          python scripts/install_gpmc_release.py --dest "$RUNNER_TEMP/gpmc" | tee "$RUNNER_TEMP/python-evidence/gpmc-provenance.json"
+          export QUPRS_GPMC_PATH="$RUNNER_TEMP/gpmc"
+          export QUPRS_RAWMOCS_ADMISSION=1
+          python -m pytest -q test/test_rawmocs_python_api.py test/test_default_rust_backend.py --junitxml="$RUNNER_TEMP/python-evidence/junit.xml" 2>&1 | tee "$RUNNER_TEMP/python-evidence/pytest.log"
+          echo R4_DEFAULT_RUST_ADMISSION_PASS
           python -m pip freeze > "$RUNNER_TEMP/python-evidence/pip-freeze.txt"
           echo RAWMOCS_PYTHON_API_ADMISSION_PASS
       - uses: actions/upload-artifact@v4

@@ -605,8 +605,26 @@ jobs:
           key: codspeed-solver-cpu-${{ matrix.cohort }}
           cache-workspace-crates: 'false'
       - name: Restore pinned Ganak archive when available
+        if: matrix.cohort != 'rust'
         uses: ./.github/actions/cache-ganak-release
+      - name: Build locked Rust native verifier and provision pinned C++ GPMC
+        if: matrix.cohort == 'rust'
+        env:
+          QUPRS_SOLVER_PROVISION: external
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev m4 make gcc g++
+          python scripts/web/rawmocs-release.py check
+          python scripts/install_gpmc_release.py --dest "$RUNNER_TEMP/gpmc" > "$RUNNER_TEMP/gpmc-provenance.json"
+          echo "QUPRS_GPMC_PATH=$RUNNER_TEMP/gpmc" >> "$GITHUB_ENV"
+          cargo build --locked --release --manifest-path rust/Cargo.toml -p quprs --features rawmocs-native --example codspeed_solver_native
+      - name: Capture exact CNF and qualify native pairs outside Simulation
+        if: matrix.cohort == 'rust'
+        run: python benchmarks/codspeed/native_solver_matrix.py prepare
       - name: Build exact source and solver instrumentation
+        if: matrix.cohort != 'rust'
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$HEAD_SHA"
@@ -616,9 +634,6 @@ jobs:
           export VIRTUAL_ENV="$(dirname "$(dirname "$(command -v python)")")"
           if [[ "$QUPRS_RAWMOCS_MATRIX_BACKEND" == legacy ]]; then
             maturin develop --release -E dev
-          elif [[ "$QUPRS_RAWMOCS_MATRIX_BACKEND" == rust ]]; then
-            python scripts/web/rawmocs-release.py check
-            maturin develop --locked --release -E dev --features rawmocs-native
           else
             python scripts/web/rawmocs-release.py check
             maturin develop --locked --release -E dev
@@ -642,7 +657,25 @@ jobs:
           echo "$expected  $target" | sha256sum --check
           CARGO_TARGET_DIR="$RUNNER_TEMP/rawmocs-python-target" python -m pip install "$target"
           python -c 'import rawmocs,sys; assert rawmocs.__version__ == sys.argv[1]' "$version"
+      - name: Native Rust and C++ solver-inclusive Simulation
+        id: native_simulation
+        if: matrix.cohort == 'rust'
+        uses: CodSpeedHQ/action@v5
+        env:
+          CURL_HOME: ${{ github.workspace }}/.github/codspeed-download
+        with:
+          mode: simulation
+          cycle-estimation: 'true'
+          exclude-allocations: 'false'
+          simulation-track-subprocess: 'true'
+          config: codspeed-native.generated.yml
+      - name: Verify native Simulation outputs and pinned inputs
+        if: matrix.cohort == 'rust'
+        env:
+          CODSPEED_RUN_ID: ${{ steps.native_simulation.outputs.run-id }}
+        run: python benchmarks/codspeed/native_solver_matrix.py audit
       - name: Measure verifier plus Solver CPU
+        if: matrix.cohort != 'rust'
         uses: CodSpeedHQ/action@v5
         env:
           CURL_HOME: ${{ github.workspace }}/.github/codspeed-download
@@ -658,6 +691,7 @@ jobs:
               python -m pytest benchmarks/codspeed/test_rawmocs_matrix.py -q --codspeed
             fi
       - name: Record same SHA solver CPU evidence
+        if: matrix.cohort != 'rust'
         run: |
           set -euo pipefail
           if [[ "$QUPRS_RAWMOCS_MATRIX_BACKEND" != legacy ]]; then
@@ -675,6 +709,11 @@ jobs:
             ${{ env.QUPRS_CODSPEED_EXPORT }}
             ${{ runner.temp }}/manifest.json
             ${{ runner.temp }}/rawmocs-matrix.jsonl
+            ${{ runner.temp }}/gpmc-provenance.json
+            .native-solver-simulation/evidence.json
+            .native-solver-simulation/*.cnf
+            .native-solver-simulation/*.stdout
+            codspeed-native.generated.yml
           if-no-files-found: warn
           retention-days: 14
 

@@ -290,6 +290,17 @@ jobs:
           python scripts/check_codspeed_shards.py
           python scripts/paper_corpus_audit.py --json "$RUNNER_TEMP/paper_corpus_sha256.json"
 
+      - name: HEAD-only semantic handoff of all ten paired WallTime cases
+        if: matrix.shard_id == 0
+        run: |
+          python scripts/check_codspeed_walltime_handoff.py prepare --sha "$HEAD_SHA" --output "$RUNNER_TEMP/walltime-handoff.json"
+      - name: Preserve semantic handoff evidence
+        if: matrix.shard_id == 0
+        uses: actions/upload-artifact@v4
+        with:
+          name: quprs-sha-walltime-handoff
+          path: ${{ runner.temp }}/walltime-handoff.json
+          if-no-files-found: error
       - name: Verify exact HEAD source
         run: test "$(git rev-parse HEAD)" = "$HEAD_SHA"
 
@@ -714,6 +725,7 @@ jobs:
             .native-solver-simulation/*.cnf
             .native-solver-simulation/*.stdout
             codspeed-native.generated.yml
+          include-hidden-files: true
           if-no-files-found: warn
           retention-days: 14
 
@@ -747,9 +759,7 @@ jobs:
           if [[ -n "$BASE_SHA" ]]; then
             test "${{ needs.pr-solver-inclusive-walltime.result }}" = success
           fi
-          if [[ "$SOLVER_CPU" == true ]]; then
-            test "${{ needs.solver-inclusive-cpu.result }}" = success
-          fi
+          test "${{ needs.solver-inclusive-cpu.result }}" = success
           if [[ "$RUST_MEMORY" == true ]]; then
             test "${{ needs.native-memory.result }}" = success
           fi
@@ -771,6 +781,10 @@ jobs:
         with:
           name: paired-codspeed-walltime-provenance
           path: cross-evidence/walltime-report
+      - name: Verify native receipt and semantic handoff against concurrent WallTime HEAD
+        run: |
+          set -euo pipefail
+          python scripts/check_codspeed_walltime_handoff.py audit --sha "$HEAD_SHA" --artifacts cross-evidence
       - name: Check exact SHA, five shards, native core, and Solver verdict
         shell: bash
         run: |

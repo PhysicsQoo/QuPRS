@@ -1,11 +1,5 @@
 # Consumer-side WASM integration research
 
-RaWMoCS owns independent solver correctness and distribution. QuPRS owns source-phase conversion, capture/replay, solver selection, report and Pages. GPMC remains the default and comparison stays in QuPRS.
+Active gate: official v0.5.0 provider and original QuPRS phase transport. The existing scoped push workflow verifies official release assets, downloads exact QuPRS GPMC comparison artifact and the exact published native crate, then builds only the native CLI and original MPFR phase bridge. No RaWMoCS WASM rebuild or GPMC rebuild. Phase parity covers eight descriptors across four RaWMoCS precisions, GPMC at matched 30 digits, four invalid descriptor controls and tiny nonzero preservation. The historical phase worker and parity harness are migrated from RaWMoCS commit ab2750b562c59c41baa3afbe22560bf954b3bb92; original phase arithmetic remains unchanged.
 
-## Active gate: official v0.5.0 provider
-
-Run the existing manual-only `rawmocs-wasm-integration.yml` on `experiment/rawmocs-integration`. `official_release.py` reuses the exact tagged upstream distribution verifier, downloads the four official assets, pins their SHA256 and asset IDs, verifies the tag/release identity, crate checksum, corresponding-source archive, runtime and notices, and stages the official bytes without rebuilding RaWMoCS. `W2_OFFICIAL_PROVIDER_STAGE_PASS` is provider staging only, not W2 circuit or browser admission. No site deployment.
-
-## Next: W2 source-phase and circuit parity
-
-Reuse the original QuPRS MPFR phase bridge; re-materialize the same CNF with exact weights and validate acknowledgement before invoking the official Worker ABI. The existing `gate.py`, `adapter.rs`, `native.rs`, `bridge.cc`, and `replay.py` are retained as the bounded W2 migration source (not a runnable official gate yet); remove the historical candidate extraction and substitute the exact official provider, then run the scoped differential replay. Prior W2a artifact and HH native/browser capture mismatch (run 46135961012) are historical evidence, not production dependencies. Preserve both raw mismatching CNFs; do not bypass matching or silently downgrade precision. No new workflows, no RaWMoCS compilation for browser, no release until W2–W4 pass.
+W2_OFFICIAL_PROVIDER_STAGE_PASS is provider-only; W2_OFFICIAL_PHASE_PARITY_PASS is descriptor-level only. Actual circuit capture/replay (including historical HH native/browser mismatch from run 46135961012), W3 selector and W4 site still require separate gates. adapter.rs, native.rs and replay.py remain for the next circuit migration; do not silently treat different CNFs as identical. GPMC stays default; all integration work remains in QuPRS.

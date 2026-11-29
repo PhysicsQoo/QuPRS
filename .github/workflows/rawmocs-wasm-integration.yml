@@ -4,18 +4,19 @@ on:
     branches: [experiment/rawmocs-integration]
     paths:
       - '.github/workflows/rawmocs-wasm-integration.yml'
-      - 'research/rawmocs_integration/wasm/official_release.py'
+      - 'research/rawmocs_integration/wasm/**'
   workflow_dispatch:
 concurrency:
   group: wasm-w2-${{ github.ref }}
   cancel-in-progress: true
 permissions:
   contents: read
+  actions: read
 jobs:
-  official-provider:
+  official-phase-parity:
     if: github.repository == 'PhysicsQoo/QuPRS' && github.ref == 'refs/heads/experiment/rawmocs-integration'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -32,9 +33,41 @@ jobs:
         run: |
           python3 -m py_compile research/rawmocs_integration/wasm/official_release.py
           python3 research/rawmocs_integration/wasm/official_release.py provider "$RUNNER_TEMP/w2"
+      - uses: actions/checkout@v4
+        with:
+          repository: PhysicsQoo/QuPRS
+          ref: 2a510a7bba0d5af612c84fc2822cc29bcea45daa
+          path: quprs
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.100.1'
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: '4.0.23'
+      - name: Syntax and bounded dependency setup
+        run: |
+          python3 -m py_compile research/rawmocs_integration/wasm/*.py
+          node --check research/rawmocs_integration/wasm/phase-worker.js
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends m4 make gcc g++ libgmp-dev libmpfr-dev zlib1g-dev
+          python3 -m pip install playwright==1.65.2
+          python3 -m playwright install --with-deps chromium
+      - name: Fetch exact QuPRS comparator and official native crate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/PhysicsQoo/QuPRS/actions/runs/46131469986 --jq '.head_sha + " " + .conclusion' | grep -Fx '2a510a7bba0d5af612c84fc2822cc29bcea45daa success'
+          gh api repos/PhysicsQoo/QuPRS/actions/artifacts/15258630253/zip > "$RUNNER_TEMP/w2/gpmc.zip"
+          echo '9c3b6aded7fd0d186ad073128ab900b4eba182261774c0f8afb87b09783c00ec  '"$RUNNER_TEMP/w2/gpmc.zip" | sha256sum -c -
+          gh release download v0.5.0 -R PhysicsQoo/RaWMoCS --pattern rawmocs-0.5.0.crate --dir "$RUNNER_TEMP/w2"
+          echo 'e8140609b54a1e968fba156407459b577bbe1337aa3a8ae2cd7f0fbfb95d38ea  '"$RUNNER_TEMP/w2/rawmocs-0.5.0.crate" | sha256sum -c -
+      - name: Original MPFR bridge and official three-way numerical parity
+        run: python3 research/rawmocs_integration/wasm/gate.py "$RUNNER_TEMP/w2" "$GITHUB_WORKSPACE/quprs"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rawmocs-w2-official-provider-evidence
+          name: rawmocs-w2-official-phase-evidence
           path: ${{ runner.temp }}/w2/evidence/
           if-no-files-found: error

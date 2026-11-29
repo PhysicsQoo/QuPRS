@@ -5,6 +5,7 @@ export const CASE_SCHEMA=1;
 export const MAX_CIRCUIT_BYTES=256*1024;
 export const MAX_CASE_BYTES=768*1024;
 
+const solvers=new Set(['gpmc','rawmocs']);
 const modes=new Set(['hybrid','wmc','reduction']);
 const strategies=new Set(['difference','proportional','naive','straightforward']);
 const object=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
@@ -22,7 +23,8 @@ export function assertCircuitText(text,label){
 
 export function normalizeRequest(request){
   if(!object(request))throw new Error('The JSON does not contain a comparison request.');
-  const {circuit1,circuit2,mode,strategy,distance_tolerance,rr_tolerance}=request;
+  const {circuit1,circuit2,mode,strategy,distance_tolerance,rr_tolerance,solver='gpmc'}=request;
+  if(!solvers.has(solver))throw new Error('Unsupported weighted model counter.');
   assertCircuitText(circuit1,'Circuit A');
   assertCircuitText(circuit2,'Circuit B');
   if(!modes.has(mode))throw new Error('Unsupported verification mode.');
@@ -32,7 +34,7 @@ export function normalizeRequest(request){
     throw new Error('Projective distance tolerance must be from 0 to 1.');
   if(typeof rr_tolerance!=='number'||!Number.isFinite(rr_tolerance)||rr_tolerance<0)
     throw new Error('Reduction coefficient tolerance must be non-negative.');
-  return {circuit1,circuit2,mode,strategy,distance_tolerance,rr_tolerance};
+  return {circuit1,circuit2,mode,strategy,distance_tolerance,rr_tolerance,solver};
 }
 
 export function exportCase(request){

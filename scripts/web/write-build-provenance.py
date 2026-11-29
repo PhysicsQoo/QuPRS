@@ -42,7 +42,7 @@ def build(site: Path) -> dict:
     if gpmc_digest != declared:
         raise ValueError("Published GPMC WASM differs from original upstream checksum")
 
-    return {
+    result = {
         "format": "quprs-browser-build",
         "schema": 1,
         "source_sha": source,
@@ -52,6 +52,24 @@ def build(site: Path) -> dict:
         "gpmc_revision": revision,
         "identity_kind": "build-reported",
     }
+    companion = site / "engines" / "RAWMOCS_PROVENANCE.json"
+    if companion.exists():
+        if companion.is_symlink():
+            raise ValueError("RaWMoCS provenance symlink")
+        raw = json.loads(companion.read_text())
+        if not SHA.fullmatch(raw["revision"]) or not re.fullmatch(r"\d+\.\d+\.\d+",raw["version"]):
+            raise ValueError("Invalid RaWMoCS identity")
+        for n,h in {**raw["files"], **raw["phase_sha256"], **raw["phase_source_sha256"]}.items():
+            p = site/"engines"/n
+            if Path(n).is_absolute() or ".." in Path(n).parts or p.is_symlink() or not DIGEST.fullmatch(h) or hashlib.sha256(p.read_bytes()).hexdigest()!=h:
+                raise ValueError("RaWMoCS staged bytes mismatch: "+n)
+        wasm = [(n,h) for n,h in raw["files"].items() if n.endswith(".wasm")]
+        if len(wasm)!=1:
+            raise ValueError("Expected one official RaWMoCS WASM")
+        result.update(rawmocs_version=raw["version"],rawmocs_revision=raw["revision"],
+                      rawmocs_wasm_sha256=wasm[0][1],phase_wasm_sha256=raw["phase_sha256"]["phase.wasm"],
+                      rawmocs_release_id=raw["release_id"],rawmocs_distribution_zip_sha256=raw["distribution_zip_sha256"])
+    return result
 
 
 def write(site: Path) -> None:

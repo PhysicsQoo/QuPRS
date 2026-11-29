@@ -1,4 +1,4 @@
-import {createWorkerHost} from './engines/host.js?v=20261115-quprs-source-mpfr-v2';
+import {createWorkerHost} from './engines/host.js?v=20261129-rawmocs-w3';
 import {EXAMPLES,CATEGORIES} from './examples.js';
 import {exportCase,importCase,normalizeRequest,assertCircuitText,MAX_CIRCUIT_BYTES,MAX_CASE_BYTES} from './case-io.js';
 import {readBuildIdentity,reportProvenance} from './provenance.js';
@@ -65,7 +65,7 @@ function showBuildInfo(){
   }).catch(()=>{});
 }
 showBuildInfo();
-for(const id of [...editorIds,'epsilon','rr','mode','strategy']){
+for(const id of [...editorIds,'epsilon','rr','mode','strategy','solver']){
   $(id).addEventListener('input',invalidateResult);
   $(id).addEventListener('change',invalidateResult);
 }
@@ -144,7 +144,7 @@ function validateRequest(){
     return invalid('rr','Reduction coefficient tolerance must be a finite, non-negative number.');
   }
   const request={circuit1:$('left').value,circuit2:$('right').value,
-    mode:$('mode').value,strategy:$('strategy').value,
+    mode:$('mode').value,strategy:$('strategy').value,solver:$('solver').value,
     distance_tolerance:distance,rr_tolerance:reduction};
   try{return normalizeRequest(request);}
   catch(error){
@@ -284,6 +284,7 @@ $('caseFile').addEventListener('change',async event=>{
     $('right').value=request.circuit2;
     $('mode').value=request.mode;
     $('strategy').value=request.strategy;
+    $('solver').value=request.solver;
     $('epsilon').value=String(request.distance_tolerance);
     $('rr').value=String(request.rr_tolerance);
     editorIds.forEach(editorPosition);
@@ -308,7 +309,7 @@ $('form').addEventListener('submit',async event=>{
   state('Computing locally…','running');
   const start=performance.now();
   try{
-    const root=new Worker(new URL('worker.js?v=20261115-quprs-source-mpfr-v2',import.meta.url),{type:'module'});
+    const root=new Worker(new URL('worker.js?v=20261129-rawmocs-w3',import.meta.url),{type:'module'});
     host=createWorkerHost(root,new URL('engines/',import.meta.url).href,timeoutMs);
     const tick=()=>{
       $('progress').hidden=false;
@@ -318,6 +319,7 @@ $('form').addEventListener('submit',async event=>{
     elapsedTicker=setInterval(tick,1000);
     root.postMessage({request});
     const {report}=await host.result;
+    if(report.requested_solver!==request.solver||report.actual_solver!==(report.solver_invoked?request.solver:null))throw Error('Unexpected solver report identity');
     // Keep the request used for the report so a downloaded file can be reproduced.
     const provenance=await reportProvenance(request,buildIdentity);
     last={...report,wall_ms:performance.now()-start,request,provenance};
@@ -348,7 +350,7 @@ $('form').addEventListener('submit',async event=>{
     $('warning').textContent=[report.warning,explanation].filter(Boolean).join(' ');
     $('method').textContent='Method: '+String(report.method||request.mode)+' · Strategy: '+String(report.strategy||request.strategy);
     $('timing').textContent='Wall time: '+(last.wall_ms/1000).toFixed(3)+' s · '+
-      (report.solver_invoked?'Local GPMC weighted counter used':'No weighted counter used');
+      (report.solver_invoked?`Local ${report.actual_solver==='rawmocs'?'RaWMoCS v0.5.0':'GPMC'} weighted counter used`:`No weighted counter used (selected: ${request.solver})`);
     $('download').disabled=false;
     $('results').scrollIntoView({block:'nearest',behavior:
       matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});

@@ -116,3 +116,11 @@ This does not change the default GPMC solver or force installation of
 the optional upstream Python package. The candidate is for qualification
 only: tag publication is blocked until the QuPRS wheel's own native
 corresponding-source and exact-artifact redistribution review is complete.
+
+The sdist producer seals the extracted archive's Cargo lock using the
+exact repository lock as its resolution seed. The packaged workspace may
+drop unrelated members, but it cannot introduce a new package identity
+or alter the pinned RaWMoCS crate checksum. Both default and native
+feature metadata must resolve under `--locked --offline` before the
+archive is uploaded. Consumers retain `--locked`; no consumer-side
+dependency update is permitted by the release gate.

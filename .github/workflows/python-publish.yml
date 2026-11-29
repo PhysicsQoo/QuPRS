@@ -39,6 +39,7 @@ on:
     paths:
       - '.github/workflows/python-publish.yml'
       - 'scripts/release_artifact_smoke.py'
+      - 'scripts/seal_sdist_lock.py'
       - 'scripts/check_installed_typing.py'
       - 'src/QuPRS/py.typed'
       - '.github/workflows/release-artifact-ci.yml'
@@ -212,6 +213,11 @@ jobs:
 
       - name: Build sdist with build module
         run: python -m build --sdist
+
+      - name: Seal and verify extracted sdist Cargo lock
+        run: |
+          python scripts/seal_sdist_lock.py --self-test
+          python scripts/seal_sdist_lock.py --dist-dir dist
 
       - name: Upload sdist artifact (for all builds - general purpose)
         uses: actions/upload-artifact@v4

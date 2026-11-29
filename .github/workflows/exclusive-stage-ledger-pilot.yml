@@ -1,20 +1,30 @@
-name: Exclusive Reduction Stage Ledger Pilot
+name: Opt-in Reduction and FFI Stage Attribution
 
 on:
   workflow_dispatch:
+    inputs:
+      study:
+        description: Select independent stage-attribution experiment
+        type: choice
+        required: true
+        default: exclusive
+        options:
+          - exclusive
+          - ffi
+          - native
 
 permissions:
   contents: read
 
 concurrency:
-  group: exclusive-stage-ledger-${{ github.ref }}
+  group: stage-attribution-${{ github.ref }}-${{ inputs.study }}
   cancel-in-progress: true
 
 jobs:
   diagnostic:
-    name: Source-pinned Python and Rust disjoint stage timing
+    name: Source-pinned stage attribution / ${{ inputs.study }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: ${{ inputs.study == 'exclusive' && 30 || 35 }}
     env:
       PYTHONHASHSEED: '0'
       OMP_NUM_THREADS: '1'
@@ -24,7 +34,7 @@ jobs:
       - name: Checkout exact diagnostic commit
         uses: actions/checkout@v4
         with:
-          submodules: recursive
+          submodules: ${{ inputs.study == 'native' && 'false' || 'recursive' }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -34,6 +44,7 @@ jobs:
           python-version: '3.12'
           cache: pip
 
+      - uses: dtolnay/rust-toolchain@stable
       - name: Restore pinned Ganak archive when available
         uses: ./.github/actions/cache-ganak-release
       - name: Install scientific dependency and Rust build chain
@@ -47,15 +58,17 @@ jobs:
           python -c 'import QuPRS, qiskit, symengine; print(QuPRS.__version__, qiskit.__version__, symengine.__version__)'
 
       - name: Test exclusive ledger accounting contracts
+        if: ${{ inputs.study == 'exclusive' }}
         run: |
           python -m pytest -q test/test_exclusive_stage_ledger.py
 
       - name: Run QAOA7 and actual-WMC GHZ4 pilot
+        if: ${{ inputs.study == 'exclusive' }}
         run: |
           python -u .diagnostics/stage_ledger/run_pilot.py
 
       - name: Record immutable artifact SHA256 manifest
-        if: always()
+        if: ${{ always() && inputs.study == 'exclusive' }}
         run: |
           mkdir -p exclusive-stage-ledger-results
           git rev-parse HEAD > exclusive-stage-ledger-results/checked-out-sha.txt
@@ -63,10 +76,57 @@ jobs:
             sort -z | xargs -0 -r sha256sum > exclusive-stage-ledger-results/SHA256SUMS
 
       - name: Preserve evidence even on failure
-        if: always()
+        if: ${{ always() && inputs.study == 'exclusive' }}
         uses: actions/upload-artifact@v4
         with:
           name: exclusive-stage-ledger-pilot
           path: exclusive-stage-ledger-results/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Verify opt-in conversion boundary semantic parity
+        if: ${{ inputs.study == 'ffi' }}
+        run: |
+          python -m pytest -q test/test_rust_ffi_phase_timing.py test/test_rust_structural_probe_ffi.py
+      - name: Run same-CPU Graphstate16 and VQE4 controlled interleaved measurements
+        if: ${{ inputs.study == 'ffi' }}
+        run: python -u .diagnostics/ffi_boundary/profile.py
+      - name: Seal SHA256 of all original evidence on pass or failure
+        if: ${{ always() && inputs.study == 'ffi' }}
+        run: |
+          mkdir -p ffi-boundary-results
+          git rev-parse HEAD > ffi-boundary-results/source-head-sha.txt
+          find ffi-boundary-results -type f ! -name SHA256SUMS -print0 |
+            sort -z | xargs -0 -r sha256sum > ffi-boundary-results/SHA256SUMS
+      - name: Upload original raw timing evidence
+        if: ${{ always() && inputs.study == 'ffi' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ffi-phase-vqe-solver-controlled
+          path: ffi-boundary-results/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Verify Rust stage session and exclusive ledger tests
+        if: ${{ inputs.study == 'native' }}
+        run: |
+          cargo test --manifest-path rust/Cargo.toml -p quprs --lib diagnostics::tests -- --nocapture
+      - name: Run real native GPMC and Operator parity diagnostics
+        if: ${{ inputs.study == 'native' }}
+        run: |
+          python -u .diagnostics/rust_stage_ledger/run.py
+      - name: Seal source and raw evidence
+        if: ${{ always() && inputs.study == 'native' }}
+        run: |
+          mkdir -p rust-native-stage-results
+          git rev-parse HEAD > rust-native-stage-results/checked-out-sha.txt
+          python3 -c 'from scripts.gpmc_release_source_identity import source_commit; print(source_commit())' > rust-native-stage-results/gpmc-release-source.txt
+          find rust-native-stage-results -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > rust-native-stage-results/SHA256SUMS
+      - name: Upload original native result and failure evidence
+        if: ${{ always() && inputs.study == 'native' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-native-exclusive-stage-pilot
+          path: rust-native-stage-results/
           if-no-files-found: error
           retention-days: 30

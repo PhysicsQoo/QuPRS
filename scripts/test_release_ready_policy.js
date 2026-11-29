@@ -396,9 +396,9 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
   const definitions = fs.readdirSync(".github/workflows")
     .filter(name => /\.ya?ml$/.test(name))
     .sort();
-  const workflowBudget = 40; // ratcheted after historical wrapper retirement
+  const workflowBudget = 36; // ratcheted after historical wrapper retirement
   const checkBudget = entries => assert.ok(entries.length <= workflowBudget,
-    "Workflow inventory exceeds 40; consolidate or explicitly review budget");
+    "Workflow inventory exceeds 36; consolidate or explicitly review budget");
   checkBudget(definitions);
   assert.ok(!definitions.includes("python-reduction-profile-paired.yml"),
     "Retired Python-only profiling must not return as a standalone Action");
@@ -476,4 +476,43 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
   assert.match(hosted,/budget=130/);
   assert.match(hosted,/budget=120/);
   assert.match(hosted,/native-preflight\/selected-cases\.txt/);
+}
+
+
+// Manual research consolidation: shared entry points, not interchangeable
+// scientific claims. Keep all selected measurements and offline analysis.
+{
+  for (const path of [".github/workflows/ffi-phase-solver-attribution.yml",".github/workflows/rust-native-stage-attribution.yml",".github/workflows/rust-elim-success-fixtures.yml",".github/workflows/rust-elim-cost-model-audit.yml"]) {
+    assert.ok(!fs.existsSync(path), 'duplicate research entry point returned: '+path);
+  }
+  const stage=fs.readFileSync('.github/workflows/exclusive-stage-ledger-pilot.yml','utf8');
+  const elim=fs.readFileSync('.github/workflows/rust-per-elim-cost-pilot.yml','utf8');
+  for(const workflow of [stage,elim]) {
+    assert.match(workflow,/^  workflow_dispatch:/m);
+    assert.doesNotMatch(workflow,/^  (push|pull_request|schedule):/m);
+    assert.doesNotMatch(workflow,/research_request:/);
+  }
+  assert.match(stage,/options:\n          - exclusive\n          - ffi\n          - native/);
+  for(const [study,command] of [
+    ['exclusive','.diagnostics/stage_ledger/run_pilot.py'],
+    ['ffi','.diagnostics/ffi_boundary/profile.py'],
+    ['native','.diagnostics/rust_stage_ledger/run.py']
+  ]) {
+    assert.ok(stage.includes("inputs.study == '"+study+"'"));
+    assert.ok(stage.includes('python -u '+command));
+  }
+  assert.equal((stage.match(/maturin develop --release -E dev/g)||[]).length,1);
+  assert.match(stage,/submodules: \$\{\{ inputs\.study == 'native' && 'false' \|\| 'recursive' \}\}/);
+  assert.match(stage,/gpmc-release-source\.txt/);
+  assert.match(elim,/options:\n          - six-family\n          - matched-fixtures\n          - historical-lofo/);
+  assert.match(elim,/if: inputs\.study == 'six-family'/);
+  assert.match(elim,/if: inputs\.study == 'matched-fixtures'/);
+  assert.match(elim,/if: inputs\.study == 'historical-lofo'/);
+  assert.match(elim,/controlled_elim_success_failure_cost_matrix/);
+  assert.match(elim,/\.diagnostics\/elim_timing\/pilot\.py/);
+  assert.match(elim,/\.diagnostics\/elim_success_fixture\/analyze\.py/);
+  const offline=elim.split(/^  source-pinned-model-audit:/m)[1];
+  assert.match(offline,/39528135089/);
+  assert.match(offline,/\.diagnostics\/cost_model_lofo\/validate\.py/);
+  assert.doesNotMatch(offline,/rust-toolchain|maturin|cargo test/);
 }

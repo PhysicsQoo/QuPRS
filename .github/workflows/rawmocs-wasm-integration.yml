@@ -17,6 +17,8 @@ jobs:
     if: github.repository == 'PhysicsQoo/QuPRS' && github.ref == 'refs/heads/experiment/rawmocs-integration'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      QUPRS_SOLVER_PROVISION: external
     steps:
       - uses: actions/checkout@v4
         with:

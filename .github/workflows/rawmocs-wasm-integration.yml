@@ -1,5 +1,10 @@
 name: QuPRS RaWMoCS WASM integration research
 on:
+  push:
+    branches: [experiment/rawmocs-integration]
+    paths:
+      - '.github/workflows/rawmocs-wasm-integration.yml'
+      - 'research/rawmocs_integration/wasm/official_release.py'
   workflow_dispatch:
 concurrency:
   group: wasm-w2-${{ github.ref }}

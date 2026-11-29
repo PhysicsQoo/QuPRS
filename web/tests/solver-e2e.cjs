@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {open}=require('./harness.cjs');
-const q=(g,n=1)=>'OPENQASM 2.0;\ninclude "qelib1.inc";\nqreg q['+n+'];\n'+g;
+const q=(g,n=1)=>'OPENQASM 2.0;\ninclude "qelib1.inc";\nqreg q['+n+'];\n'+g.replaceAll(';',';\n');
 const out=process.env.QUWEB_QA_OUT,dist=process.env.QUWEB_DIST;
 const digest=p=>crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
 (async()=>{

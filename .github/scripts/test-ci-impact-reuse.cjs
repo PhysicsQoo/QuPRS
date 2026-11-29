@@ -96,6 +96,38 @@ async function execute({files = [{filename: 'docs/development/notes.md'}], prior
   assert.equal(await execute({files: [{filename: '.github/workflows/wmc-conservative-policy.yml'}]}), false, 'unrelated WMC workflow does not force CodSpeed');
   assert.equal(await execute({workflowFile: 'wmc-conservative-policy.yml', files: [{filename: '.github/workflows/wmc-conservative-policy.yml'}]}), true, 'own workflow change forces validation');
   assert.equal(await execute({workflowFile: 'native-cross-platform-pr.yml', files: [{filename: '.github/workflows/pytest.yml'}]}), true, 'called pytest workflow invalidates native evidence');
+  // A green lightweight admission job is not proof that the expensive
+  // official asset, native and installed-wheel gates ever ran.
+  const fullSteps = [
+    'Offline unified pin and update contracts',
+    'Verify current official assets (PR or explicit full revalidation)',
+    'Native registry dependency and scoped tests',
+    'Python API and public Rust FFI admission (official source distribution)'
+  ];
+  const admissionJob = {name:'admission', status:'completed', conclusion:'success',
+    steps:fullSteps.map(name=>({name,status:'completed',conclusion:'success'}))};
+  const admission = (overrides={}) => execute({
+    workflowFile:'rawmocs-version.yml',
+    requiredJobs:[{name:'admission',count:1,requiredSteps:fullSteps}],
+    jobs:[admissionJob],
+    files:[{filename:'.github/workflows/hosted-solver-comparison.yml'}],
+    ...overrides
+  });
+  assert.equal(await admission(),false,'fully measured same-base admission can be reused');
+  assert.equal(await admission({files:[{filename:'scripts/test_release_ready_policy.js'}]}),false,'independent release-policy test does not rebuild admission');
+  for (const file of ['README.md','pyproject.toml','rust/quprs/src/wmc.rs',
+    'rust/python_ffi/src/lib.rs','scripts/install_gpmc_release.py','scripts/web/rawmocs-release.json',
+    '.github/scripts/ci-impact-reuse.cjs','.github/workflows/rawmocs-version.yml']) {
+    assert.equal(await admission({files:[{filename:file}]}),true,'changed admission dependency '+file);
+  }
+  for(const conclusion of ['skipped','failure','cancelled']) {
+    assert.equal(await admission({jobs:[{...admissionJob,steps:admissionJob.steps.map((step,i)=>i===3?{...step,conclusion}:step)}]}),true,'partial or reused admission cannot be a full witness');
+  }
+  assert.equal(await admission({jobs:[{...admissionJob,steps:undefined}]}),true,'missing step evidence forces fresh admission');
+  assert.equal(await admission({jobs:[{...admissionJob,steps:admissionJob.steps.slice(0,3)}]}),true,'missing required step forces fresh admission');
+  assert.equal(await admission({jobs:[{...admissionJob,steps:[...admissionJob.steps,admissionJob.steps[0]]}]}),true,'ambiguous step evidence forces fresh admission');
+  assert.equal(await admission({throwAPI:true}),true,'API outage forces full admission');
+  assert.equal(await admission({eventName:'workflow_dispatch'}),true,'manual path never reuses PR evidence');
   const {expectedSlots} = require('./native-matrix-reuse-admission.cjs');
   const names = expectedSlots.map(slot => {
     const [py, os] = slot.split('|');

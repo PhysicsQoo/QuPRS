@@ -5,6 +5,7 @@ Website CI owns browser integration. Native/Python boundary or release
 contract changes keep the full official API gate until coverage transfers.
 """
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -22,7 +23,19 @@ FULL_PATHS = {
 
 
 def full_required(paths):
-    return bool(set(paths) & FULL_PATHS)
+    # Only explicitly independent paths are safe without the full gate.
+    # A new/unknown dependency cannot accidentally become an offline route.
+    for path in filter(None, paths):
+        if path in FULL_PATHS:
+            return True
+        if path.startswith(("web/", "docs/")) or path == "rust/web/src/lib.rs":
+            continue
+        if re.fullmatch(r"\.github/workflows/[A-Za-z0-9_-]+\.ya?ml", path):
+            continue
+        if path == "scripts/test_release_ready_policy.js":
+            continue
+        return True
+    return False
 
 
 def main():
@@ -31,7 +44,7 @@ def main():
     if event == "pull_request":
         try:
             base, head = os.environ["BASE_SHA"], os.environ["HEAD_SHA"]
-            assert len(base) == len(head) == 40
+            assert re.fullmatch(r"[0-9a-f]{40}", base) and re.fullmatch(r"[0-9a-f]{40}", head)
             assert subprocess.check_output(["git","rev-parse","HEAD"], text=True).strip() == head
             data = subprocess.check_output(["git","diff","--name-only","--no-renames","-z",base,head])
             paths = data.decode().split("\0")

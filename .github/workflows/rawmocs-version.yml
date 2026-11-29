@@ -23,6 +23,18 @@ on:
       - 'web/**'
       - 'rust/web/src/lib.rs'
       - '.github/workflows/rawmocs-version.yml'
+      - '.github/scripts/ci-impact-reuse.cjs'
+      - '.github/scripts/test-ci-impact-reuse.cjs'
+      - '.github/scripts/codspeed-pr-impact.cjs'
+      - 'pyproject.toml'
+      - 'rust/Cargo.toml'
+      - 'rust/python_ffi/**'
+      - 'rust/quprs/src/**'
+      - 'rust/quprs/build.rs'
+      - 'rust/quprs/tests/**'
+      - 'src/QuPRS/**'
+      - 'test/conftest.py'
+      - 'scripts/install_gpmc_release.py'
   workflow_dispatch:
     inputs:
       version:
@@ -42,6 +54,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   admission:
+    permissions:
+      contents: read
+      actions: read
     outputs:
       changed: ${{ steps.plan.outputs.changed }}
     runs-on: ubuntu-24.04
@@ -59,7 +74,11 @@ jobs:
         with:
           python-version: '3.12'
       - name: Offline unified pin and update contracts
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           python3 scripts/web/test_rawmocs_update_contract.py -v
           python3 scripts/web/test_rawmocs_admission_scope.py -v
           python3 scripts/web/rawmocs-release.py check
@@ -72,6 +91,26 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           EVENT: ${{ github.event_name }}
         run: python3 scripts/web/rawmocs_admission_scope.py
+      - name: Resolve previous successful full admission
+        if: github.event_name == 'pull_request' && steps.scope.outputs.full == 'true'
+        id: reuse
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const resolve = require('./.github/scripts/ci-impact-reuse.cjs');
+            await resolve({
+              github, context, core,
+              workflowFile: 'rawmocs-version.yml',
+              requiredJobs: [{
+                name: 'admission', count: 1,
+                requiredSteps: [
+                  'Offline unified pin and update contracts',
+                  'Verify current official assets (PR or explicit full revalidation)',
+                  'Native registry dependency and scoped tests',
+                  'Python API and public Rust FFI admission (official source distribution)'
+                ]
+              }]
+            });
       - name: Resolve official release metadata before allocating Rust
         if: github.event_name == 'workflow_dispatch'
         id: plan
@@ -94,6 +133,9 @@ jobs:
           FORCE_FULL: ${{ inputs.full_validation }}
           EVENT: ${{ github.event_name }}
           CHANGED: ${{ steps.plan.outputs.changed }}
+          REUSE_RUN_HEAVY: ${{ steps.reuse.outputs.run_heavy }}
+          REUSE_RUN_ID: ${{ steps.reuse.outputs.reused_run_id }}
+          MEASURED_HEAD: ${{ steps.reuse.outputs.measured_head_sha }}
         run: |
           set -euo pipefail
           full="$ROUTED_FULL"
@@ -102,8 +144,19 @@ jobs:
             full=false
             if [[ "$CHANGED" == true || "$FORCE_FULL" == true ]]; then full=true; fi
           fi
+          mode=OFFLINE
+          if [[ "$full" == true ]]; then mode=FULL; fi
+          if [[ "$EVENT" == pull_request && "$full" == true && "$REUSE_RUN_HEAVY" == false ]]; then
+            if [[ "$REUSE_RUN_ID" =~ ^[0-9]+$ && "$MEASURED_HEAD" =~ ^[0-9a-f]{40}$ ]]; then
+              full=false
+              mode=REUSED_FULL
+              printf 'Reused full admission: run %s, measured HEAD %s (not a new measurement)\n' "$REUSE_RUN_ID" "$MEASURED_HEAD" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
           echo "run=$full" >> "$GITHUB_OUTPUT"
           echo "RAWMOCS_FULL_ADMISSION=$full"
+          echo "RAWMOCS_ADMISSION_MODE=$mode"
+          echo "RaWMoCS admission mode: $mode" >> "$GITHUB_STEP_SUMMARY"
       - uses: dtolnay/rust-toolchain@stable
         if: steps.full.outputs.run == 'true'
       - uses: Swatinem/rust-cache@v2

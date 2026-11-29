@@ -1821,7 +1821,7 @@ package into the documentation builder.</p>
 
 
 <h2 id="QuPRS.interface.load_qiskit.check_equivalence" class="doc doc-heading">
-            <code class="highlight language-python"><span class="n">check_equivalence</span><span class="p">(</span><span class="n">circuit1</span><span class="p">,</span> <span class="n">circuit2</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="s1">'hybrid'</span><span class="p">,</span> <span class="n">strategy</span><span class="o">=</span><span class="s1">'Difference'</span><span class="p">,</span> <span class="n">tool_name</span><span class="o">=</span><span class="s1">'gpmc'</span><span class="p">,</span> <span class="n">timeout</span><span class="o">=</span><span class="mi">600</span><span class="p">,</span> <span class="n">safe_mode</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">backend</span><span class="o">=</span><span class="s1">'python'</span><span class="p">,</span> <span class="n">wmc_phase_tolerance</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">approximate_distance_tolerance</span><span class="o">=</span><span class="mf">1e-08</span><span class="p">,</span> <span class="n">rr_tolerance</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">phase_tolerance</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">gpmc_precision_digits</span><span class="o">=</span><span class="mi">30</span><span class="p">)</span></code>
+            <code class="highlight language-python"><span class="n">check_equivalence</span><span class="p">(</span><span class="n">circuit1</span><span class="p">,</span> <span class="n">circuit2</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="s1">'hybrid'</span><span class="p">,</span> <span class="n">strategy</span><span class="o">=</span><span class="s1">'Difference'</span><span class="p">,</span> <span class="n">tool_name</span><span class="o">=</span><span class="s1">'gpmc'</span><span class="p">,</span> <span class="n">timeout</span><span class="o">=</span><span class="mi">600</span><span class="p">,</span> <span class="n">safe_mode</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">backend</span><span class="o">=</span><span class="s1">'rust'</span><span class="p">,</span> <span class="n">wmc_phase_tolerance</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">approximate_distance_tolerance</span><span class="o">=</span><span class="mf">1e-08</span><span class="p">,</span> <span class="n">rr_tolerance</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">phase_tolerance</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">gpmc_precision_digits</span><span class="o">=</span><span class="mi">30</span><span class="p">)</span></code>
 
 </h2>
 
@@ -1933,8 +1933,9 @@ Default is "Difference".
             <td>
               <div class="doc-md-description">
                 <p>External WMC solver selection: "gpmc"
-(default), "ganak", or "rawmocs_rust_native" (Rust backend and
-an extension built with the optional rawmocs-native feature).
+(default), "ganak", or "rawmocs". RaWMoCS uses its optional
+Python API for backend="python" and the rawmocs-native Cargo
+feature for backend="rust".
 This applies when a weighted count is
 required, including Hybrid fallback and WMC-only runs. QuPRS
 does not silently switch to another solver on failure.</p>
@@ -1953,15 +1954,15 @@ does not silently switch to another solver on failure.</p>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>"python" (default) uses the Python
-symbolic implementation; "rust" invokes the native engine
-through the PyO3 extension. With safe_mode=True, the Rust
+                <p>"rust" (default) invokes the native engine
+through the PyO3 extension; "python" explicitly selects the
+original Python symbolic implementation. With safe_mode=True, the Rust
 backend is supervised in an isolated worker, not via the
 standalone Rust CLI.</p>
               </div>
             </td>
             <td>
-                  <code>&#39;python&#39;</code>
+                  <code>&#39;rust&#39;</code>
             </td>
           </tr>
           <tr class="doc-section-item">

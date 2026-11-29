@@ -1,19 +1,23 @@
 name: Opt-in Hosted Solver Resource Comparison
 
-# One-shot research-branch workflow. Neither dev/main baseline nor status gates change.
+# Explicit same-VM resource diagnostics; neither cohort is a routine gate.
 on:
-  push:
-    branches:
-      - research/fixed-host-resources-20261022
-    paths:
-      - '.github/workflows/hosted-solver-comparison.yml'
   workflow_dispatch:
+    inputs:
+      cohort:
+        description: Original benchmark cohort or native-qualified additional cases
+        type: choice
+        required: true
+        default: original
+        options:
+          - original
+          - expanded
 
 permissions:
   contents: read
 
 concurrency:
-  group: hosted-solver-comparison-research-20261022
+  group: hosted-solver-comparison-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -26,6 +30,7 @@ jobs:
       OPENBLAS_NUM_THREADS: '1'
       MKL_NUM_THREADS: '1'
       PYTHONHASHSEED: '0'
+      COHORT: ${{ inputs.cohort }}
     steps:
       - name: Check out exact source and bundled solver submodule
         uses: actions/checkout@v4
@@ -52,7 +57,7 @@ jobs:
       - name: Install native build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake libgmp-dev libmpfr-dev zlib1g-dev
+          sudo apt-get install -y cmake libgmp-dev libmpfr-dev zlib1g-dev strace
 
       - name: Restore pinned Ganak archive when available
         uses: ./.github/actions/cache-ganak-release
@@ -66,6 +71,7 @@ jobs:
       - name: Record environment and paper QASM integrity
         run: |
           mkdir -p hosted-solver-evidence
+          printf '%s\n' "$COHORT" > hosted-solver-evidence/cohort.txt
           git rev-parse HEAD > hosted-solver-evidence/source-head.txt
           git rev-parse 'HEAD^{tree}' > hosted-solver-evidence/source-tree.txt
           cat /etc/os-release > hosted-solver-evidence/os-release.txt
@@ -84,14 +90,38 @@ jobs:
               > hosted-solver-evidence/cpu-governor-observed.txt
           fi
 
+      - name: Qualify actual solver execution for expanded cohort
+        if: inputs.cohort == 'expanded'
+        run: |
+          set -euo pipefail
+          python -u scripts/preflight_solver_cases.py \
+            --case vqe4 --case graphstate16 \
+            --output-dir hosted-solver-evidence/native-preflight
+          test -s hosted-solver-evidence/native-preflight/selected-cases.txt
+
       - name: Run interleaved same-VM native solver resource observations
         run: |
+          set -euo pipefail
+          case "$COHORT" in
+            original)
+              cases=(--case grover4 --case qaoa7 --case qft16)
+              budget=130 ;;
+            expanded)
+              cases=()
+              while IFS= read -r case; do
+                test -n "$case"
+                cases+=(--case "$case")
+              done < hosted-solver-evidence/native-preflight/selected-cases.txt
+              test "${#cases[@]}" -gt 0
+              budget=120 ;;
+            *) echo "Unknown resource cohort"; exit 1 ;;
+          esac
           python -u scripts/hosted_solver_comparison.py \
-            --case grover4 --case qaoa7 --case qft16 \
+            "${cases[@]}" \
             --warmups 1 --repeats 4 \
             --walltime 90 --solver-timeout 45 \
             --rss-limit-mib 3072 --sample-ms 50 \
-            --total-budget-minutes 130 \
+            --total-budget-minutes "$budget" \
             --output-dir hosted-solver-evidence/trials
 
       - name: Seal raw environment and trial observations
@@ -110,7 +140,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: hosted-solver-comparison-raw
+          name: hosted-solver-${{ inputs.cohort }}-raw
           path: hosted-solver-evidence/
           if-no-files-found: error
           retention-days: 90

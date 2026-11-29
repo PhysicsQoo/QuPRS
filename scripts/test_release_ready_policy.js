@@ -396,9 +396,9 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
   const definitions = fs.readdirSync(".github/workflows")
     .filter(name => /\.ya?ml$/.test(name))
     .sort();
-  const workflowBudget = 49; // post-retirement baseline
+  const workflowBudget = 40; // ratcheted after historical wrapper retirement
   const checkBudget = entries => assert.ok(entries.length <= workflowBudget,
-    "Workflow inventory exceeds 49; consolidate or explicitly review budget");
+    "Workflow inventory exceeds 40; consolidate or explicitly review budget");
   checkBudget(definitions);
   assert.ok(!definitions.includes("python-reduction-profile-paired.yml"),
     "Retired Python-only profiling must not return as a standalone Action");
@@ -447,4 +447,33 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     fast.replace("run: node scripts/test_release_ready_policy.js", "run: echo skipped")),
     undefined, "Policy test must never be replaced with a no-op");
   console.log("Release policy-only PR routing budget and negative controls PASS");
+}
+
+
+// Retirement and surviving coverage: a historical source-paired cost harness
+// is not an evergreen CLI supervisor safety gate. Hosted cohort recipes
+// share one manual owner while preserving native eligibility.
+{
+  for (const path of [".github/workflows/qoo156-cli-hosted-abba.yml",".github/workflows/qoo156-cli-macro-pr-admission.yml",".github/workflows/hosted-solver-expanded-cohort.yml","scripts/qoo156_cli_abba.py","scripts/test_qoo156_verdict_guard.py","benchmarks/codspeed/test_qoo156_cli_supervisor.py","benchmarks/qoo156/single_h.qasm"]) {
+    assert.ok(!fs.existsSync(path), 'retired historical harness returned: '+path);
+  }
+  const cli=fs.readFileSync('rust/cli/tests/supervisor.rs','utf8');
+  for (const name of [
+    'failed_worker_cannot_emit_a_partial_success_verdict',
+    'supervisor_timeout_includes_qasm_read_and_both_cli_modes',
+    'deadline_cancels_detached_process_group_helper_without_partial_verdict',
+    'inherited_output_pipe_cannot_bypass_request_deadline_or_publish_success'
+  ]) assert.ok(cli.includes('fn '+name+'('),'missing CLI safety regression '+name);
+  const hosted=fs.readFileSync('.github/workflows/hosted-solver-comparison.yml','utf8');
+  assert.doesNotMatch(hosted,/^  push:|^  pull_request:/m);
+  assert.match(hosted,/^  workflow_dispatch:/m);
+  assert.match(hosted,/options:\n          - original\n          - expanded/);
+  assert.match(hosted,/if: inputs\.cohort == 'expanded'/);
+  assert.match(hosted,/--case vqe4 --case graphstate16/);
+  assert.match(hosted,/--case grover4 --case qaoa7 --case qft16/);
+  assert.match(hosted,/--warmups 1 --repeats 4/);
+  assert.match(hosted,/--rss-limit-mib 3072 --sample-ms 50/);
+  assert.match(hosted,/budget=130/);
+  assert.match(hosted,/budget=120/);
+  assert.match(hosted,/native-preflight\/selected-cases\.txt/);
 }

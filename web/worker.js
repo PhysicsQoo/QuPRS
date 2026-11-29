@@ -1,6 +1,6 @@
 // Browser adapter for the original QuPRS core. MIT licensed.
 import init,{BrowserJob} from './pkg/quprs_web.js?v=20261129-rawmocs-w3';
-import {normalizeRequest} from './case-io.js';
+import {normalizeWorkerRequest} from './case-io.js';
 const ready=init({module_or_path:new URL('./pkg/quprs_web_bg.wasm?v=20261129-rawmocs-w3',import.meta.url)});
 let pending=null,started=false;
 self.onmessage=async({data})=>{
@@ -14,7 +14,7 @@ self.onmessage=async({data})=>{
  started=true;
  let prepared;
  try{
-  const request=normalizeRequest(data.request);
+  const request=normalizeWorkerRequest(data.request);
   await ready;prepared=new BrowserJob(JSON.stringify(request));const job=JSON.parse(prepared.job());
   if(job.report){
    if(job.report.solver_invoked)throw Error('Unexpected immediate counter report');

@@ -37,6 +37,14 @@ export function normalizeRequest(request){
   return {circuit1,circuit2,mode,strategy,distance_tolerance,rr_tolerance,solver};
 }
 
+// Direct Worker requests historically inherited the Rust Request serde defaults.
+// Do not relax the stricter schema-1 case import contract.
+export function normalizeWorkerRequest(request){
+  if(!object(request))throw new Error('The JSON does not contain a comparison request.');
+  const {mode='hybrid',strategy='difference',distance_tolerance=1e-8,rr_tolerance=1e-10}=request;
+  return normalizeRequest({...request,mode,strategy,distance_tolerance,rr_tolerance});
+}
+
 export function exportCase(request){
   return {format:CASE_FORMAT,schema:CASE_SCHEMA,request:normalizeRequest(request)};
 }

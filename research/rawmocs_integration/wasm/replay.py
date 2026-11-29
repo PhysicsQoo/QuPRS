@@ -105,14 +105,23 @@ try:
                         counts+=1
                         rows.append(dict(case=label,mode=mode,strategy=strategy,immediate=False,cnf=w["cnf"],native=nr,browser=wb["raw"],gpmc=ng))
                         print("W2B_CASE",label,mode,strategy,nr["report"]["status"],flush=True)
-        assert counts>=8,counts
-        # RR-only unresolved case must remain UNKNOWN without a counter.
-        req=dict(circuit1=q("t q[0];"),circuit2=q(""),mode="reduction",strategy="difference")
-        n=native(req,"capture")
-        w=page.evaluate("""req=>{const j=new BrowserJob(JSON.stringify(req));try{return JSON.parse(j.job())}finally{j.free()}}""",req)
-        same(n,w)
-        assert n["report"]["status"]=="unknown" and not n["report"]["solver_invoked"],n
-        rows.append(dict(case="rr_unknown",native=n,browser=w))
+        assert counts==18 and len(rows)==24,(counts,len(rows))
+        # Keep strict source-exact RR negative controls; T has no active
+        # path variable and is NOT_EQ, not UNKNOWN under the original core.
+        # H has a surviving summation variable and supplies the distinct
+        # unresolved control. Never invoke a solver in reduction-only mode.
+        for label,gates,want in (("rr_eq","h q[0];h q[0];","equivalent"),
+                                 ("rr_neq","t q[0];","not_equivalent"),
+                                 ("rr_unknown","h q[0];","unknown")):
+            req=dict(circuit1=q(gates),circuit2=q(""),mode="reduction",strategy="difference")
+            n=native(req,"capture")
+            w=page.evaluate("""req=>{const j=new BrowserJob(JSON.stringify(req));try{return JSON.parse(j.job())}finally{j.free()}}""",req)
+            rows.append(dict(case=label,request=req,native=n,browser=w,expected=want))
+            same(n,w)
+            assert n["report"]["status"]==want and not n["report"]["solver_invoked"],(label,n)
+            assert n["report"]["numerical_verdict"] is None and n["report"]["counter_seconds"] is None,(label,n)
+            assert "cnf" not in n and "cnf" not in w,(label,n,w)
+            print("W2_RR_CONTROL",label,want,flush=True)
         browser.close()
         print("W2_OFFICIAL_CIRCUIT_REPLAY_PASS",len(rows),counts,flush=True)
 finally:

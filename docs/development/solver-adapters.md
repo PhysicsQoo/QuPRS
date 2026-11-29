@@ -63,3 +63,31 @@ and specific library sonames; macOS binaries are not notarized or independently
 certified on clean macOS 15 hosts; Windows binaries require matching MSYS2
 runtime DLLs. Release SHA verification does not by itself prove runtime
 portability. The existing bundled source-build path remains the default.
+
+## RaWMoCS release admission and repeated CI
+
+The optional `rawmocs` solver uses the official Python API on the Python
+backend and the native library on the Rust backend. The latter requires
+the `rawmocs-native` build feature. GPMC remains the default solver.
+The unified release pin covers the registry crate, official Python source
+distribution and browser WASM assets.
+
+The existing **RaWMoCS version admission** workflow always checks the
+offline version and update contracts before choosing its admission mode:
+
+- `OFFLINE`: only the independent version-contract checks are needed.
+- `FULL`: verify official assets, run the native registry test, build and
+  install the official Python source and optional QuPRS wheel, and run the
+  installed API and default-backend tests.
+- `REUSED_FULL`: reuse a completed full admission from the same PR and base
+  with source-irrelevant differences. The previous run must contain actual
+  successful asset, native and installed-Python steps; a green offline or
+  reused job alone is not sufficient.
+
+Reused evidence identifies the original measured commit and run. It is
+not a fresh measurement on the current commit. Changed admission inputs,
+missing or ambiguous evidence, and an unavailable evidence query require
+fresh full validation. Explicit manual release refresh remains separate:
+an unchanged version needs no build unless full validation is requested.
+The browser integration remains owned by Website CI; the full platform
+and release artifact checks are not replaced by this scoped admission.

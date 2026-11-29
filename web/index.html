@@ -140,6 +140,12 @@ qreg q[1];</textarea>
               <option value="reduction">Reduction only</option>
             </select>
           </label>
+          <label for="solver">Weighted model counter
+            <select id="solver">
+              <option value="gpmc">GPMC (default)</option>
+              <option value="rawmocs">RaWMoCS v0.5.0</option>
+            </select>
+          </label>
           <label for="epsilon">Projective distance tolerance
             <input id="epsilon" type="number" step="any" value="1e-8" min="0" max="1" aria-describedby="distanceHelp">
           </label>
@@ -196,6 +202,6 @@ qreg q[1];</textarea>
     <span> · Runs locally in browser Workers</span>
   </footer>
 </main>
-<script type="module" src="app.js?v=20261123-provenance-bounds"></script>
+<script type="module" src="app.js?v=20261129-rawmocs-w3"></script>
 </body>
 </html>

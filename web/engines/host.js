@@ -1,7 +1,7 @@
 // MIT licensed worker ownership / cancellation boundary for PathsumWMC.
 // The page owns every worker, so Stop/timeout explicitly terminates the solver
 // and its counter workers. No reliance on nested-worker lifetime propagation.
-export const runtimeVersion='20261115-quprs-source-mpfr-v2';
+export const runtimeVersion='20261129-rawmocs-w3';
 export function createWorkerHost(root,engineRoot,timeoutMs=200000,options={}) {
   const WorkerCtor=options.WorkerCtor||Worker;
   const children=new Set();let settled=false,resolve,reject;
@@ -63,7 +63,7 @@ export function createWorkerHost(root,engineRoot,timeoutMs=200000,options={}) {
         child=new WorkerCtor(url);children.add(child);
         const reply=response=>{
           if(!children.delete(child))return;child.terminate();
-          if(!settled)root.postMessage({count_result:{id:job.id,...response}});
+          if(!settled)root.postMessage({count_result:{...response,id:job.id}});
         };
         child.onerror=e=>{e.preventDefault?.();reply({error:e.message})};
         child.onmessage=({data:response})=>{if(!response.progress)reply(response)};

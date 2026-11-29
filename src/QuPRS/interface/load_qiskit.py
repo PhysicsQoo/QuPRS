@@ -329,7 +329,7 @@ def check_equivalence(
             - 'Naive': Uses a naive strategy.
             - 'Straightforward': Uses a straightforward strategy.
         tool_name (str, optional): External WMC solver selection: "gpmc"
-            (default), "ganak", or "rawmocs_rust_native" (Rust backend and
+            (default), "ganak", or "rawmocs" (Rust backend and
             an extension built with the optional rawmocs-native feature).
             This applies when a weighted count is
             required, including Hybrid fallback and WMC-only runs. QuPRS
@@ -406,8 +406,8 @@ def check_equivalence(
             "'reduction_rules', or 'wmc_only'."
         )
 
-    if tool_name == "rawmocs_rust_native" and backend != "rust":
-        raise ValueError("rawmocs_rust_native requires backend=\"rust\"")
+    if tool_name == "rawmocs" and backend != "rust":
+        raise ValueError("rawmocs requires backend=\"rust\"")
 
     if backend == "rust":
         scalar_options = _rust_qiskit_scalar_options(circuit1, circuit2)
@@ -458,7 +458,7 @@ def check_equivalence(
                     request_started=request_started,
                     request_deadline=request_deadline,
                 )
-        elif tool_name == "rawmocs_rust_native":
+        elif tool_name == "rawmocs":
             # This optional native library never resolves a solver executable.
             remaining = int(request_deadline - time.monotonic())
             if remaining < 1:

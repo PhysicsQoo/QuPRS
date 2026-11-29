@@ -8,6 +8,10 @@ on:
       - 'rust/Cargo.lock'
       - 'rust/quprs/Cargo.lock'
       - 'rust/quprs/Cargo.toml'
+      - 'rust/quprs/src/lib.rs'
+      - 'rust/quprs/tests/rawmocs_native.rs'
+      - 'src/QuPRS/interface/load_qiskit.py'
+      - 'src/QuPRS/interface/rust_isolation.py'
       - '.github/workflows/rawmocs-version.yml'
   workflow_dispatch:
     inputs:
@@ -53,6 +57,8 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends libgmp-dev libmpfr-dev m4 make gcc g++
           cargo test --locked --manifest-path rust/Cargo.toml -p quprs --features rawmocs-native --test rawmocs_native
+          python3 -m py_compile src/QuPRS/interface/load_qiskit.py src/QuPRS/interface/rust_isolation.py
+          if git grep -n 'rawmocs_rust_native' -- rust/quprs/src rust/quprs/tests src/QuPRS web; then exit 1; fi
           node web/tests/host.cjs
           node web/tests/solver-selector.cjs
       - name: Save candidate diff for review

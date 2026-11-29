@@ -293,7 +293,7 @@ pub fn check_equivalence_with_options(
     options: &VerificationOptions,
 ) -> Result<EquivalenceCheckResult> {
     #[cfg(all(feature = "rawmocs-native", not(target_arch = "wasm32")))]
-    if options.tool_name == "rawmocs_rust_native" {
+    if options.tool_name == "rawmocs" {
         return check_equivalence_with_counter_impl(num_qubits, gates1, gates2, options, Some(&rawmocs_native::solve));
     }
     check_equivalence_with_counter_impl(num_qubits, gates1, gates2, options, None)
@@ -317,7 +317,7 @@ fn check_equivalence_with_counter_impl(
     options: &VerificationOptions,
     native_counter: Option<&NativeCounter<'_>>,
 ) -> Result<EquivalenceCheckResult> {
-    anyhow::ensure!(options.tool_name != "rawmocs_rust_native" || native_counter.is_some(),
+    anyhow::ensure!(options.tool_name != "rawmocs" || native_counter.is_some(),
         "RaWMoCS native solver unavailable; rebuild with rawmocs-native on a supported native target");
     if options.gpmc_precision_digits != 30 && options.gpmc_precision_digits != 90 {
         return Err(anyhow::anyhow!("gpmc_precision_digits must be 30 or 90"));
@@ -776,7 +776,7 @@ fn check_equivalence_with_distance_mode(
         // High-precision source weights are selected only for GPMC's
         // projective-distance mode. All other modes retain their fast path.
         #[cfg(feature="high-precision-gpmc")]
-        if matches!(tool_name, "gpmc" | "rawmocs_rust_native") {
+        if matches!(tool_name, "gpmc" | "rawmocs") {
             // Unweighted CNFs have no phase input to approximate. In
             // particular, retain exact identity proofs for arbitrarily tight
             // distance requests without asking MPFR for unused precision.

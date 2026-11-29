@@ -102,5 +102,20 @@ async function execute({files = [{filename: 'docs/development/notes.md'}], prior
       workflowFile:'rust-qasm-source-guard.yml', requiredJobs:[{name:'Native parser and QASM source semantics',count:1}]}), true, 'skipped Rust QASM job cannot be reused');
   assert.equal(await execute({jobs: [{name:'Native parser and QASM source semantics (old)',status:'completed',conclusion:'success'}],
       workflowFile:'rust-qasm-source-guard.yml', requiredJobs:[{name:'Native parser and QASM source semantics',count:1}]}), true, 'mismatched Rust QASM job identity cannot be reused');
-  process.stdout.write('ci-impact-reuse: 18 contract cases passed\\n');
+  const {expectedSlots} = require('./native-matrix-reuse-admission.cjs');
+  const names = expectedSlots.map(slot => {
+    const [py, os] = slot.split('|');
+    return `Native source correctness matrix / build (${py}, ${os})`;
+  });
+  const required = [...names.map(name => ({name,count:1})),
+    {prefix:'Native source correctness matrix / build (', count:names.length}];
+  const fullJobs = names.map(name => ({name,status:'completed',conclusion:'success'}));
+  const reuse = jobs => execute({workflowFile:'native-cross-platform-pr.yml',requiredJobs:required,jobs});
+  assert.equal(names.length,16);
+  assert.equal(await reuse(fullJobs),false,'all exact 16 slots may reuse same-base evidence');
+  assert.equal(await reuse(fullJobs.slice(0,12)),true,'legacy 12 slots cannot reuse');
+  assert.equal(await reuse([...fullJobs.slice(0,15),fullJobs[0]]),true,'duplicate slot cannot reuse');
+  assert.equal(await reuse([...fullJobs,{...fullJobs[0],name:'Native source correctness matrix / build (unknown)'}]),true,'unexpected slot cannot reuse');
+  assert.equal(await reuse(fullJobs.map((job,i)=>i===0?{...job,conclusion:'skipped'}:job)),true,'skipped slot cannot reuse');
+  process.stdout.write('ci-impact-reuse: exact sixteen-slot and fail-closed contracts passed\\n');
 })().catch(error => { console.error(error); process.exitCode = 1; });

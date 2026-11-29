@@ -1,5 +1,5 @@
 # Additional pre-merge correctness validation for native/FFI/solver-sensitive dev PRs.
-# Reuse exactly the same 12-platform Rust/Python tests that protect dev integration.
+# Reuse exactly the same 16-platform Rust/Python tests that protect dev integration.
 # This workflow is informational; protect-dev has no required status check.
 name: Native Cross-Platform PR
 
@@ -18,6 +18,8 @@ on:
       - '.github/workflows/native-cross-platform-pr.yml'
       - '.github/scripts/ci-impact-reuse.cjs'
       - '.github/scripts/test-ci-impact-reuse.cjs'
+      - '.github/scripts/native-matrix-reuse-admission.cjs'
+      - '.github/scripts/test-native-matrix-reuse-admission.cjs'
       - '.github/scripts/ci-docs-only-admission.cjs'
       - '.github/scripts/test-ci-docs-only-admission.cjs'
       - '.github/scripts/codspeed-pr-impact.cjs'
@@ -70,10 +72,17 @@ jobs:
         with:
           script: |
             const resolve = require('./.github/scripts/ci-impact-reuse.cjs');
+            const {expectedSlots} = require('./.github/scripts/native-matrix-reuse-admission.cjs');
             await resolve({
               github, context, core,
               workflowFile: 'native-cross-platform-pr.yml',
-              requiredJobs: [{"prefix":"Native source correctness matrix / build (","count":12}]
+              requiredJobs: [
+                ...expectedSlots.map(slot => {
+                  const [python, os] = slot.split('|');
+                  return {name: `Native source correctness matrix / build (${python}, ${os})`, count: 1};
+                }),
+                {prefix: "Native source correctness matrix / build (", count: expectedSlots.length}
+              ]
             });
 
   native-source-matrix:

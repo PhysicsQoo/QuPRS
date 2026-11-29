@@ -79,7 +79,8 @@ def expected_cases(catalog: Path) -> dict[tuple[str, str], str]:
     return expected
 
 
-def audit(junit: Path, catalog: Path, *, require_complete: bool = False) -> dict:
+def audit(junit: Path, catalog: Path, *, require_complete: bool = False,
+          require_ganak_distribution: bool = False) -> dict:
     expected = expected_cases(catalog)
     root = ET.parse(junit).getroot()
     actual = {}
@@ -127,6 +128,20 @@ def audit(junit: Path, catalog: Path, *, require_complete: bool = False) -> dict
                                   for entry in actual.values()) for name in counts}
                 for group in ("MQT", "Feynman")}
     problems = []
+    distribution_status = "NOT_REQUIRED"
+    if require_ganak_distribution:
+        # The full Python suite already runs this actual pinned binary audit.
+        # Require its unique successful JUnit row instead of launching the
+        # same --version subprocess again in a standalone CI step.
+        rows = [case for case in root.iter("testcase")
+                if case.get("classname", "").split(".")[-1] == "test_ganak_distribution"
+                and case.get("name") == "test_packaged_binary_provenance"]
+        if len(rows) == 1 and all(rows[0].find(tag) is None
+                                  for tag in ("failure", "error", "skipped")):
+            distribution_status = "PASS"
+        else:
+            distribution_status = "BLOCKED"
+            problems.append("missing, duplicate, skipped or failed packaged Ganak provenance test")
     if unexpected:
         problems.append("unexpected or duplicate benchmark identities")
     if distance_certificate_errors:
@@ -171,6 +186,7 @@ def audit(junit: Path, catalog: Path, *, require_complete: bool = False) -> dict
             "PARTIAL_SKIP" if counts["SKIP"] else
             "COMPLETE"),
         "problems": problems,
+        "ganak_distribution": distribution_status,
         "interpretation": (
             "PASS follows the configured verifier tolerance, not necessarily strict "
             "mathematical identity. A certified projective-distance upper bound "
@@ -190,9 +206,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", type=Path, required=True)
     parser.add_argument("--markdown", type=Path)
     parser.add_argument("--require-complete", action="store_true")
+    parser.add_argument("--require-ganak-distribution", action="store_true")
     args = parser.parse_args(argv)
     try:
-        report = audit(args.junit, args.catalog, require_complete=args.require_complete)
+        report = audit(args.junit, args.catalog, require_complete=args.require_complete,
+                       require_ganak_distribution=args.require_ganak_distribution)
     except (OSError, ET.ParseError, ValueError, SyntaxError, KeyError) as exc:
         report = {"schema": "benchmark-outcome-evidence-v1", "status": "BLOCKED",
                   "problems": [f"could not validate JUnit evidence: {exc}"],

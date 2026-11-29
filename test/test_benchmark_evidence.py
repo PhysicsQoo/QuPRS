@@ -174,3 +174,25 @@ def test_report_interpretation_separates_provenance_from_verdict(tmp_path):
     assert "SAME distance tolerance" in r["interpretation"]
     assert "strict mathematical identity" in r["interpretation"]
     assert "APPROXIMATE_REDUCED_BOUND" not in r["counts"]
+
+
+
+def test_unique_successful_ganak_provenance_is_required(tmp_path):
+    path = fixture(tmp_path)
+    tree = ET.parse(path)
+    suite = tree.getroot().find("testsuite")
+    assert checker.audit(path, CATALOG, require_ganak_distribution=True)["status"] == "BLOCKED"
+    row = ET.SubElement(suite, "testcase", classname="test.test_ganak_distribution",
+                        name="test_packaged_binary_provenance")
+    tree.write(path)
+    result = checker.audit(path, CATALOG, require_ganak_distribution=True)
+    assert result["status"] == "COMPLETE" and result["ganak_distribution"] == "PASS"
+    for tag in ("skipped", "failure", "error"):
+        outcome = ET.SubElement(row, tag)
+        tree.write(path)
+        assert checker.audit(path, CATALOG, require_ganak_distribution=True)["status"] == "BLOCKED"
+        row.remove(outcome)
+    ET.SubElement(suite, "testcase", classname="test.test_ganak_distribution",
+                  name="test_packaged_binary_provenance")
+    tree.write(path)
+    assert checker.audit(path, CATALOG, require_ganak_distribution=True)["status"] == "BLOCKED"

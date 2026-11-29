@@ -239,10 +239,6 @@ jobs:
           test -x src/QuPRS/utils/wmc_tools/gpmc
           python scripts/check_gpmc_release_runtime.py \
             --binary src/QuPRS/utils/wmc_tools/gpmc --adapter
-      - name: Verify pinned solver distribution (Unix)
-        if: matrix.os != 'windows-latest'
-        run: python -m QuPRS.utils.ganak_distribution
-
       # quprs is a Python-independent Rust crate; its default features and
       # source-tested solvers are identical across Python interpreter versions.
       # Keep one locked Rust correctness run on every OS/architecture.
@@ -272,7 +268,7 @@ jobs:
 
       - name: Audit representative benchmark outcomes
         if: ${{ always() && !cancelled() }}
-        run: python scripts/check_benchmark_evidence.py --junit pytest-results.xml --json benchmark-evidence.json
+        run: python scripts/check_benchmark_evidence.py --junit pytest-results.xml --json benchmark-evidence.json --require-ganak-distribution
 
       # Report-only provenance for possible exact-tree PR→dev evidence reuse.
       # This NEVER skips a platform test; runner image and resolved packages

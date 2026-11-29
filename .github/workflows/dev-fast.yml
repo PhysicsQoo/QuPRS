@@ -161,9 +161,6 @@ jobs:
           python scripts/check_gpmc_release_runtime.py \
             --binary src/QuPRS/utils/wmc_tools/gpmc --adapter
 
-      - name: Verify bundled native solver distribution
-        run: python -m QuPRS.utils.ganak_distribution
-
       - name: Run locked Rust correctness tests
         run: cargo test --locked --manifest-path rust/Cargo.toml -p quprs -p QuPRS_cli
 
@@ -175,7 +172,7 @@ jobs:
         if: ${{ !cancelled() && steps.python_correctness.outcome != 'skipped' }}
         run: |
           python scripts/check_benchmark_evidence.py \
-            --junit dev-fast-pytest.xml \
+            --junit dev-fast-pytest.xml --require-ganak-distribution \
             --json dev-fast-benchmark-evidence.json \
             --markdown dev-fast-benchmark-evidence.md
 

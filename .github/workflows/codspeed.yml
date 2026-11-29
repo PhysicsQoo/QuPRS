@@ -572,19 +572,38 @@ jobs:
 
 
   solver-inclusive-cpu:
-    name: Same SHA Solver subprocess CPU (manual)
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.include_solver_cpu }}
+    # Keep the existing manual subprocess cohort and add an independent,
+    # bounded production Native matrix; no second workflow or legacy ID drift.
+    needs: [ci-impact]
+    if: ${{ (needs.ci-impact.outputs.run_heavy == 'true' && github.event.action != 'edited' && !(github.event_name == 'workflow_dispatch' && inputs.pilot_only)) || (github.event_name == 'workflow_dispatch' && inputs.include_solver_cpu) }}
+    name: ${{ matrix.cohort == 'legacy' && 'Same SHA Solver subprocess CPU (manual)' || format('Same SHA RaWMoCS / GPMC CPU ({0})', matrix.cohort) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.include_solver_cpu && 45 || 25 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        cohort: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.include_solver_cpu && '["rust","python","legacy"]' || '["rust"]') }}
     env:
-      HEAD_SHA: ${{ github.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       QUPRS_CODSPEED_EXPORT: ${{ github.workspace }}/solver-cpu.json
+      QUPRS_RAWMOCS_MATRIX_BACKEND: ${{ matrix.cohort }}
+      QUPRS_RAWMOCS_MATRIX_EXTENDED: ${{ github.event_name == 'workflow_dispatch' && inputs.include_solver_cpu && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           submodules: recursive
           persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust -> target
+          key: codspeed-solver-cpu-${{ matrix.cohort }}
+          cache-workspace-crates: 'false'
       - name: Restore pinned Ganak archive when available
         uses: ./.github/actions/cache-ganak-release
       - name: Build exact source and solver instrumentation
@@ -592,36 +611,72 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$HEAD_SHA"
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev
+          sudo apt-get install -y --no-install-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev m4 make gcc g++
           python -m pip install --disable-pip-version-check maturin pytest-codspeed==5.0.3
           export VIRTUAL_ENV="$(dirname "$(dirname "$(command -v python)")")"
-          maturin develop --release -E dev
+          if [[ "$QUPRS_RAWMOCS_MATRIX_BACKEND" == legacy ]]; then
+            maturin develop --release -E dev
+          elif [[ "$QUPRS_RAWMOCS_MATRIX_BACKEND" == rust ]]; then
+            python scripts/web/rawmocs-release.py check
+            maturin develop --locked --release -E dev --features rawmocs-native
+          else
+            python scripts/web/rawmocs-release.py check
+            maturin develop --locked --release -E dev
+          fi
+      - name: Install exact official RaWMoCS Python source (manual matrix only)
+        if: matrix.cohort == 'python'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          read -r version asset_id expected <<<"$(python - <<'PY'
+          import json
+          p = json.load(open('scripts/web/rawmocs-release.json'))
+          v = p['version']
+          a = p['assets'][f'rawmocs-{v}.tar.gz']
+          print(v, a['id'], a['sha256'])
+          PY
+          )"
+          target="$RUNNER_TEMP/rawmocs-$version.tar.gz"
+          gh api -H 'Accept: application/octet-stream' "repos/PhysicsQoo/RaWMoCS/releases/assets/$asset_id" > "$target"
+          echo "$expected  $target" | sha256sum --check
+          CARGO_TARGET_DIR="$RUNNER_TEMP/rawmocs-python-target" python -m pip install "$target"
+          python -c 'import rawmocs,sys; assert rawmocs.__version__ == sys.argv[1]' "$version"
       - name: Measure verifier plus Solver CPU
         uses: CodSpeedHQ/action@v5
         env:
-          # Only this upstream action receives bounded curl retries.
           CURL_HOME: ${{ github.workspace }}/.github/codspeed-download
         with:
           mode: simulation
           cycle-estimation: 'true'
           exclude-allocations: 'false'
           simulation-track-subprocess: 'true'
-          run: python -m pytest test/test_codspeed_solver_cpu.py -q --codspeed
-      - name: Record same SHA subprocess CPU evidence
+          run: |
+            if [[ "$QUPRS_RAWMOCS_MATRIX_BACKEND" == legacy ]]; then
+              python -m pytest test/test_codspeed_solver_cpu.py -q --codspeed
+            else
+              python -m pytest benchmarks/codspeed/test_rawmocs_matrix.py -q --codspeed
+            fi
+      - name: Record same SHA solver CPU evidence
         run: |
+          set -euo pipefail
+          if [[ "$QUPRS_RAWMOCS_MATRIX_BACKEND" != legacy ]]; then
+            python benchmarks/codspeed/test_rawmocs_matrix.py --audit
+          fi
           python scripts/write_codspeed_sha_manifest.py \
             --sha "$HEAD_SHA" --family solver-cpu --instrument simulation \
             --measurement "$QUPRS_CODSPEED_EXPORT" \
             --output "$RUNNER_TEMP/manifest.json"
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: quprs-sha-solver-cpu
+          name: ${{ matrix.cohort == 'legacy' && 'quprs-sha-solver-cpu' || format('quprs-sha-rawmocs-cpu-{0}', matrix.cohort) }}
           path: |
             ${{ env.QUPRS_CODSPEED_EXPORT }}
             ${{ runner.temp }}/manifest.json
-          if-no-files-found: error
+            ${{ runner.temp }}/rawmocs-matrix.jsonl
+          if-no-files-found: warn
           retention-days: 14
-
 
   cross-validate:
     name: Per-SHA CodSpeed cross-instrument evidence

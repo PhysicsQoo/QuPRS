@@ -276,6 +276,7 @@ $('caseFile').addEventListener('change',async event=>{
   }
   pendingUploads++;
   busy(false);
+  state('Importing comparison…','ready');
   try{
     const {request,kind}=importCase(await file.text());
     clearValidation();

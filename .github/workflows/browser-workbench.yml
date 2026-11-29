@@ -167,6 +167,9 @@ jobs:
           cc -shared -fPIC rust/quprs/native/mpfr_weight_bridge.c -lmpfr -lgmp -o "$RUNNER_TEMP/phase-reference.so"
           python3 scripts/web/check-phase-weights.py prepare "$RUNNER_TEMP/phase-reference.so" "$QUPRS_GPMC_PATH" "$RUNNER_TEMP/qa-results/phase-reference.json"
           cargo test --locked --manifest-path rust/Cargo.toml -p quprs --features browser-transport --lib -- --test-threads=1 2>&1 | tee "$RUNNER_TEMP/qa-results/upstream-unit.log"
+          if [[ -f scripts/web/rawmocs-release.json ]]; then
+            cargo test --locked --manifest-path rust/Cargo.toml -p quprs --test qasm_unreduced_matrix_semantics 2>&1 | tee "$RUNNER_TEMP/qa-results/source-matrix.log"
+          fi
       - name: Actual browser and native differential checks
         env:
           QUWEB_BASE_PATH: ${{ inputs.release_tag != '' && format('/QuPRS/playground/{0}/', inputs.release_tag) || '/QuPRS/playground/' }}
@@ -200,7 +203,8 @@ jobs:
           if [[ -f scripts/web/rawmocs-release.json ]]; then
             test -f web/tests/solver-selector.cjs && test -f web/tests/solver-e2e.cjs
             node web/tests/solver-selector.cjs
-            export QUWEB_SOURCE_SHA="$(git rev-parse HEAD)"
+            QUWEB_SOURCE_SHA="$(git rev-parse HEAD)"
+            export QUWEB_SOURCE_SHA
             taskset -c "$core" node web/tests/solver-e2e.cjs
           fi
       - uses: actions/upload-artifact@v4

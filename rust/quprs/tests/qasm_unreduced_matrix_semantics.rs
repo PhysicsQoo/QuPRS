@@ -215,3 +215,26 @@ fn renaming_internal_sum_variables_preserves_operator_and_reduction() {
         same_operator(&original, &renamed);
     }
 }
+
+#[test]
+fn controlled_hadamard_full_matrix_and_adjoint() {
+    // Independent hand-specified CH matrix, both control/target orders.
+    for (control,target) in [(0usize,1usize),(1,0)] {
+        let ops=ket_source(&format!("ch q[{control}],q[{target}];"));
+        let mut expected=[[C::new(0.0,0.0);4];4];
+        let a=std::f64::consts::FRAC_1_SQRT_2;
+        for col in 0..4usize {
+            if col&(1<<control)==0 {
+                expected[col][col]=C::new(1.0,0.0);
+            } else {
+                let zero=col&!(1<<target);
+                let one=zero|(1<<target);
+                expected[zero][col]=C::new(a,0.0);
+                expected[one][col]=C::new(if col&(1<<target)==0 {a} else {-a},0.0);
+            }
+        }
+        compare(&pathsum_matrix(&ops,&[]),&expected,"CH ket");
+        compare(&pathsum_matrix(&[],&ops),&conjugate_transpose(&expected),"CH bra");
+        compare(&pathsum_matrix(&ops,&ops),&matmul(&expected,&conjugate_transpose(&expected)),"CH miter");
+    }
+}

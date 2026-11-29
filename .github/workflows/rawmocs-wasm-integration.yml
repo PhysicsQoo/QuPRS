@@ -13,7 +13,7 @@ permissions:
   contents: read
   actions: read
 jobs:
-  official-phase-parity:
+  official-circuit-replay:
     if: github.repository == 'PhysicsQoo/QuPRS' && github.ref == 'refs/heads/experiment/rawmocs-integration'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -42,9 +42,16 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: '1.100.1'
-      - uses: mymindstorm/setup-emsdk@v14
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
         with:
-          version: '4.0.23'
+          workspaces: quprs/rust -> target
+          key: w2-circuit-2a510a7
+          cache-workspace-crates: "false"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: w2-bindgen-0.2.100-rust-1.100.1-${{ runner.os }}-${{ runner.arch }}
       - name: Syntax and bounded dependency setup
         run: |
           python3 -m py_compile research/rawmocs_integration/wasm/*.py
@@ -63,11 +70,14 @@ jobs:
           echo '9c3b6aded7fd0d186ad073128ab900b4eba182261774c0f8afb87b09783c00ec  '"$RUNNER_TEMP/w2/gpmc.zip" | sha256sum -c -
           gh release download v0.5.0 -R PhysicsQoo/RaWMoCS --pattern rawmocs-0.5.0.crate --dir "$RUNNER_TEMP/w2"
           echo 'e8140609b54a1e968fba156407459b577bbe1337aa3a8ae2cd7f0fbfb95d38ea  '"$RUNNER_TEMP/w2/rawmocs-0.5.0.crate" | sha256sum -c -
-      - name: Original MPFR bridge and official three-way numerical parity
+          gh api repos/PhysicsQoo/QuPRS/actions/runs/46239273621 --jq '.head_sha + " " + .conclusion' | grep -Fx '6898b833195620a082c468fa736450d127c2a872 success'
+          gh api repos/PhysicsQoo/QuPRS/actions/artifacts/15301755831/zip > "$RUNNER_TEMP/w2/phase-evidence.zip"
+          echo '684652099c30e0d9d28e0149546fdf27d42f5f8a426ef9e2800dafc97f6c8ee8  '"$RUNNER_TEMP/w2/phase-evidence.zip" | sha256sum -c -
+      - name: Actual QuPRS circuit capture and official counter replay
         run: python3 research/rawmocs_integration/wasm/gate.py "$RUNNER_TEMP/w2" "$GITHUB_WORKSPACE/quprs"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rawmocs-w2-official-phase-evidence
+          name: rawmocs-w2-official-circuit-evidence
           path: ${{ runner.temp }}/w2/evidence/
           if-no-files-found: error

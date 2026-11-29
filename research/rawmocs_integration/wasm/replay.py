@@ -26,7 +26,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def log_message(self,*args):pass
 server=http.server.ThreadingHTTPServer(("127.0.0.1",0),functools.partial(Handler,directory=str(root)))
 threading.Thread(target=server.serve_forever,daemon=True).start()
-rows=[]; counts=0
+rows=[]; counts=0; captures=[]; mismatches=[]
 try:
     with sync_playwright() as p:
         browser=p.chromium.launch(headless=True);page=browser.new_page()
@@ -39,6 +39,22 @@ try:
         if(data.progress)return;if(file!=='runner.js'&&data.id!==req.id)return end({type:'wrong-id'});
         if(data.type==='ready')w.postMessage({type:'solve',id:req.id});else end(data);
         };w.postMessage(req)})}""")
+        # Diagnostic pass preserves every original capture before running any counter.
+        # A mismatch is a HOLD, not permission to normalize variable identities.
+        for label,a,b,want in cases:
+            for mode in ("wmc","hybrid"):
+                for strategy in ("difference","proportional"):
+                    req=dict(circuit1=a,circuit2=b,mode=mode,strategy=strategy,distance_tolerance=1e-8,rr_tolerance=1e-10)
+                    n=native(req,"capture")
+                    w=page.evaluate("""req=>{const j=new BrowserJob(JSON.stringify(req));try{return JSON.parse(j.job())}finally{j.free()}}""",req)
+                    row=dict(case=label,mode=mode,strategy=strategy,request=req,native=n,browser=w)
+                    captures.append(row)
+                    if ("report" in n)!=("report" in w) or ("cnf" in n and ("cnf" not in w or sorted(n["cnf"].splitlines())!=sorted(w["cnf"].splitlines()))):
+                        mismatches.append(row)
+                    print("W2_CAPTURE",label,mode,strategy,"MISMATCH" if row in mismatches else "MATCH",flush=True)
+        (E/"captures.json").write_text(json.dumps(captures,indent=2)+"\n")
+        (E/"capture-mismatch.json").write_text(json.dumps(mismatches,indent=2)+"\n")
+        assert not mismatches,("CAPTURE_MISMATCH",len(mismatches),len(captures))
         for label,a,b,want in cases:
             for mode in ("wmc","hybrid"):
                 for strategy in ("difference","proportional"):
@@ -74,6 +90,7 @@ try:
                         assert wb["result"]["stdout"].strip()==y.stdout.strip()
                         same(ng,wb["gpmc"]);same(nr,wb["raw"])
                         assert wb["raw"]["report"]["actual_solver"]=="rawmocs"
+                        assert wb["raw"]["report"]["solver_version"]=="0.5.0"
                         # Every failure is non-numerical; wrong engine, status,
                         # missing count/ack, wrong precision and UNSAT/nonzero.
                         if counts==0:
@@ -97,7 +114,9 @@ try:
         assert n["report"]["status"]=="unknown" and not n["report"]["solver_invoked"],n
         rows.append(dict(case="rr_unknown",native=n,browser=w))
         browser.close()
-        print("W2B_SCOPED_REPLAY_PASS",len(rows),counts,flush=True)
+        print("W2_OFFICIAL_CIRCUIT_REPLAY_PASS",len(rows),counts,flush=True)
 finally:
+    (E/"captures.json").write_text(json.dumps(captures,indent=2)+"\n")
+    (E/"capture-mismatch.json").write_text(json.dumps(mismatches,indent=2)+"\n")
     (E/"replay.json").write_text(json.dumps(rows,indent=2)+"\n")
     server.shutdown()

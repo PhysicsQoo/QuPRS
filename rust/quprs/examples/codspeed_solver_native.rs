@@ -69,6 +69,7 @@ fn main() -> anyhow::Result<()> {
             }
             let count = quprs::precision_count::parse_stdout(&out)?;
             println!("NATIVE_COUNT {} {}", count.real, count.imag);
+            println!("NATIVE_PRINT_INTERVAL {} {}", count.real_half_unit, count.imag_half_unit);
         }
         _ => anyhow::bail!("expected verify, rawmocs-count, parse-gpmc, or parse-ganak"),
     }

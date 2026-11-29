@@ -25,6 +25,7 @@ QASM = 'OPENQASM 2.0;\ninclude "qelib1.inc";\nqreg q[1];\n'
 ARMS = ("gpmc", "rawmocs")
 sys.path.insert(0, str(ROOT))
 from benchmarks.codspeed.case_registry import RAWMOCS_MATRIX_SHORT, RAWMOCS_MATRIX_LONG
+from benchmarks.codspeed.printed_count_contract import compare_print_intervals
 
 CASES = RAWMOCS_MATRIX_SHORT + RAWMOCS_MATRIX_LONG if EXTENDED else RAWMOCS_MATRIX_SHORT
 # Start with the two historically admitted source/precision-limit cases.
@@ -65,12 +66,18 @@ def verify_marker(stdout, solver):
     return rows[0][2]
 
 
-def count_marker(stdout, solver, path):
+def count_marker(stdout, solver, path, *, include_interval=False):
     if solver in {"gpmc", "ganak"}:
         stdout = run([BIN, f"parse-{solver}", path])
     rows = [line.split() for line in stdout.splitlines() if line.startswith("NATIVE_COUNT ")]
     assert len(rows) == 1 and len(rows[0]) == 3, rows
-    return [str(Fraction(x)) for x in rows[0][1:]]
+    values = [str(Fraction(x)) for x in rows[0][1:]]
+    if not include_interval:
+        return values
+    assert solver in {"gpmc", "ganak"}
+    widths = [line.split() for line in stdout.splitlines() if line.startswith("NATIVE_PRINT_INTERVAL ")]
+    assert len(widths) == 1 and len(widths[0]) == 3, widths
+    return {"values": values, "half_units": [str(Fraction(x)) for x in widths[0][1:]]}
 
 
 def parity(g, r):
@@ -111,13 +118,6 @@ def ganak_resolution(stdout):
     return rows[0]
 
 
-def count_compatibility(g, a):
-    # A bounded printed-count diagnostic only, never a 30-digit or distance proof.
-    g, a = [Fraction(x) for x in g], [Fraction(x) for x in a]
-    scale = max(Fraction(1), *(abs(x) for x in g+a))
-    assert max(abs(x-y) for x,y in zip(g,a)) <= scale / 10**12, (g,a)
-
-
 def register(config, label, cmd):
     output = OUT / f"{label}.simulation.stdout"
     wrapper = OUT / f"{label}.sh"
@@ -134,7 +134,7 @@ def prepare():
               "gpmc_sha256":digest(GPMC), "native_binary_sha256":digest(BIN),
               "ganak_sha256":digest(GANAK), "ganak_version":"2.8.0",
               "ganak_solver_only_scope":"same_exact_decimal_weights_distinct_dialect_and_precision",
-              "ganak_printed_count_diagnostic_relative_or_absolute_tolerance":"1e-12",
+              "ganak_printed_count_contract":"componentwise_print_interval_overlap_v1",
               "requested_digits":30, "rawmocs_working_bits":100,
               "simulation_track_subprocess":True,
               "child_cpu_attribution":"PENDING_CODSPEED_PROCESS_READBACK",
@@ -173,7 +173,11 @@ def prepare():
                 output = OUT/f"count-{name}-{solver}.preflight.stdout"
                 stdout = run(cmd)
                 output.write_text(stdout)
-                counts[solver] = count_marker(stdout,solver,output)
+                if solver == "gpmc" and name in GANAK_CASES:
+                    row["gpmc_printed_count"] = count_marker(stdout,solver,output,include_interval=True)
+                    counts[solver] = row["gpmc_printed_count"]["values"]
+                else:
+                    counts[solver] = count_marker(stdout,solver,output)
                 register(config,f"count-{name}-{solver}",cmd)
             parity(counts["gpmc"],counts["rawmocs"])
             row["counts"] = counts
@@ -189,8 +193,10 @@ def prepare():
             cmd = [GANAK,"--mode=6",translated]
             output = OUT/f"count-dialect-{name}-ganak.preflight.stdout"
             output.write_text(run(cmd))
-            row["ganak_count"] = count_marker(output.read_text(),"ganak",output)
-            count_compatibility(row["counts"]["gpmc"],row["ganak_count"])
+            row["ganak_printed_count"] = count_marker(output.read_text(),"ganak",output,include_interval=True)
+            row["ganak_count"] = row["ganak_printed_count"]["values"]
+            row["ganak_print_diagnostic"] = compare_print_intervals(row["gpmc_printed_count"],row["ganak_printed_count"])
+            print("GANAK_PRINT_INTERVAL", name, json.dumps(row["ganak_print_diagnostic"]), flush=True)
             register(config,f"count-dialect-{name}-ganak",cmd)
     report["status"] = "PREFLIGHT_PASS"
     (ROOT/"codspeed-native.generated.yml").write_text("\n".join(config)+"\n")
@@ -214,7 +220,12 @@ def audit():
             count+=1
             if "counts" in row:
                 p=OUT/f"count-{name}-{solver}.simulation.stdout"
-                assert count_marker(p.read_text(),solver,p)==row["counts"][solver]
+                if solver == "gpmc" and name in GANAK_CASES:
+                    printed = count_marker(p.read_text(),solver,p,include_interval=True)
+                    assert printed == row["gpmc_printed_count"]
+                    assert printed["values"] == row["counts"][solver]
+                else:
+                    assert count_marker(p.read_text(),solver,p)==row["counts"][solver]
                 count+=1
         if name in GANAK_CASES:
             p=OUT/f"e2e-{name}-ganak.simulation.stdout"
@@ -223,8 +234,9 @@ def audit():
             assert ganak_resolution(stdout)==row["ganak_resolution"]
             p=OUT/f"count-dialect-{name}-ganak.simulation.stdout"
             assert digest(OUT/f"{name}.ganak.cnf")==row["ganak_cnf_sha256"]
-            assert count_marker(p.read_text(),"ganak",p)==row["ganak_count"]
-            count_compatibility(row["counts"]["gpmc"],row["ganak_count"])
+            printed = count_marker(p.read_text(),"ganak",p,include_interval=True)
+            assert printed == row["ganak_printed_count"]
+            assert compare_print_intervals(row["gpmc_printed_count"],printed) == row["ganak_print_diagnostic"]
             count+=2
     assert count == (24 if EXTENDED else 16), count
     report.update(status="NATIVE_SIMULATION_OUTPUT_PARITY_PASS",

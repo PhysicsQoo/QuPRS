@@ -120,6 +120,7 @@ def audit(sha, artifacts, walltime_base_sha="", output=None, summary=None):
     assert native["completed_output_count"] in {16, 24}
     assert native["simulation_track_subprocess"] is True
     assert native["ganak_version"] == "2.8.0"
+    assert native["ganak_printed_count_contract"] == "componentwise_print_interval_overlap_v1"
     for case in ("vqe4", "grover4"):
         measured = native["cases"][case]
         semantic = handoff["cases"][f"{case}_ganak"]
@@ -127,6 +128,11 @@ def audit(sha, artifacts, walltime_base_sha="", output=None, summary=None):
         assert measured["verdicts"]["ganak"] == semantic["verdict"]
         assert measured["ganak_resolution"] == semantic["status"]
         assert measured["ganak_weight_records"] > 0 and len(measured["ganak_cnf_sha256"]) == 64
+        diagnostic = measured["ganak_print_diagnostic"]
+        assert diagnostic["status"] == "PRINT_INTERVAL_OVERLAP"
+        assert diagnostic["component_overlap"] == [True, True]
+        assert diagnostic["arithmetic_certified"] is False
+        assert diagnostic["matched_working_precision"] is False
     # Fail closed when manual WallTime is requested but its report is missing.
     # On recurring CI, do not silently admit a WallTime report at all.
     reports = list(artifacts.glob("walltime-report/**/paired-walltime-report.json"))

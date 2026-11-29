@@ -590,7 +590,8 @@ jobs:
     # Keep the existing manual subprocess cohort and add an independent,
     # bounded production Native matrix; no second workflow or legacy ID drift.
     needs: [ci-impact, ganak-prefetch]
-    if: ${{ (needs.ci-impact.outputs.run_heavy == 'true' && github.event.action != 'edited' && !(github.event_name == 'workflow_dispatch' && inputs.pilot_only)) || (github.event_name == 'workflow_dispatch' && inputs.include_solver_cpu) }}
+    # Pilot-only is deliberately exclusive; use include_solver_cpu without pilot_only for the extended matrix.
+    if: ${{ needs.ci-impact.outputs.run_heavy == 'true' && github.event.action != 'edited' && !(github.event_name == 'workflow_dispatch' && inputs.pilot_only) }}
     name: ${{ matrix.cohort == 'legacy' && 'Same SHA Solver subprocess CPU (manual)' || format('Same SHA RaWMoCS / GPMC CPU ({0})', matrix.cohort) }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.include_solver_cpu && 45 || 25 }}
@@ -650,7 +651,10 @@ jobs:
           cargo build --locked --release --manifest-path rust/Cargo.toml -p quprs --features rawmocs-native --example codspeed_solver_native
       - name: Capture exact CNF and qualify native pairs outside Simulation
         if: matrix.cohort == 'rust'
-        run: python benchmarks/codspeed/native_solver_matrix.py prepare
+        run: |
+          python -m pip install --disable-pip-version-check pytest
+          python -m pytest -q --noconftest benchmarks/codspeed/test_printed_count_contract.py
+          python benchmarks/codspeed/native_solver_matrix.py prepare
       - name: Build exact source and solver instrumentation
         if: matrix.cohort != 'rust'
         run: |

@@ -1,0 +1,48 @@
+"""Conservative routing for the existing RaWMoCS admission job.
+
+Browser-only changes still run the offline pin/mirror/selector contracts;
+Website CI owns browser integration. Native/Python boundary or release
+contract changes keep the full official API gate until coverage transfers.
+"""
+import os
+import subprocess
+from pathlib import Path
+
+FULL_PATHS = {
+    "scripts/web/rawmocs-release.json", "scripts/web/rawmocs-release.py",
+    "scripts/web/rawmocs_admission_scope.py", "test/test_rawmocs_admission_scope.py",
+    "test/test_rawmocs_update_contract.py", ".github/workflows/rawmocs-version.yml",
+    "rust/Cargo.lock", "rust/quprs/Cargo.lock", "rust/quprs/Cargo.toml",
+    "rust/quprs/src/lib.rs", "rust/quprs/tests/rawmocs_native.rs",
+    "src/QuPRS/interface/load_qiskit.py", "src/QuPRS/interface/rust_isolation.py",
+    "src/QuPRS/interface/ps2wmc.py", "src/QuPRS/utils/solver_adapter.py",
+    "src/QuPRS/utils/precision_count.py", "test/test_rawmocs_python_api.py",
+    "test/test_default_rust_backend.py",
+}
+
+
+def full_required(paths):
+    return bool(set(paths) & FULL_PATHS)
+
+
+def main():
+    event = os.environ["EVENT"]
+    full = True
+    if event == "pull_request":
+        try:
+            base, head = os.environ["BASE_SHA"], os.environ["HEAD_SHA"]
+            assert len(base) == len(head) == 40
+            assert subprocess.check_output(["git","rev-parse","HEAD"], text=True).strip() == head
+            data = subprocess.check_output(["git","diff","--name-only","--no-renames","-z",base,head])
+            paths = data.decode().split("\0")
+            full = full_required(paths)
+        except (OSError, ValueError, AssertionError, subprocess.CalledProcessError):
+            # Missing history or unverified exact HEAD is never a cheap admission.
+            full = True
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a") as stream:
+        stream.write(f"full={str(full).lower()}\n")
+    print(f"RAWMOCS_ADMISSION_ROUTE full={str(full).lower()}")
+
+
+if __name__ == "__main__":
+    main()

@@ -18,6 +18,8 @@ on:
       - 'test/test_rawmocs_python_api.py'
       - 'test/test_default_rust_backend.py'
       - 'test/test_rawmocs_update_contract.py'
+      - 'scripts/web/rawmocs_admission_scope.py'
+      - 'test/test_rawmocs_admission_scope.py'
       - 'web/**'
       - 'rust/web/src/lib.rs'
       - '.github/workflows/rawmocs-version.yml'
@@ -28,6 +30,11 @@ on:
         required: true
         default: latest
         type: string
+      full_validation:
+        description: Revalidate official assets and APIs even when already current
+        required: false
+        default: false
+        type: boolean
 permissions:
   contents: read
 concurrency:
@@ -45,11 +52,30 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Offline unified pin and update contracts
+        run: |
+          python3 test/test_rawmocs_update_contract.py -v
+          python3 test/test_rawmocs_admission_scope.py -v
+          python3 scripts/web/rawmocs-release.py check
+          python3 -m py_compile src/QuPRS/interface/load_qiskit.py src/QuPRS/interface/rust_isolation.py
+          if git grep -n 'rawmocs_rust_native' -- rust/quprs/src rust/quprs/tests src/QuPRS web; then exit 1; fi
+          node web/tests/host.cjs
+          node web/tests/solver-selector.cjs
+      - name: Select full release admission only when necessary
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          EVENT: ${{ github.event_name }}
+        run: python3 scripts/web/rawmocs_admission_scope.py
       - uses: dtolnay/rust-toolchain@stable
+        if: steps.scope.outputs.full == 'true'
       - uses: Swatinem/rust-cache@v2
+        if: steps.scope.outputs.full == 'true'
         with:
           workspaces: rust -> target
           key: rawmocs-version-admission
@@ -59,22 +85,34 @@ jobs:
         env:
           REQUESTED_VERSION: ${{ inputs.version }}
         run: python3 scripts/web/rawmocs-release.py refresh "$REQUESTED_VERSION"
-      - name: Check unified manifest and official bytes
+      - name: Select expensive asset and API validation
+        id: full
+        env:
+          ROUTED_FULL: ${{ steps.scope.outputs.full }}
+          FORCE_FULL: ${{ inputs.full_validation }}
+          EVENT: ${{ github.event_name }}
         run: |
-          python3 test/test_rawmocs_update_contract.py -v
+          set -euo pipefail
+          full="$ROUTED_FULL"
+          if [[ "$EVENT" == workflow_dispatch ]]; then
+            if git diff --quiet && [[ "$FORCE_FULL" != true ]]; then full=false; fi
+          fi
+          echo "run=$full" >> "$GITHUB_OUTPUT"
+          echo "RAWMOCS_FULL_ADMISSION=$full"
+      - name: Check unified manifest and official bytes
+        if: steps.full.outputs.run == 'true'
+        run: |
           python3 scripts/web/rawmocs-release.py check
           python3 scripts/web/rawmocs-release.py fetch "$RUNNER_TEMP/rawmocs"
       - name: Native registry dependency and scoped tests
+        if: steps.full.outputs.run == 'true'
         run: |
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends libgmp-dev libmpfr-dev m4 make gcc g++
           cargo test --locked --manifest-path rust/Cargo.toml -p quprs --features rawmocs-native --test rawmocs_native
-          python3 -m py_compile src/QuPRS/interface/load_qiskit.py src/QuPRS/interface/rust_isolation.py
-          if git grep -n 'rawmocs_rust_native' -- rust/quprs/src rust/quprs/tests src/QuPRS web; then exit 1; fi
-          node web/tests/host.cjs
-          node web/tests/solver-selector.cjs
       - name: Python API and public Rust FFI admission (official source distribution)
+        if: steps.full.outputs.run == 'true'
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/python-evidence" "$RUNNER_TEMP/quprs-wheel"
@@ -92,7 +130,7 @@ jobs:
           python -m pip freeze > "$RUNNER_TEMP/python-evidence/pip-freeze.txt"
           echo RAWMOCS_PYTHON_API_ADMISSION_PASS
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && steps.full.outputs.run == 'true'
         with:
           name: rawmocs-python-admission-evidence
           path: ${{ runner.temp }}/python-evidence/

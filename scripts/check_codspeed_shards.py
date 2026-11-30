@@ -15,6 +15,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 BENCHMARKS = (
     ROOT / "test/test_Feynman.py",
     ROOT / "test/test_MQT.py",
@@ -70,9 +71,11 @@ def validate() -> None:
             raise SystemExit("Unsharded collection is empty or has duplicate node IDs")
         # Keep the main-published original 32 stable AND require every new
         # Qiskit 2.6.1 Level-0 URI as a separate additive identity.
-        legacy = [uri for uri in whole if uri.startswith(
+        from benchmarks.codspeed.solver_inclusive_scope import enabled, canonical_uri
+        canonical = [canonical_uri(uri) for uri in whole] if enabled() else whole
+        legacy = [uri for uri in canonical if uri.startswith(
             ("test/test_Feynman.py::", "test/test_MQT.py::"))]
-        addon = [uri for uri in whole if uri.startswith(ADDON_PREFIX)]
+        addon = [uri for uri in canonical if uri.startswith(ADDON_PREFIX)]
         digest = lambda values: hashlib.sha256(
             "\n".join(sorted(values)).encode("utf-8")
         ).hexdigest()

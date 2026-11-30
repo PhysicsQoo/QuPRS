@@ -40,7 +40,7 @@ def test_suite_catalog_has_minimum_three_successor_minor_versions():
     assert policy["earliest_legacy_retirement"] == "0.18.0"
     assert policy["successor_minor_releases_min"] >= 3
     assert policy["coexistence_days_min"] >= 90
-    legacy, proposed = catalog["suites"]
+    legacy, proposed = catalog["suites"][:2]
     assert (legacy["case_count"], legacy["shard_count"]) == (32, 5)
     assert legacy["identity_sha256"] == (
         "7eb82617bf092c81c6a6bde6e8cd05cec9bab71879f17b2bf315c9c420c7c8ed")
@@ -194,3 +194,18 @@ def test_legacy_source_sha_contract_is_still_reported_to_existing_callers():
         with pytest.raises(ValueError, match="wrong SHA"):
             reporter.load_provenance(Path(path), "simulation-shard",
                                      expected_sha=SHA)
+
+
+def test_solver_inclusive_scope_cannot_reuse_legacy():
+    from benchmarks.codspeed.solver_inclusive_scope import SUITE_ID, canonical_uri
+    suite = next(s for s in load_catalog()["suites"] if s["suite_id"] == SUITE_ID)
+    doc = dict(new_manifest(), suite_id=SUITE_ID, suite_version=1,
+               suite_spec_sha256=suite_spec_digest(suite),
+               measurement_scope=suite["measurement_scope"], simulation_track_subprocess=True)
+    assert normalize_manifest(doc)["simulation_track_subprocess"] is True
+    assert not measurement_comparability(old_manifest(), doc)[0]
+    with pytest.raises(ValueError):
+        normalize_manifest(dict(doc, simulation_track_subprocess=False))
+    assert canonical_uri("test/test_MQT.py::test_all_benchmarks_solver_inclusive_v1[case]") == "test/test_MQT.py::test_all_benchmarks[case]"
+    with pytest.raises(ValueError):
+        canonical_uri("test/test_MQT.py::test_all_benchmarks[case]")

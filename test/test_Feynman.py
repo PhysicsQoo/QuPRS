@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 
 import pytest
+from benchmarks.codspeed.solver_inclusive_scope import enabled, record_verification
 
 from QuPRS import check_equivalence
 from _benchmark_cases import FEYNMAN_CASES
@@ -36,10 +37,16 @@ def generate_test(file_name, strategy="proportional", switch=False, backend="pyt
 
 @pytest.mark.parametrize("backend", ["python", "rust"])
 @pytest.mark.parametrize("file_name, strategy, switch", FEYNMAN_CASES)
-def test_all_benchmarks(benchmark, file_name, strategy, switch, backend):
+def test_all_benchmarks(benchmark, file_name, strategy, switch, backend, record_property):
     """Run the paper-selected Feynman pair using historical Reduction settings."""
     result = benchmark(
         generate_test, file_name, strategy=strategy, switch=switch, backend=backend
     )
+    record_verification(record_property, result)
     assert_benchmark_result(result, benchmark=benchmark, file_name=file_name,
                             backend=backend)
+
+# Separate measurement identity; historical node IDs remain available.
+if enabled():
+    test_all_benchmarks_solver_inclusive_v1 = test_all_benchmarks
+    del test_all_benchmarks

@@ -21,7 +21,7 @@ def test_additive_12_cpu_uri_identities_preserve_legacy_32():
     }
     assert len(BACKENDS) == 2 and SOLVERS == ("gpmc",)
     # Before v0.14 release, the Ganak aliases were dev-only and retired:
-    # CPU Simulation cannot include the actual child Solver subprocess.
+    # Historical host-only additive cohort excluded child Solver CPU; preserve its identity.
     assert all("_ganak_" not in uri for uri in QASM261_URIS)
     assert all("_gpmc_" in uri for uri in QASM261_URIS)
 

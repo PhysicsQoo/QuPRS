@@ -146,6 +146,7 @@ jobs:
     outputs:
       source_sha: ${{ steps.resolve.outputs.source_sha }}
       pages_base: ${{ steps.pages.outputs.base_sha }}
+      pages_docs_tree: ${{ steps.pages.outputs.base_docs_tree }}
       release_tag: ${{ steps.resolve.outputs.release_tag }}
     steps:
       - name: Check out documentation tooling
@@ -220,6 +221,8 @@ jobs:
           git fetch origin gh-pages:refs/heads/gh-pages
           base_sha="$(git rev-parse gh-pages)"
           echo "base_sha=$base_sha" >> "$GITHUB_OUTPUT"
+          base_docs_tree="$(git rev-parse "$base_sha:docs")"
+          echo "base_docs_tree=$base_docs_tree" >> "$GITHUB_OUTPUT"
           if git cat-file -e "gh-pages:docs/$TAG/index.html" 2>/dev/null; then
             echo "Immutable release docs already published: $TAG" >&2
             exit 1
@@ -243,6 +246,7 @@ jobs:
           git archive gh-pages docs | gzip -9 > "$RUNNER_TEMP/publish-evidence/docs.tar.gz"
           printf '%s\n' "$EXPECTED_SHA" > "$RUNNER_TEMP/publish-evidence/source-sha.txt"
           printf '%s\n' "$base_sha" > "$RUNNER_TEMP/publish-evidence/base-sha.txt"
+          printf '%s\n' "$base_docs_tree" > "$RUNNER_TEMP/publish-evidence/base-docs-tree.txt"
           printf '%s\n' "$TAG" > "$RUNNER_TEMP/publish-evidence/tag.txt"
       - name: Preserve reviewed, non-published release site
         uses: actions/upload-artifact@v4
@@ -280,18 +284,30 @@ jobs:
           persist-credentials: true
           fetch-depth: 1
           path: pages
-      - name: Fail closed on concurrent Pages edits and existing tags
+      - name: Reject concurrent docs edits and existing tags; preserve unrelated Pages updates
         id: publish
         env:
           TAG: ${{ needs.build.outputs.release_tag }}
           SOURCE_SHA: ${{ needs.build.outputs.source_sha }}
           BASE_SHA: ${{ needs.build.outputs.pages_base }}
+          BASE_DOCS_TREE: ${{ needs.build.outputs.pages_docs_tree }}
         run: |
           set -euo pipefail
           test "$(tr -d '\r\n' < reviewed/tag.txt)" = "$TAG"
           test "$(tr -d '\r\n' < reviewed/source-sha.txt)" = "$SOURCE_SHA"
           test "$(tr -d '\r\n' < reviewed/base-sha.txt)" = "$BASE_SHA"
-          test "$(git -C pages rev-parse HEAD)" = "$BASE_SHA"
+          test "$(tr -d '\r\n' < reviewed/base-docs-tree.txt)" = "$BASE_DOCS_TREE"
+          [[ "$BASE_DOCS_TREE" =~ ^[a-f0-9]{40}$ ]]
+          current_docs_tree="$(git -C pages rev-parse HEAD:docs)"
+          if [[ "$current_docs_tree" != "$BASE_DOCS_TREE" ]]; then
+            echo "::error::The reviewed docs subtree changed: expected=$BASE_DOCS_TREE actual=$current_docs_tree" >&2
+            exit 1
+          fi
+          # Other subtrees (Playground, previews, homepage) may advance while docs are built.
+          # The normal non-force push still rejects a concurrent branch update after checkout.
+          if [[ "$(git -C pages rev-parse HEAD)" != "$BASE_SHA" ]]; then
+            echo "Pages HEAD advanced outside docs/; the reviewed docs base tree is unchanged"
+          fi
           if [[ -e "pages/docs/$TAG/index.html" ]]; then
             echo 'Immutable documentation version already exists' >&2
             exit 1

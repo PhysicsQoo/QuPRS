@@ -31,7 +31,10 @@ jobs:
           
           # Release wheel deployment minimum is macOS 15.0.
           # A macOS 14 sdist smoke is not evidence of macOS 14 wheel compatibility.
-            echo "CIBW_ENVIRONMENT_MACOS=MACOSX_DEPLOYMENT_TARGET=15.0 CFLAGS=\"-I$GMP/include -I$MPFR/include\" LDFLAGS=\"-L$GMP/lib -Wl,-rpath,$GMP/lib -L$MPFR/lib -Wl,-rpath,$MPFR/lib\" CMAKE_PREFIX_PATH=\"$GMP;$MPFR\"" >> $GITHUB_ENV          
+          # Do not inject Homebrew GMP/MPFR headers or linker flags into
+          # gmp-mpfr-sys's private vendored build. QuPRS's C bridge discovers
+          # system headers via pkg-config; CMake has its own scoped prefix.
+          echo "CIBW_ENVIRONMENT_MACOS=MACOSX_DEPLOYMENT_TARGET=15.0 CFLAGS=\"\" CPPFLAGS=\"\" LDFLAGS=\"\" PKG_CONFIG_PATH=\"$GMP/lib/pkgconfig:$MPFR/lib/pkgconfig\" CMAKE_PREFIX_PATH=\"$GMP;$MPFR\" GMP_MPFR_SYS_CACHE=_" >> "$GITHUB_ENV"
 
       - name: Build wheels
         uses: pypa/cibuildwheel@v3.3.1
@@ -55,6 +58,17 @@ jobs:
       - name: Validate built macOS wheel tags and metadata
         if: runner.os == 'macOS'
         run: python scripts/verify_macos_wheel_support.py --wheel-dir wheelhouse --arch "${{ inputs.arch }}"
+
+      - name: Inventory exact candidate wheel native linkage
+        shell: bash
+        run: |
+          python scripts/inspect_native_wheel.py --wheel-dir wheelhouse --out "$RUNNER_TEMP/quprs-wheel-linkage"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quprs-wheel-linkage-${{ inputs.os }}
+          path: ${{ runner.temp }}/quprs-wheel-linkage/
+          if-no-files-found: error
 
       - name: Upload wheel artifacts (for all builds - general purpose)
         uses: actions/upload-artifact@v4

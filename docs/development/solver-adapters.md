@@ -124,3 +124,13 @@ or alter the pinned RaWMoCS crate checksum. Both default and native
 feature metadata must resolve under `--locked --offline` before the
 archive is uploaded. Consumers retain `--locked`; no consumer-side
 dependency update is permitted by the release gate.
+
+Installed release smoke follows the native numeric scalar transport contract:
+finite Qiskit scalar phase has the exact RR `equivalent*` label and preserves
+projective WMC semantics (with genuine non-equivalence and unbound controls).
+The macOS builder isolates Homebrew include/link flags from the private
+vendored GMP/MPFR build; the C bridge retains pkg-config discovery and
+CMake retains a scoped prefix. Each candidate platform build records wheel
+and native-member SHA256 plus dynamic linkage inventory before artifact
+upload. Linkage inventory alone does not establish corresponding-source,
+relinkability or redistribution authorization; the tag HOLD remains.

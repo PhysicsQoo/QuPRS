@@ -122,24 +122,47 @@ def main() -> None:
                                      "safe_mode": safe_mode, "equivalent": result.equivalent})
         print("QUPRS_INSTALLED_RAWMOCS_NATIVE_PASS", flush=True)
 
-    # Preserve the Rust QASM2 transport contract: unequal explicit scalar
-    # phases cannot be serialized faithfully and must fail closed, even when
-    # their operators are equal up to global phase.
+    # Finite Qiskit scalar phase is transported separately from QASM.
+    # Require the exact RR label as well as projective WMC equivalence,
+    # and retain a genuine negative and an invalid symbolic input.
+    from qiskit.circuit import Parameter
     explicit_phase = QuantumCircuit(1)
     explicit_phase.global_phase = 0.25
-    if not Operator(identity).equiv(Operator(explicit_phase)):
-        raise AssertionError("Explicit scalar phase oracle unexpectedly disagrees")
-    for solver in ("ganak", "gpmc"):
-        try:
-            check_equivalence(
-                identity, explicit_phase, method="wmc_only",
-                tool_name=solver, backend="rust", timeout=60,
-            )
-        except ValueError as exc:
-            if "global_phase" not in str(exc):
-                raise
-        else:
-            raise AssertionError(f"Rust QASM2 must reject unequal explicit scalar phases: {solver}")
+    phased_neq = explicit_phase.copy()
+    phased_neq.x(0)
+    unbound = QuantumCircuit(1)
+    unbound.global_phase = Parameter("phi")
+    solvers = ("ganak", "gpmc", "rawmocs") if args.require_rawmocs_native else ("ganak", "gpmc")
+    for solver in solvers:
+        for safe_mode in (False, True):
+            common = dict(tool_name=solver, backend="rust", timeout=60,
+                          safe_mode=safe_mode, strategy="Naive")
+            rr = check_equivalence(identity, explicit_phase, method="reduction_rules", **common)
+            if rr.equivalent != "equivalent*" or rr.wmc_solver_invoked:
+                raise AssertionError(f"Installed scalar RR label mismatch: {solver}, {rr}")
+            for label, circuit, expected_projective in (
+                ("explicit_scalar", explicit_phase, True),
+                ("explicit_scalar_neq", phased_neq, False),
+            ):
+                if Operator(identity).equiv(Operator(circuit)) != expected_projective:
+                    raise AssertionError(f"Scalar oracle mismatch: {label}")
+                result = check_equivalence(identity, circuit, method="wmc_only", **common)
+                valid = (result.equivalent in {"equivalent", "equivalent*"}
+                         if expected_projective else result.equivalent == "not_equivalent")
+                if not valid or result.tool_name != solver or not result.wmc_solver_invoked:
+                    raise AssertionError(f"Installed scalar WMC mismatch: {label}, {solver}, {result}")
+                measurements.append({"case": label, "backend": "rust", "solver": solver,
+                                     "safe_mode": safe_mode, "equivalent": result.equivalent})
+            try:
+                check_equivalence(unbound, identity, method="reduction_rules", **common)
+            except ValueError as exc:
+                if "bound numeric" not in str(exc) or "global_phase" not in str(exc):
+                    raise
+            else:
+                raise AssertionError("Unbound scalar phase must fail closed")
+    if float(explicit_phase.global_phase) != 0.25 or float(phased_neq.global_phase) != 0.25:
+        raise AssertionError("Scalar transport mutated caller circuit")
+    print("QUPRS_INSTALLED_SCALAR_TRANSPORT_PASS", flush=True)
 
     # Exercise the *installed archive's* private Python/Rust isolation
     # files. Source-tree editable installs can conceal packaging omissions.

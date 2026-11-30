@@ -34,6 +34,7 @@ on:
       - 'scripts/prepare_browser_core_vendor.py'
       - 'scripts/prepare_external_relink_sources.py'
       - 'scripts/review_external_relink_route.py'
+      - 'scripts/witness_external_relink.py'
   workflow_dispatch:
     inputs:
       mode:
@@ -291,9 +292,9 @@ jobs:
 
   external-source-candidate:
     if: github.event_name == 'push' && github.ref_name == 'experiment/v018-external-source'
-    name: Verify external solver offline recipient source and relink route
+    name: Scoped test-only external modified-MPFR recipient relink
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 18
     permissions:
       contents: read
       actions: read
@@ -301,7 +302,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Fetch exact source bundle and existing review receipts
+      - name: Fetch exact source bundle and sealed wheels
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -310,18 +311,19 @@ jobs:
           mkdir -p "$RUNNER_TEMP/review-input" "$RUNNER_TEMP/review-output"
           cd "$RUNNER_TEMP/review-input"
           gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15355220368/zip > source.zip
-          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15361967087/zip > index.zip
-      - name: Prepare configure-only native library inputs
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15354292652/zip > binding.zip
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15363931984/zip > route.zip
+      - name: Prepare host development tools only
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends libgmp-dev libmpfr-dev libflint-dev zlib1g-dev pkg-config cmake ninja-build
-      - name: Verify source reconstruction and offline CMake configure
-        run: python3 scripts/review_external_relink_route.py "$RUNNER_TEMP/review-input" "$RUNNER_TEMP/review-output"
-      - name: Preserve recipient recipe and scoped receipt
+          sudo apt-get install -y --no-install-recommends libgmp-dev zlib1g-dev pkg-config cmake ninja-build m4 help2man dpkg-dev
+      - name: Run one test-only modified MPFR witness on recipient sources
+        run: python3 scripts/witness_external_relink.py "$RUNNER_TEMP/review-input" "$RUNNER_TEMP/review-output"
+      - name: Preserve logs and witness receipt only, never rebuilt binaries
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: quprs-v018-external-relink-route
+          name: quprs-v018-external-relink-witness
           path: ${{ runner.temp }}/review-output/
           if-no-files-found: warn
           retention-days: 90

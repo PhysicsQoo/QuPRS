@@ -41,6 +41,7 @@ on:
       - 'scripts/release_artifact_smoke.py'
       - 'scripts/seal_sdist_lock.py'
       - 'scripts/stage_native_wheel_source.py'
+      - 'scripts/seal_native_wheel_notices.py'
       - 'scripts/inspect_native_wheel.py'
       - 'scripts/check_installed_typing.py'
       - 'src/QuPRS/py.typed'
@@ -177,7 +178,7 @@ jobs:
   # Parallel platform pipelines; each smoke depends only on its own wheel build.
   platform_wheels:
     name: Platform wheels (${{ matrix.os }})
-    needs: verify_release_ref
+    needs: [verify_release_ref, build_sdist]
     strategy:
       fail-fast: false
       matrix:
@@ -230,6 +231,15 @@ jobs:
           path: ${{ runner.temp }}/quprs-native-source/
           if-no-files-found: error
           retention-days: 90
+
+      - name: Prepare one shared registry notice payload
+        run: python scripts/seal_native_wheel_notices.py prepare --source "$RUNNER_TEMP/quprs-native-source" --payload "$RUNNER_TEMP/quprs-registry-notices/notices.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quprs-registry-notice-payload
+          path: ${{ runner.temp }}/quprs-registry-notices/notices.zip
+          if-no-files-found: error
 
       - name: Upload sdist artifact (for all builds - general purpose)
         uses: actions/upload-artifact@v4

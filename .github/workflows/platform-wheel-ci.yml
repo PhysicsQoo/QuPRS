@@ -48,6 +48,16 @@ jobs:
           # matrix exercises Python 3.11–3.14; Native CI owns full pytest.
           CIBW_BUILD: 'cp311-*'
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: quprs-registry-notice-payload
+          path: ${{ runner.temp }}/quprs-registry-notices
+
+      - name: Seal registry notices into the built wheel without recompilation
+        shell: bash
+        run: |
+          python scripts/seal_native_wheel_notices.py repack --wheel-dir wheelhouse --payload "$RUNNER_TEMP/quprs-registry-notices/notices.zip" --receipt "$RUNNER_TEMP/quprs-wheel-linkage/registry-notice-receipt.json"
+
       - name: Validate built macOS wheel tags and metadata
         if: runner.os == 'macOS'
         run: python scripts/verify_macos_wheel_support.py --wheel-dir wheelhouse --arch "${{ inputs.arch }}"

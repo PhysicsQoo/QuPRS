@@ -150,3 +150,14 @@ including GMP/MPFR source and notices. This is not a complete corresponding
 source approval: exact wheel binding, system/external binary sources,
 build replay and a modified-library relink remain mandatory, as does
 owner approval. Tag publication remains blocked.
+
+The shared sealed-sdist producer prepares a compact, checksum-bound registry
+notice payload once. Each platform wheel builder consumes that same-run
+payload, bound to the exact source tree, and adds notices to the wheel before
+the final native inventory and installed smoke. Original members other than
+METADATA and RECORD remain byte-identical. Every RECORD entry is verified
+before and after repacking, and the receipt binds original and final wheel
+SHA256, registry source archive and native-member digests. This is a
+registry-notice candidate only, not complete distribution authorization.
+System shared libraries, external solver sources, Rust toolchain notices,
+relink evidence and exact-artifact approval remain required.

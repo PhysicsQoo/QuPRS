@@ -117,6 +117,8 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.doesNotMatch(text, /CIBW_TEST_(?:COMMAND|EXTRAS)/,
       "The source correctness matrix owns full pytest; the builder must not repeat it");
     assert.match(text, /QUPRS_SINGLE_ABI3_WHEEL_PASS/);
+    assert.match(text, /name: quprs-registry-notice-payload/);
+    assert.match(text, /seal_native_wheel_notices\.py repack[\s\S]*?Inventory exact candidate wheel native linkage[\s\S]*?Upload wheel artifacts/);
     assert.match(text, /--require-rawmocs-native/);
     assert.match(text, /RAWMOCS_RELEASE_WHEEL_CONSUMER_PASS/);
     assert.match(text, /python-version: \["3\.11", "3\.12", "3\.13", "3\.14"\]/);
@@ -124,6 +126,8 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
   check(common);
   for (const text of [candidate, publisher]) {
     assert.match(text, /uses: \.\/\.github\/workflows\/platform-wheel-ci\.yml/);
+    assert.match(text, /platform_wheels:\n[\s\S]*?needs: \[verify_release_ref, build_sdist\]/);
+    assert.match(text, /seal_native_wheel_notices\.py prepare/);
     assert.doesNotMatch(text, /needs: \[verify_release_ref, build_wheels\]/);
   }
   for (const [name, mutate] of [

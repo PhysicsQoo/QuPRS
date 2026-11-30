@@ -16,6 +16,7 @@ apt_packages_installed() {
     done
 }
 
+apt_recommends=true
 install_apt_packages() {
     [ "$#" -gt 0 ] || { echo "No APT package names supplied" >&2; return 2; }
     for package in "$@"; do
@@ -30,7 +31,7 @@ install_apt_packages() {
         attempt=1
         while :; do
             if timeout -k 10s 120s apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update -o APT::Update::Error-Mode=any &&
-               timeout -k 10s 120s apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o APT::Keep-Downloaded-Packages=true --download-only install -y "$@"; then
+               timeout -k 10s 120s apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o APT::Keep-Downloaded-Packages=true -o APT::Install-Recommends="$apt_recommends" --download-only install -y "$@"; then
                 break
             fi
             if [ "$attempt" -ge 2 ]; then
@@ -42,7 +43,7 @@ install_apt_packages() {
             attempt=$((attempt + 1))
         done
         # Do not retry maintainer scripts or hide package configuration errors.
-        apt-get --no-download install -y "$@" || return $?
+        apt-get -o APT::Install-Recommends="$apt_recommends" --no-download install -y "$@" || return $?
     fi
     apt_packages_installed "$@" || {
         echo "APT_INSTALL_VERIFICATION_FAILED" >&2
@@ -52,7 +53,8 @@ install_apt_packages() {
 }
 
 # Preserve each caller's exact native dependency set.
-if [ "${1:-}" = "--apt-packages" ]; then
+if [ "${1:-}" = "--apt-packages" ] || [ "${1:-}" = "--apt-packages-no-recommends" ]; then
+    if [ "$1" = "--apt-packages-no-recommends" ]; then apt_recommends=false; fi
     shift
     command -v apt-get >/dev/null 2>&1 || { echo "APT unavailable" >&2; exit 2; }
     install_apt_packages "$@"

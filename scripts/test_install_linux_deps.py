@@ -9,7 +9,7 @@ SCRIPT = Path(__file__).resolve().with_name("install_linux_deps.sh")
 
 
 class AptPolicyTests(unittest.TestCase):
-    def run_policy(self, mode, *packages):
+    def run_policy(self, mode, *packages, option="--apt-packages"):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             log = root / "log"
@@ -44,7 +44,7 @@ esac
 """)
             env = dict(os.environ, PATH=str(root)+os.pathsep+os.environ["PATH"],
                        MODE=mode, LOG=str(log), STATE=str(root/"installed"))
-            result = subprocess.run(["sh", str(SCRIPT), "--apt-packages", *packages],
+            result = subprocess.run(["sh", str(SCRIPT), option, *packages],
                                     env=env, text=True, capture_output=True, timeout=10)
             return result, log.read_text().splitlines()
 
@@ -59,6 +59,11 @@ esac
         self.assertEqual(sum(" update " in x for x in log), 2)
         self.assertEqual(sum("--download-only" in x for x in log), 2)
         self.assertEqual(sum("--no-download" in x for x in log), 1)
+
+    def test_no_recommends_policy_preserved(self):
+        r, log = self.run_policy("transient", "libmpfr-dev", option="--apt-packages-no-recommends")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(all("APT::Install-Recommends=false" in x for x in log if " install " in x))
 
     def test_persistent_download_failure_does_not_install(self):
         r, log = self.run_policy("persistent", "libmpfr-dev")

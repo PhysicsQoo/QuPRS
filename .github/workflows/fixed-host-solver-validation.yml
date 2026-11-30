@@ -32,6 +32,8 @@ on:
       - 'scripts/review_core_target_notices.py'
       - 'scripts/stage_browser_notice_source_candidate.py'
       - 'scripts/prepare_browser_core_vendor.py'
+      - 'scripts/prepare_external_relink_sources.py'
+      - 'scripts/review_external_relink_route.py'
   workflow_dispatch:
     inputs:
       mode:
@@ -289,9 +291,9 @@ jobs:
 
   external-source-candidate:
     if: github.event_name == 'push' && github.ref_name == 'experiment/v018-external-source'
-    name: Stage exact Browser notice and shared source candidate
+    name: Verify external solver offline recipient source and relink route
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 12
     permissions:
       contents: read
       actions: read
@@ -299,15 +301,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          ref: c40c70ac0f0f5614891adc299dd4b7d1e6884e59
-          path: engineering
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: '1.100.1'
-      - name: Fetch only exact admitted source and Browser artifacts
+      - name: Fetch exact source bundle and existing review receipts
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -315,18 +309,19 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/review-input" "$RUNNER_TEMP/review-output"
           cd "$RUNNER_TEMP/review-input"
-          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15355691145/zip > browser.zip
-          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15362656937/zip > target.zip
-          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15361967087/zip > source-index.zip
-          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15360809265/zip > inventory.zip
-          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15352451161/zip > rust-source.zip
-      - name: Verify recipient offline source reconstruction and stage notice-only changes
-        run: python3 scripts/stage_browser_notice_source_candidate.py engineering "$RUNNER_TEMP/review-input" "$RUNNER_TEMP/review-output"
-      - name: Preserve Browser packaging candidate and receipt
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15355220368/zip > source.zip
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15361967087/zip > index.zip
+      - name: Prepare configure-only native library inputs
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libgmp-dev libmpfr-dev libflint-dev zlib1g-dev pkg-config cmake ninja-build
+      - name: Verify source reconstruction and offline CMake configure
+        run: python3 scripts/review_external_relink_route.py "$RUNNER_TEMP/review-input" "$RUNNER_TEMP/review-output"
+      - name: Preserve recipient recipe and scoped receipt
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: quprs-v018-browser-notice-source-candidate
+          name: quprs-v018-external-relink-route
           path: ${{ runner.temp }}/review-output/
           if-no-files-found: warn
           retention-days: 90

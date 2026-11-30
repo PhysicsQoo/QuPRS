@@ -2,22 +2,26 @@
 # Publish an immutable snapshot first, then the stable alias. Signed release
 # provenance and exact-source WASM/Chromium qualification are mandatory upstream.
 set -euo pipefail
-test "$#" = 4
+[[ "$#" == 4 || "$#" == 5 ]]
+artifact_mode=false
+if [[ "$#" == 5 ]]; then artifact_mode=true; fi
 site="$(realpath "$1")"
 pages="$(realpath "$2")"
 tag="$3"
 source_sha="$4"
+release_sha="${5:-$source_sha}"
 test -n "$GH_TOKEN"
 test -n "$GITHUB_REPOSITORY"
 test -n "$PAGES_BASE"
 [[ "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
 [[ "$source_sha" =~ ^[a-f0-9]{40}$ ]]
+[[ "$release_sha" =~ ^[a-f0-9]{40}$ ]]
 test "$(tr -d '\r\n' < "$site/source-sha.txt")" = "$source_sha"
 # Repeat signed-tag verification immediately before the public mutation, not
 # just prior to the potentially expensive native/WASM/Chromium build.
 test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.type)" = tag
 tag_object="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)"
-test "$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_object" --jq .object.sha)" = "$source_sha"
+test "$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_object" --jq .object.sha)" = "$release_sha"
 test "$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_object" --jq .verification.verified)" = true
 test "$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease --jq '[.isDraft,.isPrerelease] | tostring')" = '[false,false]'
 
@@ -112,6 +116,10 @@ check_live() {
     sleep 10
   done
   test "$matched" = true
+  if [[ "$artifact_mode" == true ]]; then
+    python3 source/scripts/web/verify_public_browser_assets.py "$site" "$url" "$sha"
+    return
+  fi
   for file in index.html app.js worker.js pkg/quprs_web_bg.wasm engines/gpmc.wasm; do
     curl --fail --location --silent --show-error --max-time 35 \
       -H 'Cache-Control: no-cache' "$url/$file?v=$sha" \

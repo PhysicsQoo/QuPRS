@@ -20,6 +20,10 @@ PUBLISHER_PATHS={
     "scripts/prepare_admitted_release.py",
     "releases/stable-request.json",
     "releases/README.md",
+    "scripts/release_delivery.py",
+    ".github/workflows/website-publish.yml",
+    "scripts/web/publish-stable-pages.sh",
+    "scripts/web/verify_public_browser_assets.py",
 }
 PLATFORMS={"linux-x64","linux-arm64","macos-intel","macos-arm64"}
 
@@ -91,6 +95,10 @@ def approval(path):
     require(re.fullmatch(r"\d+\.\d+\.\d+",a["crate"]["rust_toolchain"]) is not None,"exact Rust toolchain required")
     require(a["source_delivery_url"].startswith("https://"),"public HTTPS source delivery required")
     require(set(a["input_runs"])=={"binding","source","relink","sdist"},"input run inventory")
+    d=a["delivery"]
+    require(all(hex_digest(d[k]) for k in ("sha256","browser_sha256","guide_sha256")),"delivery digest")
+    require(re.fullmatch(r"[a-f0-9]{40}",d["browser_source_revision"]) is not None,"browser source revision")
+    require(a["source_guide_url"].startswith("https://"),"public HTTPS source guide required")
     return a
 
 
@@ -194,8 +202,14 @@ def prepare(a,out,root):
     r=read_request(a,root)
     check_tree(a,r)
     collect_inputs(a,r,out,root)
+    from release_delivery import stage_delivery
+    successful_run(a["delivery"]["run_id"])
+    with archive(a["delivery"],root,"final-delivery") as z:
+        stage_delivery(a,r,z,out)
     source=out/"source"
     source_delivery(a["source_delivery_url"],r["source_archive"]["sha256"])
+    source_delivery(a["source_guide_url"],a["delivery"]["guide_sha256"])
+    (source/"source-guide-url.txt").write_text(a["source_guide_url"]+"\n")
     (source/"source-delivery-url.txt").write_text(a["source_delivery_url"]+"\n")
     print("EXACT_RELEASE_ARTIFACT_ADMISSION_PASS",r["engineering_tree"],flush=True)
 

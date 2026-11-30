@@ -54,13 +54,43 @@ jobs:
   browser-stable-validation:
     name: Website / Signed stable Browser WASM admission
     needs: policy
-    if: ${{ inputs.target == 'playground-stable' && needs.policy.result == 'success' }}
+    if: ${{ inputs.target == 'playground-stable' && needs.policy.result == 'success' && needs.policy.outputs.artifact_mode != 'true' }}
     uses: ./.github/workflows/browser-workbench.yml
     with:
       source_sha: ${{ needs.policy.outputs.source_sha }}
       release_tag: ${{ inputs.release_tag }}
     permissions:
       contents: read
+
+  browser-stable-artifact:
+    name: Website / Signed stable admitted Browser artifact
+    needs: policy
+    if: ${{ inputs.target == 'playground-stable' && needs.policy.result == 'success' && needs.policy.outputs.artifact_mode == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ inputs.release_tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.policy.outputs.source_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify and stage exact released Browser artifact (no build)
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/release-delivery"
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/release-delivery" --pattern 'release-request.json' --pattern 'final-delivery-candidate.json' --pattern 'quprs-*-browser-delivery-candidate.zip'
+          python3 scripts/release_delivery.py "$RUNNER_TEMP/release-delivery" "$RUNNER_TEMP/browser-site"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tested-browser-site
+          path: ${{ runner.temp }}/browser-site/
+          if-no-files-found: error
+          retention-days: 90
 
   homepage-validation:
     name: Website / Homepage admission
@@ -89,6 +119,8 @@ jobs:
       SOURCE_RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
     outputs:
       source_sha: ${{ steps.gate.outputs.source_sha }}
+      artifact_mode: ${{ steps.gate.outputs.artifact_mode }}
+      browser_source_sha: ${{ steps.gate.outputs.browser_source_sha }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -135,6 +167,21 @@ jobs:
                 )] | length >= 1
               ' >/dev/null
             echo "source_sha=$source_sha" >> "$GITHUB_OUTPUT"
+            if git cat-file -e "$source_sha:releases/stable-request.json"; then
+              browser_sha="$(git show "$source_sha:releases/stable-request.json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["delivery"]["browser_source_revision"])')"
+              [[ "$browser_sha" =~ ^[a-f0-9]{40}$ ]]
+              git merge-base --is-ancestor "$browser_sha" "$source_sha"
+              echo "artifact_mode=true" >> "$GITHUB_OUTPUT"
+              echo "browser_source_sha=$browser_sha" >> "$GITHUB_OUTPUT"
+            else
+              # Only historical releases may use the original source build route.
+              python3 - "$RELEASE_TAG" <<'PYCODE'
+          import sys
+          assert tuple(map(int,sys.argv[1][1:].split("."))) < (0,18,0), "Stable release requires admitted delivery artifact"
+          PYCODE
+              echo "artifact_mode=false" >> "$GITHUB_OUTPUT"
+              echo "browser_source_sha=$source_sha" >> "$GITHUB_OUTPUT"
+            fi
             echo "Signed stable release admitted: $RELEASE_TAG at $source_sha"
           else
             case "$GITHUB_EVENT_NAME" in
@@ -156,20 +203,25 @@ jobs:
 
   publish:
     name: Publish isolated, validated Pages content
-    needs: [browser-validation, browser-stable-validation, homepage-validation, policy]
+    needs: [browser-validation, browser-stable-validation, browser-stable-artifact, homepage-validation, policy]
     if: >-
       ${{ always() && !cancelled() && inputs.publish == true &&
           needs.policy.result == 'success' &&
           ((inputs.target == 'playground' && needs.browser-validation.result == 'success' &&
             needs.browser-stable-validation.result == 'skipped' &&
+            needs.browser-stable-artifact.result == 'skipped' &&
             needs.homepage-validation.result == 'skipped') ||
            (inputs.target == 'homepage' && needs.homepage-validation.result == 'success' &&
             needs.browser-validation.result == 'skipped' &&
-            needs.browser-stable-validation.result == 'skipped') ||
+            needs.browser-stable-validation.result == 'skipped' &&
+            needs.browser-stable-artifact.result == 'skipped') ||
            (inputs.target == 'playground-stable' &&
-            needs.browser-stable-validation.result == 'success' &&
             needs.browser-validation.result == 'skipped' &&
-            needs.homepage-validation.result == 'skipped')) }}
+            needs.homepage-validation.result == 'skipped' &&
+            ((needs.policy.outputs.artifact_mode == 'true' &&
+              needs.browser-stable-artifact.result == 'success' && needs.browser-stable-validation.result == 'skipped') ||
+             (needs.policy.outputs.artifact_mode == 'false' &&
+              needs.browser-stable-validation.result == 'success' && needs.browser-stable-artifact.result == 'skipped')))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     concurrency:
@@ -183,11 +235,13 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       TARGET: ${{ inputs.target }}
       RELEASE_TAG: ${{ inputs.release_tag }}
-      SOURCE_SHA: ${{ needs.policy.outputs.source_sha }}
+      SOURCE_SHA: ${{ needs.policy.outputs.browser_source_sha }}
+      RELEASE_SHA: ${{ needs.policy.outputs.source_sha }}
+      ARTIFACT_MODE: ${{ needs.policy.outputs.artifact_mode }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ inputs.target == 'playground-stable' && needs.policy.outputs.artifact_mode == 'true' && needs.policy.outputs.source_sha || github.sha }}
           path: source
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -375,4 +429,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$(tr -d '\r\n' < browser-site/source-sha.txt)" = "$SOURCE_SHA"
-          bash source/scripts/web/publish-stable-pages.sh browser-site pages "$RELEASE_TAG" "$SOURCE_SHA"
+          if [[ "$ARTIFACT_MODE" == true ]]; then
+            bash source/scripts/web/publish-stable-pages.sh browser-site pages "$RELEASE_TAG" "$SOURCE_SHA" "$RELEASE_SHA"
+          else
+            bash source/scripts/web/publish-stable-pages.sh browser-site pages "$RELEASE_TAG" "$SOURCE_SHA"
+          fi

@@ -228,3 +228,75 @@ def test_cross_instrument_accepts_only_explicit_legacy_base_capability_gap(
     path.write_text(json.dumps(wall))
     with pytest.raises(ValueError, match="invalid legacy base capability"):
         module.produce(tmp_path, SHA, BASE)
+
+
+def test_solver_inclusive_migration_is_fail_closed(tmp_path, monkeypatch):
+    from benchmarks.codspeed.simulation_addon import QASM261_COUNT, QASM261_SHA256, QASM261_URIS
+    from benchmarks.codspeed.solver_inclusive_scope import SUITE_ID, SUFFIX
+    from benchmarks.codspeed.suite_compat import load_catalog, suite_spec_digest
+    fixture_tree(tmp_path, monkeypatch)
+    suite = next(s for s in load_catalog()["suites"] if s["suite_id"] == SUITE_ID)
+
+    def rewrite(shard, mutate_payload=lambda x: None, mutate_manifest=lambda x: None):
+        folder = tmp_path / f"quprs-sha-simulation-{shard}"
+        p = folder / f"simulation-{shard}.json"
+        m = folder / "manifest.json"
+        decoded, record = json.loads(p.read_text()), json.loads(m.read_text())
+        mutate_payload(decoded)
+        mutate_manifest(record)
+        raw = json.dumps(decoded).encode()
+        p.write_bytes(raw)
+        record["measurement_sha256"] = hashlib.sha256(raw).hexdigest()
+        m.write_text(json.dumps(record))
+
+    for shard in range(5):
+        def convert(decoded):
+            decoded["benchmarks"].extend(
+                {"uri": uri} for i, uri in enumerate(QASM261_URIS) if i % 5 == shard)
+            metadata = {}
+            for row in decoded["benchmarks"]:
+                original = row["uri"]
+                head, sep, tail = original.partition("[")
+                uri = head + SUFFIX + sep + tail
+                row["uri"] = uri
+                metadata[uri] = {
+                    "quprs_solver_invoked": False,
+                    "quprs_requested_solver": "none" if original.startswith("test/test_Feynman.py::") else "gpmc",
+                    "quprs_verdict": "equivalent",
+                }
+            decoded["quprs_verification"] = metadata
+
+        def migrate(record):
+            record.update(schema="quprs-codspeed-sha-v3", suite_id=SUITE_ID,
+                suite_version=1, suite_spec_sha256=suite_spec_digest(suite),
+                measurement_scope=suite["measurement_scope"], simulation_track_subprocess=True,
+                metric_units="modeled_cpu_seconds", runner_cohort="test",
+                simulation_addon={"suite": "qiskit-2.6.1-opt0-v2-cpu",
+                    "count": QASM261_COUNT, "identity_sha256": QASM261_SHA256})
+
+        rewrite(shard, convert, migrate)
+
+    assert len(module.validate_simulation(tmp_path, SHA, require_solver_inclusive=True)) == 44
+    # Read-only historical reports remain valid, but never satisfy the new gate.
+    folder = tmp_path / "quprs-sha-simulation-0"
+    manifest = folder / "manifest.json"
+    payload = folder / "simulation-0.json"
+    saved_manifest, saved_payload = manifest.read_bytes(), payload.read_bytes()
+    rewrite(0, mutate_manifest=lambda m: m.pop("simulation_addon"))
+    with pytest.raises(ValueError, match="requires all 44"):
+        module.validate_simulation(tmp_path, SHA, require_solver_inclusive=True)
+    manifest.write_bytes(saved_manifest)
+    payload.write_bytes(saved_payload)
+    rewrite(0, mutate_payload=lambda d: d["quprs_verification"].clear())
+    with pytest.raises(ValueError, match="missing per-case solver invocation"):
+        module.validate_simulation(tmp_path, SHA, require_solver_inclusive=True)
+    manifest.write_bytes(saved_manifest)
+    payload.write_bytes(saved_payload)
+    rewrite(0, mutate_payload=lambda d: next(iter(d["quprs_verification"].values())).update(quprs_verdict="not_equivalent"))
+    with pytest.raises(ValueError, match="unqualified negative"):
+        module.validate_simulation(tmp_path, SHA, require_solver_inclusive=True)
+    manifest.write_bytes(saved_manifest)
+    payload.write_bytes(saved_payload)
+    rewrite(0, mutate_manifest=lambda m: m.update(schema="quprs-codspeed-sha-v2"))
+    with pytest.raises(ValueError, match="mixed Simulation measurement scopes"):
+        module.validate_simulation(tmp_path, SHA, require_solver_inclusive=True)

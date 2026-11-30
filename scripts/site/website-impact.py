@@ -154,7 +154,7 @@ def git_changed(base: str, head: str) -> list[str]:
     merge_base = subprocess.check_output(
         ["git", "merge-base", base, head], text=True
     ).strip()
-    data = subprocess.check_output(["git", "diff", "--name-only", "-z", merge_base, head])
+    data = subprocess.check_output(["git", "diff", "--no-renames", "--name-only", "-z", merge_base, head])
     return sorted(p.decode("utf-8") for p in data.split(b"\0") if p)
 
 

@@ -6,6 +6,9 @@ import importlib.util
 from fnmatch import fnmatchcase
 from pathlib import Path
 import re
+import subprocess
+import tempfile
+import os
 import unittest
 
 source = Path(__file__).with_name("website-impact.py")
@@ -183,6 +186,33 @@ class WebsiteImpactTests(unittest.TestCase):
                       ["scripts/site/website-impact.py", "/absolute"]):
             with self.subTest(paths=paths), self.assertRaises(ValueError):
                 routing.classify_dev(paths)
+
+    def test_rename_from_product_path_cannot_be_hidden_by_allowlist(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            def git(*args):
+                return subprocess.check_output(["git", "-C", directory, *args],
+                                               text=True, stderr=subprocess.STDOUT).strip()
+            git("init")
+            git("config", "user.email", "fixture@example.invalid")
+            git("config", "user.name", "Fixture")
+            root = Path(directory)
+            (root / "web").mkdir()
+            (root / "web/worker.js").write_text("product bytes", encoding="utf-8")
+            git("add", ".")
+            git("commit", "-m", "base")
+            base = git("rev-parse", "HEAD")
+            (root / "scripts/web").mkdir(parents=True)
+            git("mv", "web/worker.js", "scripts/web/test-publish-owned-paths.py")
+            git("commit", "-m", "rename into validation-only path")
+            head = git("rev-parse", "HEAD")
+            cwd = os.getcwd()
+            try:
+                os.chdir(directory)
+                paths = routing.git_changed(base, head)
+            finally:
+                os.chdir(cwd)
+            self.assertEqual(set(paths), {"web/worker.js", "scripts/web/test-publish-owned-paths.py"})
+            self.assertTrue(routing.classify_dev(paths)["browser"])
 
     def test_ci_own_changes_force_full_gate(self) -> None:
         self.assertEqual(selected(".github/workflows/website-ci.yml"), set(routing.ROUTES))

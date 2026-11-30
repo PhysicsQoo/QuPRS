@@ -296,23 +296,23 @@ jobs:
 
   external-source-candidate:
     if: github.event_name == 'push' && github.ref_name == 'experiment/v018-external-source'
-    name: Prepare exact source-only delivery (read-only)
+    name: Publish explicitly approved source-only delivery and verify anonymous bytes
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
-      contents: read
+      contents: write
       actions: read
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Verify two exact source assets without publishing
+      - name: Deliver only owner-approved immutable source assets
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/deliver_v018_source.py "$RUNNER_TEMP/source-delivery"
+        run: python3 scripts/deliver_v018_source.py "$RUNNER_TEMP/source-delivery" --publish --approval releases/source-v0.18.0-approval.json
       - uses: actions/upload-artifact@v4
         with:
-          name: quprs-v018-source-delivery-plan
+          name: quprs-v018-source-public-delivery
           path: ${{ runner.temp }}/source-delivery/
           if-no-files-found: error
           retention-days: 90

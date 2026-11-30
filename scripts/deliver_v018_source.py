@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 import urllib.request
 import urllib.error
 import zipfile
@@ -44,6 +45,22 @@ def optional_api(path):
     if status==b"404":return None
     require(p.returncode==0 and status==b"200","release lookup failed: "+path)
     return json.loads(body)
+def find_release():
+    # Draft releases are not necessarily returned by the tag endpoint.
+    r=optional_api("releases/tags/"+TAG)
+    if r is not None:return r
+    pages=json.loads(gh("api","--paginate","--slurp",f"/repos/{REPO}/releases?per_page=100"))
+    found=[x for page in pages for x in page if x["tag_name"]==TAG]
+    require(len(found)<=1,"duplicate source release")
+    return found[0] if found else None
+
+def read_public_retry(p):
+    for attempt in range(5):
+        try:return read_public(p)
+        except (urllib.error.HTTPError,urllib.error.URLError) as exc:
+            if attempt==4 or isinstance(exc,urllib.error.HTTPError) and exc.code not in (404,429,502,503,504):raise
+            time.sleep(2**attempt)
+
 def download_artifact(pin,root,key):
     ident,run_id,zipsha,name,expected=pin
     meta=api(f"actions/artifacts/{ident}")
@@ -112,7 +129,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         root=Path(tmp)
         paths=[download_artifact(pin,root,key) for key,pin in PINS.items()]
-        release=optional_api("releases/tags/"+TAG)
+        release=find_release()
         tag=optional_api("git/ref/tags/"+TAG)
         if tag is not None:
             require(tag["object"]["type"]=="commit" and tag["object"]["sha"]==TARGET,"existing source tag mismatch")
@@ -122,12 +139,13 @@ def main():
             if release is None:
                 require(tag is None,"unowned existing source tag")
                 gh("release","create",TAG,"--repo",REPO,"--target",TARGET,"--draft","--prerelease","--latest=false","--title","QuPRS v0.18.0 corresponding source","--notes","Source-only delivery of the fixed source archive and rebuild/relink guide. This is not a binary release or the stable version tag.")
-                release=api("releases/tags/"+TAG)
+                release=find_release()
+                require(release is not None,"created draft not found")
             if release["draft"]:
                 names=check_release(release,paths,False)
                 for p in paths:
                     if p.name not in names:gh("release","upload",TAG,str(p),"--repo",REPO)
-                release=api("releases/tags/"+TAG);check_release(release,paths,True)
+                release=api("releases/"+str(release["id"]));check_release(release,paths,True)
                 verified=root/"draft-readback";verified.mkdir()
                 gh("release","download",TAG,"--repo",REPO,"--dir",str(verified),"--pattern","quprs-v0.18.0-*")
                 for p in paths:require(digest(verified/p.name)==digest(p),"draft asset readback "+p.name)
@@ -136,7 +154,7 @@ def main():
             require(not release["draft"],"source release still draft")
             tag=api("git/ref/tags/"+TAG)
             require(tag["object"]["type"]=="commit" and tag["object"]["sha"]==TARGET,"published source tag identity")
-            public=[read_public(p) for p in paths]
+            public=[read_public_retry(p) for p in paths]
             status="SOURCE_PUBLIC_DELIVERY_PASS"
         else:
             public=[]

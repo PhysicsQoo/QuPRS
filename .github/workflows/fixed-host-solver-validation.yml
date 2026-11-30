@@ -296,66 +296,34 @@ jobs:
 
   external-source-candidate:
     if: github.event_name == 'push' && github.ref_name == 'experiment/v018-external-source'
-    name: Finalize exact owner-approved stable request after public source delivery
+    name: Recover reviewed v0.18.0 docs only
+    concurrency:
+      group: quprs-gh-pages-publish
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 25
     permissions:
-      contents: read
+      contents: write
       actions: read
+      pages: write
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 0c7d8ca6d51ed357ce74ab797485a570d18960a9
-          fetch-depth: 0
           persist-credentials: false
-          path: publisher
-      - name: Verify approved request and actual public delivery receipt
-        working-directory: publisher
+      - uses: actions/checkout@v4
+        with:
+          ref: gh-pages
+          path: pages
+          persist-credentials: true
+          fetch-depth: 1
+      - name: Recover exact reviewed docs and verify deployment
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/approval-input" "$RUNNER_TEMP/approval-output"
-          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15367996559/zip > "$RUNNER_TEMP/approval-input/review.zip"
-          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15368978023/zip > "$RUNNER_TEMP/approval-input/public.zip"
-          cd "$RUNNER_TEMP/approval-input"
-          echo '6cb58bda61bf8f05f46995bd93084a1187c14941b75a462c5af353a1edd3a632  review.zip' | sha256sum -c -
-          echo 'd03fd59e7d92f0d8ec5e26ebf8cce1d0aa58f38e7518f2143bdddbb8c338551b  public.zip' | sha256sum -c -
-          cd "$GITHUB_WORKSPACE/publisher"
-          PYTHONPATH=scripts python3 - <<'PY'
-          import json,os,hashlib,zipfile,tempfile
-          from pathlib import Path
-          import prepare_admitted_release as pub
-          root=Path(os.environ["RUNNER_TEMP"])/"approval-input"
-          out=Path(os.environ["RUNNER_TEMP"])/"approval-output"
-          pub.successful_run(46397042918)
-          pub.successful_run(46399595345,"6ab02e871b760747f0ce7ce803e406a4b480fd97")
-          with zipfile.ZipFile(root/"review.zip") as z:
-              raw=pub.read(z,"stable-request-review-candidate.json")
-              assert pub.sha(raw)=="89d16350c081a6434863317ba83e480bb11414879f05f9dbf2e5c649d1b1f030"
-              a=json.loads(raw)
-              replay=pub.read_json(z,"publisher-replay.json")
-          assert replay["status"]=="FINAL_PUBLISHER_REPLAY_ONLY_PASS" and replay["publisher_revision"]=="0c7d8ca6d51ed357ce74ab797485a570d18960a9"
-          with zipfile.ZipFile(root/"public.zip") as z:
-              delivery=pub.read_json(z,"source-delivery-receipt.json")
-          assert delivery["status"]=="SOURCE_PUBLIC_DELIVERY_PASS" and delivery["review_request_sha256"]==pub.sha(raw) and delivery["tree"]==replay["engineering_tree"]
-          assert delivery["existing_release"]=={"draft":False,"id":463206450}
-          assert {x["url"]:x["sha256"] for x in delivery["public_readback"]}=={a["source_delivery_url"]:replay["source_sha256"],a["source_guide_url"]:a["delivery"]["guide_sha256"]}
-          assert a["distribution_authorized"] is False and a["publication_authorized"] is False
-          a.update(distribution_authorized=True,publication_authorized=True,license_review="PASS",corresponding_source_review="PASS",relink_review="PASS",review_reference="Owner explicit approval 2026-11-30 (Asia/Taipei), named candidate 15366646996 / publisher 0c7d8ca, accepts documented historical source provenance and representative relink limits; source-only public delivery 46399595345 / release 463206450 PASS; stable publication conditional on all remaining gates.")
-          a["source_public_delivery"]={"run_id":46399595345,"artifact_id":15368978023,"zip_sha256":"d03fd59e7d92f0d8ec5e26ebf8cce1d0aa58f38e7518f2143bdddbb8c338551b","release_id":463206450,"review_request_sha256":pub.sha(raw)}
-          p=out/"stable-request.json"
-          p.write_text(json.dumps(a,sort_keys=True,indent=2)+"\n")
-          a=pub.approval(p)
-          with tempfile.TemporaryDirectory() as tmp:
-              r=pub.read_request(a,Path(tmp))
-              pub.check_source_scope(a,r,"0c7d8ca6d51ed357ce74ab797485a570d18960a9")
-          print("APPROVED_STABLE_REQUEST_SHA256",pub.sha(p.read_bytes()))
-          print("APPROVED_STABLE_REQUEST_JSON",json.dumps(a,sort_keys=True))
-          PY
+        run: python3 scripts/recover_v018_docs.py pages "$RUNNER_TEMP" "$RUNNER_TEMP/recovery-receipt"
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: quprs-v018-approved-stable-request
-          path: ${{ runner.temp }}/approval-output/
-          if-no-files-found: error
+          name: quprs-v018-docs-recovery-receipt
+          path: ${{ runner.temp }}/recovery-receipt/
+          if-no-files-found: warn
           retention-days: 90

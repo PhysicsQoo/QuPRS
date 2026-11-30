@@ -15,6 +15,20 @@ _VERIFICATION = {}
 _CI_PHASES = {}
 
 
+@pytest.hookimpl(trylast=True)
+def pytest_collection_modifyitems(session, config, items):
+    shard = os.environ.get("QUPRS_CODSPEED_COST_SHARD")
+    if shard is None:
+        return
+    if not config.getoption("--codspeed", default=False):
+        raise pytest.UsageError("Cost-aware partition requires CodSpeed")
+    from benchmarks.codspeed.ci_shard_plan import select_shard
+    selected = select_shard([item.nodeid for item in items], int(shard))
+    deselected = [item for item in items if item.nodeid not in selected]
+    items[:] = [item for item in items if item.nodeid in selected]
+    config.hook.pytest_deselected(items=deselected)
+
+
 @pytest.hookimpl
 def pytest_runtest_logreport(report):
     if os.environ.get("QUPRS_CODSPEED_CI_ELAPSED") == "1" and report.passed:

@@ -317,7 +317,7 @@ def cross_rows(simulation, walltime):
 
 def produce(folder, sha, base_sha, *, require_solver_cpu=False, require_memory=False,
             require_cross_method=False, require_python_core=False, require_solver_inclusive=False,
-            require_ci_elapsed=False):
+            require_ci_elapsed=False, require_cost_partition=False):
     ci_costs = {} if require_ci_elapsed else None
     sim = validate_simulation(folder, sha, require_solver_inclusive=require_solver_inclusive,
                               ci_costs=ci_costs)
@@ -376,8 +376,12 @@ def produce(folder, sha, base_sha, *, require_solver_cpu=False, require_memory=F
         ],
     }
     if ci_costs is not None:
-        from benchmarks.codspeed.ci_shard_plan import plan_shards
+        from benchmarks.codspeed.ci_shard_plan import plan_shards, load_assignment
         report["ci_shard_plan"] = plan_shards(ci_costs, expected=sim)
+        if require_cost_partition and report["ci_shard_plan"]["baseline_assignment"] != load_assignment():
+            raise ValueError("Actual measured shard identities differ from pinned cost partition")
+    elif require_cost_partition:
+        raise ValueError("Cost-aware partition requires complete elapsed receipts")
     return report
 
 
@@ -388,6 +392,7 @@ def main():
     p.add_argument("--base-sha", default="")
     p.add_argument("--require-solver-inclusive", action="store_true")
     p.add_argument("--require-ci-elapsed", action="store_true")
+    p.add_argument("--require-cost-partition", action="store_true")
     p.add_argument("--require-solver-cpu", action="store_true")
     p.add_argument("--require-memory", action="store_true")
     p.add_argument("--require-cross-method", action="store_true")
@@ -402,7 +407,8 @@ def main():
                          require_cross_method=a.require_cross_method,
                          require_python_core=a.require_python_core,
                          require_solver_inclusive=a.require_solver_inclusive,
-                         require_ci_elapsed=a.require_ci_elapsed)
+                         require_ci_elapsed=a.require_ci_elapsed,
+                         require_cost_partition=a.require_cost_partition)
     except (ValueError, KeyError, TypeError, OSError) as exc:
         print(f"CODEXPERIMENT_AUDIT_FAILED: {exc}", file=sys.stderr)
         return 1

@@ -243,3 +243,20 @@ def test_ci_shard_plan_deterministic_preserves_44_identities():
         plan_shards({**shards, 1: {**shards[1], "case-00": 1}}, expected=expected)
     with pytest.raises(ValueError):
         plan_shards(shards, expected=expected - {"case-00"})
+
+
+def test_pinned_cost_partition_is_full_and_matches_reviewed_assignment():
+    from benchmarks.codspeed.ci_shard_plan import load_assignment, select_shard
+    selected = load_assignment()
+    assert len(selected) == 44
+    assert set(selected.values()) == set(range(5))
+    subsets = [select_shard(list(selected), i) for i in range(5)]
+    assert set.union(*subsets) == set(selected)
+    assert sum(map(len, subsets)) == 44
+    assert len(subsets[1]) == 1
+    with pytest.raises(ValueError):
+        select_shard(list(selected)[:-1], 0)
+    with pytest.raises(ValueError):
+        select_shard(list(selected) + [next(iter(selected))], 0)
+    with pytest.raises(ValueError):
+        select_shard(list(selected), 5)

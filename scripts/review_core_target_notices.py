@@ -11,6 +11,8 @@ import tarfile
 import tempfile
 import tomllib
 import zipfile
+import urllib.request
+import concurrent.futures
 from review_existing_source_delivery import TREE, file_sha, require, sha
 from review_unified_distribution import REV, CRATE, read, candidate_notice
 
@@ -88,7 +90,8 @@ def main():
         temp=Path(tmp);archive=temp/"rust-source.tar.gz"
         with zipfile.ZipFile(inp/"rust-source.zip") as z:
             r=json.loads(read(z,"source-candidate.json"))
-            require(r["tree"]==TREE and r["archive"]["sha256"]==RUST_SOURCE and r["lock_sha256"]==sha(lock),"source receipt")
+            require(r["tree"]==TREE and r["archive"]["sha256"]==RUST_SOURCE,"source receipt")
+            print("SOURCE_LOCK_IDENTITY","native",r["lock_sha256"],"browser",sha(lock),flush=True)
             with z.open(r["archive"]["name"]) as src,archive.open("wb") as dst:shutil.copyfileobj(src,dst)
         require(file_sha(archive)==RUST_SOURCE,"source archive")
         with tarfile.open(archive,"r:gz") as t:
@@ -96,6 +99,41 @@ def main():
             require(len({n.name for n in members})==len(members) and all((n.isfile() or n.isdir()) and ".." not in PurePosixPath(n.name).parts for n in members),"vendor inventory")
             t.extractall(temp,members=members,filter="data")
         vendor=temp/"native-source/vendor"
+        # The Python sdist lock can be a narrower workspace than the exact
+        # Browser build lock. Retain matching vendored packages; fetch only
+        # absent official .crate sources and verify the Browser lock digest.
+        supplements={}
+        absent=[]
+        for (name,version),p in sorted(packages.items()):
+            if not p.get("source","").startswith("registry+"):
+                require(not p.get("source"),"unsupported source kind "+name)
+                continue
+            require(re.fullmatch(r"[A-Za-z0-9_-]+",name) and re.fullmatch(r"[0-9A-Za-z.+-]+",version),"unsafe registry identity")
+            folder=vendor/(name+"-"+version)
+            if folder.is_dir():
+                cs=json.loads((folder/".cargo-checksum.json").read_text())
+                require(cs["package"]==p["checksum"],"existing package lock mismatch "+name)
+            else:absent.append((name,version,p["checksum"]))
+        def supplement(row):
+            name,version,digest=row
+            filename=name+"-"+version+".crate"
+            url="https://static.crates.io/crates/"+name+"/"+filename
+            with urllib.request.urlopen(url,timeout=60) as response:
+                data=response.read(128*1024**2+1)
+            require(len(data)<=128*1024**2 and sha(data)==digest,"official crate digest "+name)
+            folder=vendor/(name+"-"+version)
+            with tarfile.open(fileobj=io.BytesIO(data),mode="r:gz") as t:
+                ms=t.getmembers()
+                require(len({n.name for n in ms})==len(ms) and all((n.isfile() or n.isdir()) and not PurePosixPath(n.name).is_absolute() and ".." not in PurePosixPath(n.name).parts and PurePosixPath(n.name).parts[0]==folder.name for n in ms),"unsafe .crate source")
+                t.extractall(vendor,filter="data")
+            require(not (folder/".cargo-checksum.json").exists(),"unexpected registry checksum member")
+            files={f.relative_to(folder).as_posix():file_sha(f) for f in folder.rglob("*") if f.is_file()}
+            (folder/".cargo-checksum.json").write_text(json.dumps({"package":digest,"files":files},sort_keys=True))
+            return filename,data
+        print("BROWSER_LOCK_SOURCE_SUPPLEMENTS",len(absent),flush=True)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+            for filename,data in pool.map(supplement,absent):
+                supplements[filename]=data
         normal,nt=graph(project,vendor,"normal")
         with_build,bt=graph(project,vendor,"normal,build")
         require(normal<=with_build and normal<=set(packages),"target resolution")
@@ -125,7 +163,7 @@ def main():
             if f.is_file() and candidate_notice(f.name):
                 n="licenses/quprs-core/toolchain/"+f.name;payload[n]=f.read_bytes();toolchain[n]=sha(payload[n])
         result={"schema":1,"status":"WASM_CORE_NOTICE_PAYLOAD_CANDIDATE_ONLY","engineering_tree":TREE,"source_revision":REV,
-          "core_wasm_sha256":sha(wasm),"cargo_lock_sha256":sha(lock),"source_archive_sha256":RUST_SOURCE,"target":TARGET,"rustc":rustc,
+          "core_wasm_sha256":sha(wasm),"cargo_lock_sha256":sha(lock),"source_archive_sha256":RUST_SOURCE,"native_lock_sha256":r["lock_sha256"],"supplemented_registry_sources":{n:sha(b) for n,b in sorted(supplements.items())},"target":TARGET,"rustc":rustc,
           "normal_registry_components":rows,"build_only_resolution_candidates":[{"name":n,"version":v} for n,v in sorted(with_build-normal)],
           "missing_notice_candidates":missing,"toolchain_notice_candidates":toolchain,"crate":crate,
           "scope":"Cargo target normal resolution includes possible host proc macros; not proof of final linker reachability",
@@ -137,6 +175,11 @@ def main():
         with zipfile.ZipFile(out/"quprs-core-notice-payload.zip","w") as z:
             for n,b in sorted({**payload,"core-target-notice-review.json":data}.items()):
                 i=zipfile.ZipInfo(n,(1980,1,1,0,0,0));i.compress_type=zipfile.ZIP_DEFLATED;i.external_attr=0o100644<<16;z.writestr(i,b)
+        if supplements:
+            with zipfile.ZipFile(out/"browser-lock-source-supplement.zip","w") as z:
+                for n,b in sorted(supplements.items()):
+                    i=zipfile.ZipInfo(n,(1980,1,1,0,0,0));i.compress_type=zipfile.ZIP_STORED;i.external_attr=0o100644<<16;z.writestr(i,b)
+            print("BROWSER_SOURCE_SUPPLEMENT_SHA256",file_sha(out/"browser-lock-source-supplement.zip"),flush=True)
         print(result["status"],"registry",len(rows),"build_only",len(with_build-normal),"notices",len(payload),"missing",missing,"toolchain",list(toolchain),flush=True)
         print("CORE_NOTICE_PAYLOAD_SHA256",file_sha(out/"quprs-core-notice-payload.zip"),flush=True)
 

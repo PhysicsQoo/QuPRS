@@ -1521,7 +1521,6 @@ jobs:
     timeout-minutes: 25
     env:
       QUPRS_SUBPROCESS_COVERAGE_PILOT: '1'
-      QUPRS_COVERAGE_CHILD: ${{ runner.temp }}/coverage-child
       BINARY_DIR: src/QuPRS/utils
     steps:
       - uses: actions/checkout@v4
@@ -1544,6 +1543,8 @@ jobs:
           python -m pip install maturin
           export VIRTUAL_ENV=$(dirname $(dirname $(which python)))
           maturin develop --release -E dev
+          QUPRS_COVERAGE_CHILD="$RUNNER_TEMP/coverage-child"
+          echo "QUPRS_COVERAGE_CHILD=$QUPRS_COVERAGE_CHILD" >> "$GITHUB_ENV"
           g++ -O2 benchmarks/codspeed/subprocess_coverage_child.cpp -o "$QUPRS_COVERAGE_CHILD"
           mkdir coverage-evidence
           git rev-parse HEAD > coverage-evidence/head.txt

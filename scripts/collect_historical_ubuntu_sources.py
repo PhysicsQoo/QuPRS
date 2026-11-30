@@ -4,6 +4,8 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
+import shutil
+import tempfile
 import sys
 
 TREE = "6a051ee261211ceef1bcbc41d6d29939dccec734"
@@ -27,8 +29,8 @@ def main():
     config.write_text("".join(
         f"deb-src [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/{SNAPSHOT}/ {suite} main\n"
         for suite in ("noble", "noble-updates", "noble-security")))
-    lists = out / "apt-lists"
-    lists.mkdir()
+    # Keep root-owned APT partial/ and lock outside the evidence upload tree.
+    lists = Path(tempfile.mkdtemp(prefix="quprs-apt-lists-"))
     opts = ["-o", f"Dir::Etc::sourcelist={config}", "-o", "Dir::Etc::sourceparts=-",
             "-o", f"Dir::State::lists={lists}", "-o", "Acquire::Check-Valid-Until=false",
             "-o", "Acquire::Retries=1", "-o", "Acquire::https::Timeout=45",
@@ -75,8 +77,15 @@ def main():
             (out/"failed-command.log").write_text(exc.output or "")
         print("SOURCE_INCOMPLETE",str(exc),flush=True)
     finally:
-        result["signed_index_files"]={p.name:sha(p) for p in sorted(lists.iterdir())
-                                      if p.is_file() and p.name.endswith("InRelease")}
+        signed = out / "signed-indices"
+        signed.mkdir(exist_ok=True)
+        for p in sorted(lists.iterdir()):
+            if p.is_file() and p.name.endswith("InRelease"):
+                shutil.copyfile(p, signed / p.name)
+        result["signed_index_files"] = {p.name: sha(p) for p in sorted(signed.iterdir()) if p.is_file()}
+        if result["status"] == "HISTORICAL_UBUNTU_SOURCE_CANDIDATES_ONLY" and not result["signed_index_files"]:
+            result["status"] = "HISTORICAL_UBUNTU_SOURCE_INCOMPLETE"
+            result["errors"].append("no signed InRelease index preserved")
         (out/"ubuntu-source-receipt.json").write_text(json.dumps(result,indent=2,sort_keys=True)+"\n")
     print(result["status"],flush=True)
     if result["errors"]:

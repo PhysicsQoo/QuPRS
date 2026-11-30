@@ -288,10 +288,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: quprs-historical-ubuntu-source-candidates
-          path: |
-            ${{ runner.temp }}/ubuntu-source-evidence/
-            !${{ runner.temp }}/ubuntu-source-evidence/apt-lists/*_Sources*
-            !${{ runner.temp }}/ubuntu-source-evidence/apt-lists/partial/**
-            !${{ runner.temp }}/ubuntu-source-evidence/apt-lists/lock
+          path: ${{ runner.temp }}/ubuntu-source-evidence/
           if-no-files-found: warn
           retention-days: 90

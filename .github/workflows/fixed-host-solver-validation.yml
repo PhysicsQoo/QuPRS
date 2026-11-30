@@ -1,6 +1,11 @@
 name: Opt-in Native Solver Lifecycle and Fixed-host Evidence
 
 on:
+  push:
+    branches: [experiment/v0181-delivery-replay]
+    paths:
+      - '.github/workflows/fixed-host-solver-validation.yml'
+      - 'scripts/replay_v0181_delivery.py'
   workflow_dispatch:
     inputs:
       mode:
@@ -16,12 +21,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: native-solver-research-validation
+  group: native-solver-research-validation-v0181-replay
   cancel-in-progress: false
 
 jobs:
   native-lifecycle:
-    if: inputs.mode == 'hosted'
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'hosted'
     name: Hosted / Native Solver Lifecycle (non-performance)
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -195,3 +200,171 @@ jobs:
           path: fixed-host-evidence/
           retention-days: 90
           if-no-files-found: error
+
+  offline-replay:
+    if: github.event_name == 'push' && github.ref_name == 'experiment/v0181-delivery-replay'
+    name: Offline source and browser target graph (no builds)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: '33b049ef7973f7cb316af94ee7f7295e8ee15238'
+          path: engineering
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.100.1'
+          targets: wasm32-unknown-unknown
+      - name: Download exact candidate inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/replay-input" "$RUNNER_TEMP/replay-output"
+          cd "$RUNNER_TEMP/replay-input"
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15366646996/zip > prior.zip
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15430755352/zip > source.zip
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15430276563/zip > delta.zip
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15395353682/zip > browser.zip
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15396613380/zip > core.zip
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15397456630/zip > crate.zip
+      - name: Reconstruct and verify offline source and target graph
+        run: python scripts/replay_v0181_delivery.py source "$RUNNER_TEMP/replay-input" "$RUNNER_TEMP/replay-output" engineering
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quprs-v0181-offline-source-browser-replay
+          path: ${{ runner.temp }}/replay-output/evidence/
+          if-no-files-found: error
+          retention-days: 90
+
+  bound-wheel:
+    if: github.event_name == 'push' && github.ref_name == 'experiment/v0181-delivery-replay'
+    name: Final bound wheel CP312 (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {platform: linux-x64, os: ubuntu-latest}
+          - {platform: linux-arm64, os: ubuntu-24.04-arm}
+          - {platform: macos-intel, os: macos-15-intel}
+          - {platform: macos-arm64, os: macos-15}
+    env:
+      PLATFORM: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Retrieve exact repacked wheel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/bound-input"
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15430341476/zip > "$RUNNER_TEMP/bound-input/binding.zip"
+          python scripts/replay_v0181_delivery.py wheel "$RUNNER_TEMP/bound-input" "$RUNNER_TEMP/bound-wheel" "$PLATFORM"
+      - name: Install native runtime dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == "macOS" ]]; then
+            brew install gmp mpfr zlib
+          else
+            sudo sh scripts/install_linux_deps.sh --apt-packages-no-recommends libgmp10 libmpfr6 zlib1g
+          fi
+      - name: Install exact bound wheel and run existing smoke
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/bound-venv"
+          source "$RUNNER_TEMP/bound-venv/bin/activate"
+          python -m pip install "$RUNNER_TEMP/bound-wheel/"*.whl
+          cd "$RUNNER_TEMP"
+          python "$GITHUB_WORKSPACE/scripts/release_artifact_smoke.py" --expected-version 0.18.1 --require-rawmocs-native
+          mkdir -p "$RUNNER_TEMP/bound-evidence"
+          python - <<'PY'
+          import hashlib,json,os
+          from pathlib import Path
+          p=Path(os.environ["RUNNER_TEMP"]);r=json.loads((p/"bound-wheel/binding-row.json").read_text())
+          h=hashlib.sha256((p/"bound-wheel"/r["wheel"]).read_bytes()).hexdigest()
+          assert h==r["staged_wheel_sha256"] and r["platform"]==os.environ["PLATFORM"]
+          (p/"bound-evidence/receipt.json").write_text(json.dumps({"status":"BOUND_WHEEL_INSTALLED_PASS","platform":r["platform"],"sha256":h,"distribution_authorized":False},sort_keys=True)+"\n")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quprs-v0181-bound-smoke-${{ matrix.platform }}
+          path: ${{ runner.temp }}/bound-evidence/
+          if-no-files-found: error
+          retention-days: 90
+
+  review-request:
+    if: github.event_name == 'push' && github.ref_name == 'experiment/v0181-delivery-replay'
+    needs: [offline-replay, bound-wheel]
+    name: Seal immutable v0.18.1 release request candidate (no upload to registry)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: quprs-v0181-offline-source-browser-replay
+          path: ${{ runner.temp }}/request-input/offline
+      - uses: actions/download-artifact@v4
+        with:
+          name: quprs-v0181-bound-smoke-linux-x64
+          path: ${{ runner.temp }}/request-input/smoke-linux-x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: quprs-v0181-bound-smoke-linux-arm64
+          path: ${{ runner.temp }}/request-input/smoke-linux-arm64
+      - uses: actions/download-artifact@v4
+        with:
+          name: quprs-v0181-bound-smoke-macos-intel
+          path: ${{ runner.temp }}/request-input/smoke-macos-intel
+      - uses: actions/download-artifact@v4
+        with:
+          name: quprs-v0181-bound-smoke-macos-arm64
+          path: ${{ runner.temp }}/request-input/smoke-macos-arm64
+      - name: Retrieve immutable inputs and bind successful jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/request-input"
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15430341476/zip > binding.zip
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15430755352/zip > source.zip
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15430805208/zip > relink.zip
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15390744030/zip > sdist.zip
+          python "$GITHUB_WORKSPACE/scripts/replay_v0181_delivery.py" request "$RUNNER_TEMP/request-input" "$RUNNER_TEMP/request-output"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quprs-v0181-release-request-candidate
+          path: ${{ runner.temp }}/request-output/
+          if-no-files-found: error
+          retention-days: 90

@@ -79,11 +79,10 @@ jobs:
             fi
           fi
 
-      - name: Hold native Wheel publication until corresponding-source review
+      - name: Require explicit immutable distribution approval before tag admission
         if: github.event_name == 'push' && github.ref_type == 'tag'
         run: |
-          echo "::error::RAWMOCS_NATIVE_DISTRIBUTION_HOLD: QuPRS native wheel corresponding source and exact artifact redistribution review pending"
-          exit 1
+          test -s releases/stable-request.json || { echo "::error::RAWMOCS_NATIVE_DISTRIBUTION_HOLD: no approved immutable release request"; exit 1; }
 
       - name: Verify release publication safety policy
         run: |
@@ -92,6 +91,7 @@ jobs:
           python -m unittest discover -s test -p 'test_pypi_publish_recovery.py'
 
       - name: Verify reproducible locked native crate archives without uploading
+        if: github.event_name != 'push' || github.ref_type != 'tag'
         shell: bash
         env:
           QUPRS_SOLVER_PROVISION: external
@@ -127,6 +127,7 @@ jobs:
   # Parallel platform pipelines; each smoke depends only on its own wheel build.
   platform_wheels:
     name: Platform wheels (${{ matrix.os }})
+    if: ${{ !(github.event_name == 'push' && github.ref_type == 'tag') }}
     needs: [verify_release_ref, build_sdist]
     strategy:
       fail-fast: false
@@ -148,6 +149,7 @@ jobs:
   # This job runs on all triggers and builds the source distribution.
   build_sdist:
     name: Build source distribution
+    if: ${{ !(github.event_name == 'push' && github.ref_type == 'tag') }}
     needs: verify_release_ref
     runs-on: ubuntu-latest
     steps:
@@ -209,6 +211,7 @@ jobs:
   # Wheel smoke is platform-local in platform-wheel-ci.yml.
   sdist_install:
     name: Sdist smoke (${{ matrix.os }}, py3.12)
+    if: ${{ !(github.event_name == 'push' && github.ref_type == 'tag') }}
     needs: [verify_release_ref, build_sdist]
     runs-on: ${{ matrix.os }}
     strategy:

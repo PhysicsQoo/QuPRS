@@ -172,11 +172,13 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.doesNotMatch(preflight, /id-token: write/, "Preflight must not request publishing credentials");
     assert.match(preflight, /CRATES_IO_PUBLISH_ENABLED: \$\{\{ vars\.QUPRS_CRATES_IO_PUBLISH_ENABLED \}\}/);
     assert.match(preflight, /CRATES_IO_PUBLISH_ENABLED" != "true"/);
-    assert.match(preflight, /scripts\/stage_rust_crate_candidate\.py/);
-    assert.match(preflight, /cargo package --manifest-path "\$RUNNER_TEMP\/quprs-crate\/Cargo\.toml" --list --locked/);
-    assert.match(preflight, /cargo publish --manifest-path "\$RUNNER_TEMP\/quprs-crate\/Cargo\.toml" --dry-run --locked/);
-    assert.match(preflight, /cargo publish --manifest-path[^\n]*--dry-run --locked[\s\S]*cargo package --manifest-path "\$RUNNER_TEMP\/quprs-crate\/Cargo\.toml" --locked --no-verify[\s\S]*test -s "\$crate"/,
-      "The preflight must materialize a persistent locked .crate after dry-run");
+    assert.match(preflight, /scripts\/prepare_admitted_release\.py/);
+    assert.doesNotMatch(preflight, /cargo (?:package|publish)|maturin|cibuildwheel/);
+    for (const name of ["platform_wheels", "build_sdist", "sdist_install"]) {
+      assert.match(getJob(yaml, name), /!\(github\.event_name == 'push' && github\.ref_type == 'tag'\)/);
+    }
+    assert.match(getJob(yaml, "verify_release_ref"), /RAWMOCS_NATIVE_DISTRIBUTION_HOLD/);
+    assert.match(getJob(yaml, "verify_release_ref"), /Verify reproducible locked native crate archives without uploading\n        if: github\.event_name != 'push' \|\| github\.ref_type != 'tag'/);
     assert.match(preflight, /actions\/upload-artifact@v4/);
     assert.match(preflight, /retention-days: 90/,
       "Reviewed Rust crate archive must survive a later partial-release recovery");
@@ -186,7 +188,7 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.doesNotMatch(preflight, /action-gh-release|gh-action-pypi-publish/,
       "Preflight must never publish either registry or GitHub Release");
 
-    assert.match(python, /needs: \[verify_release_ref, platform_wheels, build_sdist, sdist_install, rust_preflight\]/,
+    assert.match(python, /needs: \[verify_release_ref, rust_preflight\]/,
       "Python publishing must depend on successful native preflight");
     assert.match(python, /id-token: write/);
     assert.match(python, /pypa\/gh-action-pypi-publish@release\/v1/);
@@ -230,7 +232,7 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.doesNotMatch(python, /action-gh-release/,
       "Public GitHub Release must follow both registries");
 
-    assert.match(rust, /needs: \[verify_release_ref, platform_wheels, build_sdist, sdist_install, rust_preflight\]/,
+    assert.match(rust, /needs: \[verify_release_ref, rust_preflight\]/,
       "Rust publishing must wait for the same completed artifact smoke and native preflight gates as PyPI");
     assert.doesNotMatch(rust, /needs: \[[^\]]*\bpublish\b[^\]]*\]/,
       "PyPI and crates.io must publish independently after their common safety gates");
@@ -245,12 +247,15 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
       "A later main advancement must not cause a partially published release");
     assert.doesNotMatch(rust, /registry_state|api\/v1\/crates|reconcile_crates_io_publish/,
       "Normal publishing must use Cargo instead of custom registry API gates");
-    assert.match(rust, /cargo package --manifest-path "\$RUNNER_TEMP\/quprs-crate\/Cargo\.toml" --locked/);
+    assert.match(rust, /cargo package --manifest-path "\$RUNNER_TEMP\/quprs-crate\/Cargo\.toml" --locked --no-verify/);
     assert.match(rust, /sha256sum -c SHA256SUMS/,
       "The released crate must match the preflight archive");
     assert.match(rust, /rust-lang\/crates-io-auth-action@[a-f0-9]{40}/);
     assert.match(rust, /CARGO_REGISTRY_TOKEN: \$\{\{ steps\.crates_io_auth\.outputs\.token \}\}/);
-    assert.match(rust, /cargo publish --manifest-path "\$RUNNER_TEMP\/quprs-crate\/Cargo\.toml" --registry crates-io --locked/);
+    assert.match(rust, /cargo publish --manifest-path "\$RUNNER_TEMP\/quprs-crate\/Cargo\.toml" --registry crates-io --locked --no-verify/);
+    assert.match(rust, /cmp "quprs-\$version\.crate"/);
+    assert.match(rust, /static\.crates\.io/);
+    assert.match(release, /release-source-admitted/);
     assert.match(release, /needs: \[verify_release_ref, rust_preflight, publish, publish_crates_io\]/,
       "GitHub Release must wait for successful publication to both registries");
     assert.match(release, /softprops\/action-gh-release@v2/);
@@ -273,16 +278,17 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
       "$1'workflow_dispatch'")],
     ["shorten original Rust archive retention", x => x.replace(
       /(name: release-native-\$\{\{ github\.sha \}\}[\s\S]*?retention-days: )90/, (_match, prefix) => prefix + "7")],
-    ["preflight skips Rust dry-run", x => x.replace(
-      'cargo publish --manifest-path "$RUNNER_TEMP/quprs-crate/Cargo.toml" --dry-run',
-      'echo skipped-dry-run')],
-    ["preflight does not materialize the Rust archive", x => x.replace(
-      'cargo package --manifest-path "$RUNNER_TEMP/quprs-crate/Cargo.toml" --locked --no-verify',
-      'echo missing-crate')],
+    ["preflight skips exact artifact admission", x => x.replace(
+      "scripts/prepare_admitted_release.py", "scripts/unchecked.py")],
+    ["preflight permits Tag wheel build", x => x.replace(
+      "!(github.event_name == 'push' && github.ref_type == 'tag')", "true")],
+    ["Rust publish recompiles admitted crate", x => x.replace(
+      'cargo publish --manifest-path "$RUNNER_TEMP/quprs-crate/Cargo.toml" --registry crates-io --locked --no-verify',
+      'cargo publish --manifest-path "$RUNNER_TEMP/quprs-crate/Cargo.toml" --registry crates-io --locked')],
     ["Rust opt-in disabled by mutation", x => x.replace(
       "vars.QUPRS_CRATES_IO_PUBLISH_ENABLED == 'true'", "true")],
     ["Python publishes before Rust preflight", x => x.replace(
-      "sdist_install, rust_preflight]", "sdist_install]")],
+      "needs: [verify_release_ref, rust_preflight]", "needs: verify_release_ref")],
     ["PyPI retry skips source artifact reconciliation", x => x.replace(
       "python3 scripts/reconcile_pypi_artifacts.py plan", "echo unchecked-artifacts")],
     ["PyPI retry ignores published archive verification", x => x.replace(
@@ -296,10 +302,10 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     ["PyPI retry may pass without an attested publisher", x => x.replace(
       "No successful attested PyPI publish", "Silently accept missing attestations")],
     ["Rust skips installed artifact safety gates", x => x.replace(
-      "needs: [verify_release_ref, platform_wheels, build_sdist, sdist_install, rust_preflight]",
-      "needs: [verify_release_ref, rust_preflight]")],
+      "needs: [verify_release_ref, rust_preflight]",
+      "needs: [verify_release_ref]")],
     ["Rust waits for PyPI instead of publishing independently", x => x.replace(
-      "needs: [verify_release_ref, platform_wheels, build_sdist, sdist_install, rust_preflight]",
+      "needs: [verify_release_ref, rust_preflight]",
       "needs: [verify_release_ref, rust_preflight, publish]")],
     ["Rust package digest is not checked", x => x.replace(
       "sha256sum -c SHA256SUMS", "echo skip-checksum")],

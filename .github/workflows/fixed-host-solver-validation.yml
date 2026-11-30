@@ -24,6 +24,7 @@ on:
       - 'scripts/stage_source_only_inputs.py'
       - 'scripts/bind_v018_artifacts.py'
       - 'scripts/seal_v018_source_only.py'
+      - 'scripts/stage_v018_release_request.py'
   workflow_dispatch:
     inputs:
       mode:
@@ -281,76 +282,46 @@ jobs:
 
   external-source-candidate:
     if: github.event_name == 'push' && github.ref_name == 'experiment/v018-external-source'
-    name: Final notice-sealed v0.18.0 wheel smoke (${{ matrix.platform }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            platform: linux-x64
-            sha256: 56b64210aa2ba38174955102263edbf1aa8db5ef635b8bb1466cc195d23f5894
-          - os: ubuntu-24.04-arm
-            platform: linux-arm64
-            sha256: 29d3d3153f8cebb3b811a00b07ff4851277b469eb3cadce1eda21bffecd4ce84
-          - os: macos-15-intel
-            platform: macos-intel
-            sha256: 32c22a6bb80a4f97ba4b64338e5c9e149db586c4170323a0aacca66871111531
-          - os: macos-15
-            platform: macos-arm64
-            sha256: 7dba021e3da9b23a100f66f45c1864d7b2aa4d6d41d0659fec5fea963b6eb24b
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    name: Seal immutable v0.18.0 release request candidate (no upload)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: read
       actions: read
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: f7574458cf3f092c9d701171456f8aaef2b2316f
           persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Install native runtime dependencies
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ "$RUNNER_OS" == "macOS" ]]; then
-            brew install gmp mpfr zlib
-          else
-            sudo apt-get update -qq
-            sudo apt-get install -y --no-install-recommends libgmp10 libmpfr6 zlib1g
-          fi
-      - name: Retrieve and install exact notice-sealed wheel
+      - name: Retrieve fixed reviewed inputs and verify smoke job identity
         env:
           GH_TOKEN: ${{ github.token }}
-          PLATFORM: ${{ matrix.platform }}
-          EXPECTED_SHA: ${{ matrix.sha256 }}
         shell: bash
         run: |
           set -euo pipefail
-          cd "$RUNNER_TEMP"
-          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15354292652/zip > binding.zip
+          mkdir -p "$RUNNER_TEMP/request-input"
+          cd "$RUNNER_TEMP/request-input"
+          fetch() {
+            gh api "/repos/PhysicsQoo/QuPRS/actions/artifacts/$2/zip" > "$1.zip"
+            echo "$3  $1.zip" | sha256sum -c -
+          }
+          fetch binding 15354292652 16afd1126a63bcd9e8fa75f074260d2f546566bb4658361f5ab899dd9938e1d3
+          fetch source 15355220368 d8a9e15ead218fc51239fd69444b88f10128ab34f5ab56948727bc491f8e79a0
+          fetch relink 15354568205 4599531b8bac0d186b78bc63911080fd271e1a96b1ae4e5c84544e9ce8a20844
+          fetch sdist 15352022217 ff5557cbd70786d3fe3ff5016a8324dd814eccf92d3ef4ca1317a0661765b37f
+          gh api /repos/PhysicsQoo/QuPRS/actions/runs/46374816733/jobs > smoke-jobs.json
           python - <<'PY'
-          import hashlib, json, os, zipfile
-          from pathlib import Path
-          def sha(p):
-              with p.open("rb") as f:
-                  return hashlib.file_digest(f,"sha256").hexdigest()
-          assert sha(Path("binding.zip")) == "16afd1126a63bcd9e8fa75f074260d2f546566bb4658361f5ab899dd9938e1d3"
-          with zipfile.ZipFile("binding.zip") as z:
-              b=json.loads(z.read("versioned-binding.json"))
-              assert b["tree"]=="751768f295a7f7fae2861eb189cf384c5a1e5551" and not b["errors"]
-              row,=[r for r in b["wheels"] if r["platform"]==os.environ["PLATFORM"]]
-              assert row["staged_wheel_sha256"]==os.environ["EXPECTED_SHA"]
-              member,=[n for n in z.namelist() if n.startswith(os.environ["PLATFORM"]+"/") and n.endswith(".whl")]
-              p=Path("candidate-wheel")/Path(member).name
-              p.parent.mkdir()
-              p.write_bytes(z.read(member))
-          assert sha(p)==os.environ["EXPECTED_SHA"]
-          print("FINAL_WHEEL_SHA256_PASS",p.name,sha(p))
+          import json
+          j={x["id"]:x for x in json.load(open("smoke-jobs.json"))["jobs"]}
+          for platform,job in [("linux-x64",141699759666),("linux-arm64",141699759495),("macos-intel",141699759624),("macos-arm64",141699759653)]:
+              assert j[job]["name"]==f"Final notice-sealed v0.18.0 wheel smoke ({platform})"
+              assert j[job]["conclusion"]=="success"
+          print("FINAL_SMOKE_JOB_IDENTITY_PASS")
           PY
-          python -m pip install candidate-wheel/*.whl
-          python -m pip check
-          python "$GITHUB_WORKSPACE/scripts/release_artifact_smoke.py" --expected-version 0.18.0 --require-rawmocs-native
-          echo "FINAL_NOTICE_SEALED_WHEEL_SMOKE_PASS $PLATFORM $EXPECTED_SHA"
+      - name: Stage immutable release request candidate
+        run: python scripts/stage_v018_release_request.py "$RUNNER_TEMP/request-input" "$RUNNER_TEMP/request-evidence"
+      - name: Preserve review-only request
+        uses: actions/upload-artifact@v4
+        with:
+          name: quprs-v018-release-request-candidate
+          path: ${{ runner.temp }}/request-evidence/
+          retention-days: 90

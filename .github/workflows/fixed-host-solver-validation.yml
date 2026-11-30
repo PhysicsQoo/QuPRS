@@ -30,6 +30,8 @@ on:
       - 'scripts/review_browser_public_delivery.py'
       - 'scripts/index_v018_source_delivery.py'
       - 'scripts/review_core_target_notices.py'
+      - 'scripts/stage_browser_notice_source_candidate.py'
+      - 'scripts/prepare_browser_core_vendor.py'
   workflow_dispatch:
     inputs:
       mode:
@@ -287,7 +289,7 @@ jobs:
 
   external-source-candidate:
     if: github.event_name == 'push' && github.ref_name == 'experiment/v018-external-source'
-    name: Review exact WASM core target notices and crate source scope
+    name: Stage exact Browser notice and shared source candidate
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -305,7 +307,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: '1.100.1'
-      - name: Fetch exact existing core, native source and crate artifacts
+      - name: Fetch only exact admitted source and Browser artifacts
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -313,17 +315,18 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/review-input" "$RUNNER_TEMP/review-output"
           cd "$RUNNER_TEMP/review-input"
-          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15355072792/zip > core.zip
-          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15352451161/zip > rust-source.zip
-          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15358070495/zip > crate.zip
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15355691145/zip > browser.zip
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15362656937/zip > target.zip
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15361967087/zip > source-index.zip
           gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15360809265/zip > inventory.zip
-      - name: Resolve exact WASM target dependencies and stage original notices
-        run: python3 scripts/review_core_target_notices.py engineering "$RUNNER_TEMP/review-input" "$RUNNER_TEMP/review-output"
-      - name: Preserve scoped license payload and review receipt
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15352451161/zip > rust-source.zip
+      - name: Verify recipient offline source reconstruction and stage notice-only changes
+        run: python3 scripts/stage_browser_notice_source_candidate.py engineering "$RUNNER_TEMP/review-input" "$RUNNER_TEMP/review-output"
+      - name: Preserve Browser packaging candidate and receipt
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: quprs-v018-target-notice-review
+          name: quprs-v018-browser-notice-source-candidate
           path: ${{ runner.temp }}/review-output/
           if-no-files-found: warn
           retention-days: 90

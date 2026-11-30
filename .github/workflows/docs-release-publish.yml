@@ -146,6 +146,9 @@ jobs:
     outputs:
       source_sha: ${{ steps.resolve.outputs.source_sha }}
       pages_base: ${{ steps.pages.outputs.base_sha }}
+      pages_base_tree: ${{ steps.pages.outputs.base_docs_tree }}
+      reviewed_docs_tree: ${{ steps.pages.outputs.reviewed_docs_tree }}
+      archive_sha256: ${{ steps.pages.outputs.archive_sha256 }}
       release_tag: ${{ steps.resolve.outputs.release_tag }}
     steps:
       - name: Check out documentation tooling
@@ -220,6 +223,7 @@ jobs:
           git fetch origin gh-pages:refs/heads/gh-pages
           base_sha="$(git rev-parse gh-pages)"
           echo "base_sha=$base_sha" >> "$GITHUB_OUTPUT"
+          echo "base_docs_tree=$(git rev-parse gh-pages:docs)" >> "$GITHUB_OUTPUT"
           if git cat-file -e "gh-pages:docs/$TAG/index.html" 2>/dev/null; then
             echo "Immutable release docs already published: $TAG" >&2
             exit 1
@@ -241,6 +245,8 @@ jobs:
             --base-url "https://physicsqoo.github.io/QuPRS/docs/$TAG/"
           mkdir -p "$RUNNER_TEMP/publish-evidence"
           git archive gh-pages docs | gzip -9 > "$RUNNER_TEMP/publish-evidence/docs.tar.gz"
+          echo "reviewed_docs_tree=$(git rev-parse gh-pages:docs)" >> "$GITHUB_OUTPUT"
+          echo "archive_sha256=$(sha256sum "$RUNNER_TEMP/publish-evidence/docs.tar.gz" | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
           printf '%s\n' "$EXPECTED_SHA" > "$RUNNER_TEMP/publish-evidence/source-sha.txt"
           printf '%s\n' "$base_sha" > "$RUNNER_TEMP/publish-evidence/base-sha.txt"
           printf '%s\n' "$TAG" > "$RUNNER_TEMP/publish-evidence/tag.txt"
@@ -268,6 +274,12 @@ jobs:
       contents: write
       actions: read
     steps:
+      - name: Check out trusted publication policy
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          path: policy
+          persist-credentials: false
       - name: Fetch reviewed release artifact
         uses: actions/download-artifact@v4
         with:
@@ -280,19 +292,35 @@ jobs:
           persist-credentials: true
           fetch-depth: 1
           path: pages
-      - name: Fail closed on concurrent Pages edits and existing tags
+      - name: Replay reviewed docs with owned-tree conflict checks
         id: publish
         env:
           TAG: ${{ needs.build.outputs.release_tag }}
           SOURCE_SHA: ${{ needs.build.outputs.source_sha }}
           BASE_SHA: ${{ needs.build.outputs.pages_base }}
+          BASE_DOCS_TREE: ${{ needs.build.outputs.pages_base_tree }}
+          REVIEWED_DOCS_TREE: ${{ needs.build.outputs.reviewed_docs_tree }}
+          ARCHIVE_SHA256: ${{ needs.build.outputs.archive_sha256 }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           test "$(tr -d '\r\n' < reviewed/tag.txt)" = "$TAG"
           test "$(tr -d '\r\n' < reviewed/source-sha.txt)" = "$SOURCE_SHA"
           test "$(tr -d '\r\n' < reviewed/base-sha.txt)" = "$BASE_SHA"
-          test "$(git -C pages rev-parse HEAD)" = "$BASE_SHA"
-          if [[ -e "pages/docs/$TAG/index.html" ]]; then
+          [[ "$ARCHIVE_SHA256" =~ ^[a-f0-9]{64}$ ]]
+          test "$(sha256sum reviewed/docs.tar.gz | cut -d ' ' -f1)" = "$ARCHIVE_SHA256"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.type)" = tag
+          tag_object="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_object" --jq .object.sha)" = "$SOURCE_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_object" --jq .verification.verified)" = true
+          test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease --jq '[.isDraft,.isPrerelease] | tostring')" = '[false,false]'
+          current="$(git -C pages rev-parse HEAD)"
+          current_tree="$(git -C pages rev-parse HEAD:docs)"
+          if [[ "$current_tree" != "$BASE_DOCS_TREE" && "$current_tree" != "$REVIEWED_DOCS_TREE" ]]; then
+            echo 'Reviewed docs subtree has changed; stop without overwriting it' >&2
+            exit 1
+          fi
+          if [[ -e "pages/docs/$TAG/index.html" && "$current_tree" != "$REVIEWED_DOCS_TREE" ]]; then
             echo 'Immutable documentation version already exists' >&2
             exit 1
           fi
@@ -312,22 +340,28 @@ jobs:
           cp -a "$RUNNER_TEMP/unpacked/docs" pages/docs
           git -C pages add -- docs
           test -z "$(git -C pages diff --cached --name-only | grep -v '^docs/' || true)"
-          git -C pages -c user.name='github-actions[bot]' \
-            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-            commit -m "docs: publish immutable $TAG and update stable alias"
-          git -C pages push origin HEAD:gh-pages
-          published_sha="$(git -C pages rev-parse HEAD)"
+          staged_tree="$(git -C pages write-tree)"
+          test "$(git -C pages rev-parse "$staged_tree:docs")" = "$REVIEWED_DOCS_TREE"
+          if ! git -C pages diff --cached --quiet; then
+            git -C pages -c user.name='github-actions[bot]' \
+              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -m "docs: stage reviewed immutable $TAG and stable alias"
+          fi
+          published_sha="$(python3 policy/scripts/web/publish_owned_paths.py --repo pages \
+            --base "$current" --reviewed "$(git -C pages rev-parse HEAD)" --path docs)"
           echo "pages_sha=$published_sha" >> "$GITHUB_OUTPUT"
       - name: Verify published gh-pages provenance and stable alias
         env:
           TAG: ${{ needs.build.outputs.release_tag }}
           SOURCE_SHA: ${{ needs.build.outputs.source_sha }}
           PAGES_SHA: ${{ steps.publish.outputs.pages_sha }}
+          REVIEWED_DOCS_TREE: ${{ needs.build.outputs.reviewed_docs_tree }}
         shell: bash
         run: |
           set -euo pipefail
           git -C pages fetch --no-tags origin gh-pages
           remote="$(git -C pages rev-parse FETCH_HEAD)"
+          test "$(git -C pages rev-parse "$remote:docs")" = "$REVIEWED_DOCS_TREE"
           # Concurrent preview updates are allowed, provided they preserve
           # the reviewed immutable tag and the stable alias.
           actual="$(git -C pages show "$remote:docs/$TAG/source-sha.txt" | tr -d '\r\n')"

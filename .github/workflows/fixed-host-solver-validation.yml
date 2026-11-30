@@ -317,6 +317,7 @@ jobs:
           gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15361967087/zip > index.zip
           gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15363931984/zip > route.zip
           gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15357115373/zip > request.zip
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15365378050/zip > witness.zip
       - name: Produce source delivery candidate and validate all four wheel installs without dependencies
         run: python3 scripts/stage_final_distribution_delivery.py "$RUNNER_TEMP/review-input" "$RUNNER_TEMP/review-output"
       - name: Preserve versioned delivery candidate

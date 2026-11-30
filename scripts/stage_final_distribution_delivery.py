@@ -23,6 +23,7 @@ PINS={
  "index":"ee2ab0c0285ce8f766d388675c010e53a93c6f1263ae4e786fca26b9f04665ad",
  "route":"cf7fb16ec5c85114008cf7f6181c050dc90da85830e28ab0fecca450a46ff9c1",
  "request":"8000d9b74b04ef987bb7db81b57dfd5059425921c4dab2d9480074c7362445d3",
+ "witness":"ec7691a71bd1fd48c8d9747bda7ca87070c16ff993cdae2c6b8f943321d3f022",
 }
 SITE="6d39272fb6975094f0e5f8d634f762c5b79e05a2becf4d457a347d498034a9b6"
 BASE="https://github.com/PhysicsQoo/QuPRS/releases/download/source-v0.18.0/"
@@ -46,7 +47,7 @@ SOURCE_NOTICE=(
 
 def encode(v):return (json.dumps(v,sort_keys=True,indent=2)+"\n").encode()
 def add(z,n,b):
-    i=zipfile.ZipInfo(n,(1980,1,1,0,0));i.compress_type=zipfile.ZIP_DEFLATED;i.external_attr=0o100644<<16;z.writestr(i,b)
+    i=zipfile.ZipInfo(n,(1980,1,1,0,0,0));i.compress_type=zipfile.ZIP_DEFLATED;i.external_attr=0o100644<<16;z.writestr(i,b)
 def record_hash(b):return "sha256="+base64.urlsafe_b64encode(hashlib.sha256(b).digest()).decode().rstrip("=")
 
 def records(entries,record):
@@ -127,6 +128,9 @@ def main():
         prep=read(z,"prepare_external_relink_sources.py")
     require(inventory["engineering_tree"]==TREE and idx["tree"]==TREE and rr["tree"]==TREE and rr["status"]=="EXTERNAL_LOCAL_CONFIGURE_PASS" and rr["source_sha256"]==SOURCE,"source route receipts")
     require(rr["source_only_notice_evidence"]["gpl2_full_text_candidates"],"GPLv2 full-text candidates absent")
+    with zipfile.ZipFile(inp/"witness.zip") as z:
+        witness=read(z,"external-modified-mpfr-witness.json");wr=json.loads(witness)
+    require(wr["status"]=="EXTERNAL_MODIFIED_MPFR_RELINK_WITNESS_PASS" and wr["tree"]==TREE and wr["source_sha256"]==SOURCE and set(wr["solver_observations"])=={"ganak","gpmc"} and all(x["marker"] and x["original_count"]==x["modified_count"] for x in wr["solver_observations"].values()) and wr["rebuilt_executables_distributed"] is False and wr["official_wheel_modified"] is False,"external runtime relink witness")
     rows={}
     with zipfile.ZipFile(inp/"binding.zip") as z:
         for filename,r in sorted(request["wheels"].items()):
@@ -172,16 +176,16 @@ def main():
       "Browser sources are supplied in the versioned Playground, including core workspace and lock-source supplement. "
       "The shared native archive is also the base for reconstructing the Browser core vendor directory.\n\n"
       "## Engineering evidence scope\n\n"
-      "The supplied local source reconstruction and configure-only check succeeded with current runner development libraries. "
+      "The supplied local source reconstruction and configure check succeeded. A Linux x64 test-only modified MPFR 4.2.1 witness with FLINT 3.2.0-rc1 rebuilt Ganak and GPMC, observed the runtime marker and matched the original WMC outputs. See external-modified-mpfr-witness.json. "
       "This is not a claim of historical byte-for-byte reproduction or an all-platform modified-library runtime test. "
       "The source and guide URLs are proposed immutable release locations; this candidate is not authorization to publish.\n"
     ).encode()
     side=out/GUIDE_NAME
     with zipfile.ZipFile(side,"w") as z:
         for n,b in sorted({"SOURCE_DELIVERY.md":guide,"RELINK.md":guide,"source-relink-index.json":index,
-          "external-relink-route.json":route,"prepare_external_relink_sources.py":prep}.items()):add(z,n,b)
+          "external-relink-route.json":route,"external-modified-mpfr-witness.json":witness,"prepare_external_relink_sources.py":prep}.items()):add(z,n,b)
     delivery={"source_url":SOURCE_URL,"source_sha256":SOURCE,"guide_url":GUIDE_URL,"guide_sha256":file_sha(side),
-      "public_source_verified":False}
+      "public_source_verified":False,"external_relink_witness_sha256":sha(witness)}
     inventory["delivery"]=delivery
     for row in rows.values():
         p=row["platform"];require(inventory["distributions"]["python_wheels"][p]["sha256"]==row["original_sha256"],"inventory original wheel")

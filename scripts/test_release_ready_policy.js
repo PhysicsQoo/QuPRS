@@ -597,3 +597,6 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
   const fast=fs.readFileSync('.github/workflows/dev-fast.yml','utf8');
   assert.ok(fast.includes('python3 scripts/test_install_linux_deps.py'));
 }
+
+// Historical relink delta is tested by the existing release policy owner.
+require("node:child_process").execFileSync("python3", ["scripts/test_release_relink_delta.py"], {stdio:"inherit"});

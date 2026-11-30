@@ -554,3 +554,28 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
   assert.match(offline,/\.diagnostics\/cost_model_lofo\/validate\.py/);
   assert.doesNotMatch(offline,/rust-toolchain|maturin|cargo test/);
 }
+
+
+// Historical research branches no longer exist. Retain the scientific
+// manual entrypoints and the live cross-backend PR gate, not dead pushes.
+{
+  for (const name of [
+    'fixed-host-solver-validation', 'wmc-interval-reference',
+    'solver-cross-backend-conformance', 'paper-python-fidelity'
+  ]) {
+    const source = fs.readFileSync('.github/workflows/'+name+'.yml', 'utf8');
+    assert.match(source, /^  workflow_dispatch:/m, 'missing research replay '+name);
+    assert.doesNotMatch(source, /^  push:/m, 'retired branch trigger returned '+name);
+    if (name === 'solver-cross-backend-conformance') {
+      assert.match(source, /^  pull_request:\n    branches: \[dev\]/m);
+    } else {
+      assert.doesNotMatch(source, /^  pull_request:/m);
+    }
+  }
+  const fixed = fs.readFileSync('.github/workflows/fixed-host-solver-validation.yml','utf8');
+  assert.match(fixed, /if: inputs\.mode == 'hosted'/);
+  assert.match(fixed, /inputs\.mode == 'fixed-host'/);
+  const browser = fs.readFileSync('.github/workflows/browser-workbench.yml','utf8');
+  assert.equal((browser.match(/apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update -qq -o APT::Update::Error-Mode=any/g)||[]).length, 2);
+  assert.equal((browser.match(/apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y libgmp-dev libmpfr-dev zlib1g-dev/g)||[]).length, 2);
+}

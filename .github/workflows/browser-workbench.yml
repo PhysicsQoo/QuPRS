@@ -99,8 +99,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y libgmp-dev libmpfr-dev zlib1g-dev
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update -qq -o APT::Update::Error-Mode=any
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y libgmp-dev libmpfr-dev zlib1g-dev
           bash scripts/web/build-counter.sh
       - uses: actions/upload-artifact@v4
         with:
@@ -158,8 +158,8 @@ jobs:
           QUPRS_GPMC_PATH: ${{ runner.temp }}/counter/native-gpmc
         run: |
           set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y libgmp-dev libmpfr-dev zlib1g-dev
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update -qq -o APT::Update::Error-Mode=any
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y libgmp-dev libmpfr-dev zlib1g-dev
           gh release download release/v2.8.0 --repo meelgroup/ganak --pattern ganak-v2.8.0-linux-amd64.tar.gz --dir "$RUNNER_TEMP/ganak-test"
           python3 scripts/web/install-test-ganak.py "$RUNNER_TEMP/ganak-test/ganak-v2.8.0-linux-amd64.tar.gz" "$RUNNER_TEMP/ganak-test/ganak"
           export QUPRS_GANAK_PATH="$RUNNER_TEMP/ganak-test/ganak"

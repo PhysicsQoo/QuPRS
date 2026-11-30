@@ -3,6 +3,11 @@
   "stable": "v0.17.3",
   "versions": [
     {
+      "asset_sha256": "acb6923fe36b5196471652c5dd58e0b594b3374c64f5421d6e9f63727e72d081",
+      "source_sha": "c40c70ac0f0f5614891adc299dd4b7d1e6884e59",
+      "version": "v0.18.0"
+    },
+    {
       "asset_sha256": "fc13bab89f8b36a144655842368877445995c0f1034171dd2bd01d456d09c6a2",
       "source_sha": "b398f07d6845efc23540549ccbfec717c27b1722",
       "version": "v0.17.3"

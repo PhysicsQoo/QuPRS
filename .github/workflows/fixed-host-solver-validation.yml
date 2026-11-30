@@ -13,6 +13,7 @@ on:
       - 'scripts/collect_external_source_candidate.py'
       - 'scripts/audit_external_binary_source.py'
       - 'scripts/consolidate_external_source_evidence.py'
+      - 'scripts/audit_macos_bottle_identity.py'
   workflow_dispatch:
     inputs:
       mode:
@@ -270,9 +271,9 @@ jobs:
 
   external-source-candidate:
     if: github.event_name == 'push' && github.ref_name == 'experiment/v018-external-source'
-    name: Consolidate historical recipe and notice candidates (no compilation)
+    name: Match sealed macOS dynamic libraries to historical bottles
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 15
     permissions:
       contents: read
       actions: read
@@ -280,28 +281,28 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Download exact previous source and audit evidence
+      - name: Download exact sealed macOS wheel inputs
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/source-audit-input"
-          cd "$RUNNER_TEMP/source-audit-input"
+          mkdir -p "$RUNNER_TEMP/bottle-input"
+          cd "$RUNNER_TEMP/bottle-input"
           fetch() {
             gh api "/repos/PhysicsQoo/QuPRS/actions/artifacts/$1/zip" > "$3.zip"
             echo "$2  $3.zip" | sha256sum -c -
             unzip -q "$3.zip" -d "$3"
           }
-          fetch 15341209642 96b2d629cc410b79cc5b7822e42ec6f70c301c0e8e591d077d9d6558e90ee34a external
-          fetch 15342990216 c5bab3a4c9c1c9d5a77f6748e077fa9cde5763fa81da7d7d98554d7745b273b9 prior
-      - name: Verify existing hashes and collect candidate notices and historical formulas
-        run: python scripts/consolidate_external_source_evidence.py "$RUNNER_TEMP/source-audit-input" "$RUNNER_TEMP/source-audit-evidence"
-      - name: Preserve candidate evidence (not redistribution approval)
+          fetch 15339883652 1d12018651915b3d89d81b62df4a634f9544f48e7e52b397b002f982e1a73c2e intel
+          fetch 15339723120 b9c5a92a5103e678d463bc7a8cc95be5780dc2e32c9e85c51fcd882a0871e782 arm64
+      - name: Compare historical bottle content without executing or compiling
+        run: python scripts/audit_macos_bottle_identity.py "$RUNNER_TEMP/bottle-input" "$RUNNER_TEMP/bottle-evidence"
+      - name: Preserve matched and unmatched evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: quprs-external-source-consolidation-candidate
-          path: ${{ runner.temp }}/source-audit-evidence/
-          if-no-files-found: error
+          name: quprs-macos-bottle-identity
+          path: ${{ runner.temp }}/bottle-evidence/
+          if-no-files-found: warn
           retention-days: 90

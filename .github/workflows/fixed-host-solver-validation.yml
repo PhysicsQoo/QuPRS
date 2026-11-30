@@ -28,6 +28,7 @@ on:
       - 'scripts/review_existing_source_delivery.py'
       - 'scripts/review_unified_distribution.py'
       - 'scripts/review_browser_public_delivery.py'
+      - 'scripts/index_v018_source_delivery.py'
   workflow_dispatch:
     inputs:
       mode:
@@ -295,7 +296,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Fetch only admitted Browser and common inventory artifacts
+      - name: Read only existing source and review receipts
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -303,16 +304,16 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/review-input" "$RUNNER_TEMP/review-output"
           cd "$RUNNER_TEMP/review-input"
-          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15355691145/zip > browser.zip
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15355220368/zip > source.zip
           gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15360809265/zip > inventory.zip
-          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15362195417/zip > prior-delivery.zip
-      - name: Read back public Playground source and license assets without credentials
-        run: python3 scripts/review_browser_public_delivery.py "$RUNNER_TEMP/review-input" "$RUNNER_TEMP/review-output"
-      - name: Preserve delivery receipt
-        if: always()
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15362365127/zip > browser-public.zip
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15354568205/zip > relink.zip
+      - name: Map exact source delivery and relink evidence
+        run: python3 scripts/index_v018_source_delivery.py "$RUNNER_TEMP/review-input" "$RUNNER_TEMP/review-output"
+      - name: Preserve index and guide
         uses: actions/upload-artifact@v4
         with:
-          name: quprs-v018-browser-public-delivery
+          name: quprs-v018-source-relink-index
           path: ${{ runner.temp }}/review-output/
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 90

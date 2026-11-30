@@ -295,9 +295,9 @@ jobs:
 
   external-source-candidate:
     if: github.event_name == 'push' && github.ref_name == 'experiment/v018-external-source'
-    name: Add pinned browser runtime notices without builds
+    name: Replay exact final delivery and stable site staging without publication
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 10
     permissions:
       contents: read
       actions: read
@@ -305,16 +305,30 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Verify and augment exact delivery
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - uses: actions/checkout@v4
+        with:
+          ref: 0c7d8ca6d51ed357ce74ab797485a570d18960a9
+          path: publisher
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check release policy, shell syntax, Actions and Pages staging tests
+        working-directory: publisher
         run: |
           set -euo pipefail
-          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15363914021/zip > "$RUNNER_TEMP/prior.zip"
-          python scripts/augment_browser_emscripten_notices.py "$RUNNER_TEMP/prior.zip" "$RUNNER_TEMP/review-output"
-      - uses: actions/upload-artifact@v4
+          node scripts/test_release_ready_policy.js
+          bash -n scripts/web/publish-stable-pages.sh
+          python3 scripts/web/test-stage-versioned-pages.py
+          python3 scripts/web/test-pages-deployment-status.py
+          go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.7 -shellcheck= -pyflakes= .github/workflows/python-publish.yml .github/workflows/website-publish.yml
+      - name: Replay exact old and final artifacts and local stable snapshot
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/replay_final_delivery_publisher.py publisher "$RUNNER_TEMP/review-output"
+      - name: Preserve unsigned review request and replay receipt only
+        if: always()
+        uses: actions/upload-artifact@v4
         with:
-          name: quprs-v018-final-delivery-runtime-notices
+          name: quprs-v018-final-publisher-replay
           path: ${{ runner.temp }}/review-output/
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 90

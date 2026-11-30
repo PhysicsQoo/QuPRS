@@ -65,7 +65,11 @@ class StableDocumentationAutomationTests(unittest.TestCase):
             return (
                 "github.event.workflow_run.conclusion == 'success'" in s
                 and 'test "$tag_type" = tag' in s
-                and ".verification.verified" in s
+                and "--jq '.verification.verified' | grep -qx true" in s.split("\n  publish:\n", 1)[0]
+                and '--jq .verification.verified)" = true' in s.split("\n  publish:\n", 1)[1]
+                and 'test "$(sha256sum reviewed/docs.tar.gz | cut -d \' \' -f1)" = "$ARCHIVE_SHA256"' in s
+                and 'test "$(git -C pages rev-parse "$staged_tree:docs")" = "$REVIEWED_DOCS_TREE"' in s
+                and '--path docs)' in s
                 and 'test "$existing_sha" = "$tag_sha"' in s
                 and "needs: [admission, build]" in s
                 and "(github.event_name != 'workflow_dispatch' || inputs.publish == true)" in s
@@ -75,6 +79,10 @@ class StableDocumentationAutomationTests(unittest.TestCase):
             ("github.event.workflow_run.conclusion == 'success'", "true"),
             ('test "$tag_type" = tag', 'echo unverified-tag'),
             ('.verification.verified', '.message'),
+            ('--jq .verification.verified)', '--jq .message)'),
+            ('= "$ARCHIVE_SHA256"', '= "$SOURCE_SHA"'),
+            ('"$staged_tree:docs"', '"HEAD:docs"'),
+            ('--path docs)', '--path playground)'),
             ('test "$existing_sha" = "$tag_sha"', 'echo ignore-existing-source'),
             ("needs: [admission, build]", "needs: build"),
             ("(github.event_name != 'workflow_dispatch' || inputs.publish == true)", "true"),

@@ -17,6 +17,7 @@ on:
       - 'scripts/collect_historical_ubuntu_sources.py'
       - 'scripts/audit_linux_static_witness.py'
       - 'scripts/audit_linux_arm64_static_witness.py'
+      - 'scripts/audit_macos_static_witness.py'
   workflow_dispatch:
     inputs:
       mode:
@@ -274,7 +275,7 @@ jobs:
 
   external-source-candidate:
     if: github.event_name == 'push' && github.ref_name == 'experiment/v018-external-source'
-    name: Compare ARM64 static archive and summarize both architectures
+    name: Compare macOS static bottle witnesses and preserve notices
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -284,9 +285,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Install ELF inspection dependency
-        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends python3-pyelftools
-      - name: Download fixed evidence inputs
+      - name: Download exact sealed macOS wheels and dynamic receipt
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -299,16 +298,16 @@ jobs:
             echo "$2  $3.zip" | sha256sum -c -
             unzip -q "$3.zip" -d "$3"
           }
-          fetch 15346130244 26f997c1a20cdd2900a49f1e135cdd167c522a8dfd9b170e2f57598b4044eb99 ubuntu
-          fetch 15339413536 c40ac6cb95fc0ba3591653f585881b6abb05b1b7f6bea2efaff5129faaae4877 wheel
-          fetch 15346495154 c414af7f75fa47d42d5e6040beeb3200d859edbe8361b0141c7577f5befc278e x64
-      - name: Compare ARM64 function bytes and read x64 witness differences
-        run: /usr/bin/python3 scripts/audit_linux_arm64_static_witness.py "$RUNNER_TEMP/static-input" "$RUNNER_TEMP/static-evidence"
+          fetch 15339883652 1d12018651915b3d89d81b62df4a634f9544f48e7e52b397b002f982e1a73c2e intel
+          fetch 15339723120 b9c5a92a5103e678d463bc7a8cc95be5780dc2e32c9e85c51fcd882a0871e782 arm64
+          fetch 15344384200 1f60663de0027239bd4e28aea58f0800ee3c7b123c9d1c7f2cd8b90566833fea prior
+      - name: Inspect static archives and collect original bottle notices
+        run: python scripts/audit_macos_static_witness.py "$RUNNER_TEMP/static-input" "$RUNNER_TEMP/static-evidence"
       - name: Preserve witness candidates
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: quprs-linux-arm64-static-witness
+          name: quprs-macos-static-witness
           path: ${{ runner.temp }}/static-evidence/
           if-no-files-found: warn
           retention-days: 90

@@ -273,6 +273,7 @@ jobs:
     permissions:
       contents: write
       actions: read
+      pages: write
     steps:
       - name: Check out trusted publication policy
         uses: actions/checkout@v5
@@ -384,42 +385,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # The built-in dynamic Pages workflow can remain queued for several
-          # minutes after the branch push. A published git tree is not proof of
-          # a public Pages deployment.
-          deadline=$((SECONDS + 900))
-          while ((SECONDS < deadline)); do
-            runs="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?branch=gh-pages&per_page=100")"
-            status="$(jq -r --arg sha "$PAGES_SHA" '
-              [.workflow_runs[] |
-                select(.name == "pages build and deployment"
-                  and .head_branch == "gh-pages" and .head_sha == $sha)]
-              | sort_by(.created_at) | last
-              | if . == null then "pending"
-                elif .status != "completed" then .status
-                elif .conclusion == "success" then "success"
-                else "failed:" + (.conclusion // "unknown") end
-            ' <<< "$runs")"
-            case "$status" in
-              success)
-                echo "GitHub Pages deployment succeeded for $PAGES_SHA"
-                break
-                ;;
-              failed:*)
-                echo "::error::GitHub Pages deployment of $PAGES_SHA finished $status"
-                exit 1
-                ;;
-              *)
-                echo "Pages deployment pending for $PAGES_SHA: $status"
-                ;;
-            esac
-            sleep 20
-          done
-          if [[ "$status" != success ]]; then
-            echo "::error::No successful Pages deployment for $PAGES_SHA within 15 minutes"
-            exit 1
-          fi
-          echo "Pages deployment for $PAGES_SHA: success" >> "$GITHUB_STEP_SUMMARY"
+          deployed="$(python3 policy/scripts/web/pages-deployment-status.py --sha "$PAGES_SHA" \
+            --repo pages --path docs --repository "$GITHUB_REPOSITORY")"
+          echo "Pages deployment for reviewed docs tree: $deployed" >> "$GITHUB_STEP_SUMMARY"
       - name: Verify public release tag and stable alias
         env:
           TAG: ${{ needs.build.outputs.release_tag }}

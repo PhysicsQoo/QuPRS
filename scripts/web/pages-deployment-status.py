@@ -10,6 +10,9 @@ import argparse
 import json
 import re
 import sys
+import subprocess
+import time
+from pathlib import Path
 
 
 def deployment_status(payload: dict, sha: str) -> str:
@@ -45,14 +48,77 @@ def deployment_status(payload: dict, sha: str) -> str:
     raise ValueError("Unexpected completed Pages run conclusion")
 
 
+def wait_for_deployment(sha, tree_at, latest_head, get_runs, request_build,
+                        *, clock=time.monotonic, sleep=time.sleep,
+                        timeout=900, fallback_delay=75):
+    """Confirm a deployed revision with exactly the reviewed owned subtree."""
+    expected = tree_at(sha)
+    deadline = clock() + timeout
+    fallback_after = clock() + fallback_delay
+    fallback_requested = False
+    while clock() < deadline:
+        latest = latest_head()
+        if tree_at(latest) != expected:
+            raise RuntimeError("Owned Pages tree changed during deployment")
+        # A sibling publication may supersede the original deployment SHA.
+        # Never accept it unless the complete owned tree is unchanged.
+        sha = latest
+        try:
+            payload = get_runs()
+        except subprocess.CalledProcessError:
+            sleep(10)
+            continue
+        status = deployment_status(payload, sha)
+        print(f"Pages deployment for {sha}: {status}", file=sys.stderr)
+        if status == "success":
+            # Check that ownership still holds immediately before returning.
+            if tree_at(latest_head()) != expected:
+                raise RuntimeError("Owned Pages tree changed after deployment")
+            return sha
+        if status == "failed":
+            raise RuntimeError(f"Pages deployment failed for {sha}")
+        if status in {"absent", "cancelled"} and not fallback_requested and clock() >= fallback_after:
+            request_build()
+            fallback_requested = True
+        sleep(10)
+    raise RuntimeError("Pages deployment deadline exceeded")
+
+
+def wait_cli(args):
+    if not args.repo or not args.path or not args.repository:
+        raise ValueError("Wait mode requires repo, path and repository")
+    def git(*parts):
+        return subprocess.check_output(["git", "-C", str(args.repo), *parts], text=True).strip()
+    def latest():
+        git("fetch", "--no-tags", "origin", "refs/heads/gh-pages")
+        return git("rev-parse", "FETCH_HEAD")
+    def tree_at(sha):
+        return git("rev-parse", f"{sha}:{args.path}")
+    def runs():
+        return json.loads(subprocess.check_output([
+            "gh", "api", f"repos/{args.repository}/actions/runs?branch=gh-pages&per_page=100"
+        ], text=True))
+    def request():
+        subprocess.run(["gh", "api", "--method", "POST",
+                        f"repos/{args.repository}/pages/builds"],
+                       check=True, stdout=subprocess.DEVNULL)
+    print(wait_for_deployment(args.sha, tree_at, latest, runs, request))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--sha", required=True)
+    parser.add_argument("--repo", type=Path)
+    parser.add_argument("--path", choices=["docs", "playground"])
+    parser.add_argument("--repository")
     arguments = parser.parse_args()
     try:
-        payload = json.load(sys.stdin)
-        print(deployment_status(payload, arguments.sha))
-    except (ValueError, TypeError, json.JSONDecodeError) as exc:
+        if arguments.repo or arguments.path or arguments.repository:
+            wait_cli(arguments)
+        else:
+            payload = json.load(sys.stdin)
+            print(deployment_status(payload, arguments.sha))
+    except (ValueError, TypeError, RuntimeError, subprocess.CalledProcessError) as exc:
         print(f"Invalid Pages Actions response: {exc}", file=sys.stderr)
         raise SystemExit(2) from exc
 

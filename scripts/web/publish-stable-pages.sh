@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Publish an immutable snapshot first, then the stable alias. Signed release
 # provenance and exact-source WASM/Chromium qualification are mandatory upstream.
-set -Eeuo pipefail
+set -euo pipefail
+shopt -s inherit_errexit
 publisher="$(realpath "$(dirname "${BASH_SOURCE[0]}")/publish_owned_paths.py")"
+deployment_policy="$(dirname "$publisher")/pages-deployment-status.py"
 [[ "$#" == 4 || "$#" == 5 ]]
 artifact_mode=false
 if [[ "$#" == 5 ]]; then artifact_mode=true; fi
@@ -57,59 +59,8 @@ commit_push() {
 # This avoids racing the built-in deployment and tolerates duplicate cancelled
 # runs as long as an exact-SHA success is eventually recorded.
 wait_for_pages() {
-  local target_sha="$1" deadline fallback_after status last_status="" runs remote target_tree
-  target_tree="$(git -C "$pages" rev-parse "$target_sha:playground")"
-  local fallback_requested=false
-  deadline=$((SECONDS + 900))
-  fallback_after=$((SECONDS + 75))
-  while (( SECONDS < deadline )); do
-    if runs="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?branch=gh-pages&per_page=100")"; then
-      if ! status="$(printf '%s' "$runs" |
-          python3 source/scripts/web/pages-deployment-status.py --sha "$target_sha")"; then
-        echo "::error::Malformed Pages Actions evidence for source $target_sha" >&2
-        return 1
-      fi
-      if [[ "$status" != "$last_status" ]]; then
-        echo "Pages deployment for $target_sha: $status"
-        last_status="$status"
-      fi
-      case "$status" in
-        success) return 0 ;;
-        failed)
-          echo "::error::Pages deployment for $target_sha failed; inspect exact-SHA Actions runs" >&2
-          return 1
-          ;;
-        absent|cancelled)
-          git -C "$pages" fetch --no-tags origin gh-pages
-          remote="$(git -C "$pages" rev-parse FETCH_HEAD)"
-          test "$(git -C "$pages" rev-parse "$remote:playground")" = "$target_tree"
-          if [[ "$remote" != "$target_sha" ]]; then
-            target_sha="$remote"
-            last_status=""
-            continue
-          fi
-          if [[ "$fallback_requested" == false ]] && (( SECONDS >= fallback_after )); then
-            echo "::notice::No usable Pages deployment for $target_sha after 75s; requesting one legacy build"
-            if ! gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds" >/dev/null; then
-              echo "::error::Legacy Pages fallback build request failed for $target_sha" >&2
-              return 1
-            fi
-            fallback_requested=true
-          fi
-          ;;
-        active) ;;
-        *)
-          echo "::error::Unknown Pages deployment state: $status" >&2
-          return 1
-          ;;
-      esac
-    else
-      echo "::warning::Pages Actions API unavailable for $target_sha; retrying"
-    fi
-    sleep 10
-  done
-  echo "::error::Timed out waiting for successful Pages deployment of $target_sha; last=$last_status fallback_requested=$fallback_requested" >&2
-  return 1
+  python3 "$deployment_policy" --sha "$1" --repo "$pages" --path playground \
+    --repository "$GITHUB_REPOSITORY"
 }
 
 check_live() {
@@ -155,17 +106,16 @@ fi
 promoted=false
 
 rollback() {
-  local failure=$?
-  trap - ERR
-  if [[ "$promoted" == true ]]; then
+  local failure="$1"
+  trap - EXIT
+  if [[ "$failure" != 0 && "$promoted" == true ]]; then
     # Replay the inverse transition only while the owned tree is exactly the
     # reviewed promotion (or already rolled back). Preserve sibling updates.
     local remote
     if [[ -n "$promotion_reviewed" && "$promotion_reviewed" != "$before_alias" ]] &&
        remote="$(python3 "$publisher" --repo "$pages" --base "$promotion_reviewed" \
          --reviewed "$before_alias" --path playground)"; then
-      git -C "$pages" reset --hard "$remote"
-      if wait_for_pages "$remote"; then
+      if git -C "$pages" reset --hard "$remote" && wait_for_pages "$remote"; then
         echo "Rollback tree deployed: $remote" >> "$GITHUB_STEP_SUMMARY"
       else
         echo "::error::Rollback tree pushed but deployment was not confirmed" >&2
@@ -179,7 +129,7 @@ rollback() {
   fi
   exit "$failure"
 }
-trap rollback ERR
+trap 'rollback "$?"' EXIT
 
 python3 source/scripts/web/stage-versioned-pages.py promote \
   "$site" "$pages" --tag "$tag" --sha "$source_sha"
@@ -223,5 +173,5 @@ import json,sys
 print(json.load(open(sys.argv[1]))['version'])
 PY
 )" = "$current"
-trap - ERR
+trap - EXIT
 echo "Immutable Playground $tag and stable alias $current verified." >> "$GITHUB_STEP_SUMMARY"

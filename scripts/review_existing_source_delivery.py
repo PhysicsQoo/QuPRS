@@ -55,7 +55,15 @@ def main():
         require(file_sha(path)==SOURCE and m["tree"]==TREE and m["distribution_authorized"] is False,"source identity")
         with tarfile.open(path,"r:gz") as t:
             require(json.loads(t.extractfile("source-only-manifest.json").read())==m,"inner manifest mismatch")
-            require(len(t.getmembers())==len(m["sources"])+1,"source inventory")
+            members=t.getmembers()
+            names=[n.name for n in members]
+            require(len(names)==len(set(names)) and set(names)==set(m["sources"])|{"source-only-manifest.json"},"source inventory")
+            for n in members:
+                require(n.isfile() and not PurePosixPath(n.name).is_absolute() and ".." not in PurePosixPath(n.name).parts,"unsafe source member")
+                if n.name in m["sources"]:
+                    with t.extractfile(n) as stream:
+                        require(hashlib.file_digest(stream,"sha256").hexdigest()==m["sources"][n.name],"source member digest "+n.name)
+            print("SOURCE_MEMBER_DIGESTS_PASS",len(m["sources"]),flush=True)
             er=json.load(t.extractfile("provenance/external-receipt.json"))
             source_notices={p.split("/")[-1] for p,h in m["sources"].items() if p.startswith("notices/") and p.split("/")[-1]==h}
             roots=[]
@@ -78,10 +86,15 @@ def main():
                             continue
                         if f.isfile():
                             recipes[n]=sha(sub.extractfile(f).read())
-                    nested=[n.name[len(root):] for n in sub.getmembers() if n.isfile() and n.name.startswith(root) and PurePosixPath(n.name).name.upper().startswith(("LICENSE","COPYING","COPYRIGHT","NOTICE")) and n.name!=root+expected]
+                    nested=[]
+                    for n in sub.getmembers():
+                        if n.isfile() and n.name.startswith(root) and PurePosixPath(n.name).name.upper().startswith(("LICENSE","COPYING","COPYRIGHT","NOTICE")) and n.name!=root+expected:
+                            digest=sha(sub.extractfile(n).read())
+                            nested.append({"path":n.name[len(root):],"sha256":digest,"in_source_notice_payload":digest in source_notices})
+                    nested.sort(key=lambda n:n["path"])
                 roots.append({"repository":repo,"revision":row["revision"],"archive":member,"archive_sha256":row["sha256"],
                               "root_license":expected,"git_blob":blob,"license_sha256":sha(license_data),"exact_notice_in_source_bundle":sha(license_data) in source_notices,
-                              "build_recipes":recipes,"additional_notice_paths":nested})
+                              "build_recipes":recipes,"additional_notices":nested})
             require(len(roots)==len(ROOT_LICENSES)==9 and {r["repository"] for r in roots}==set(ROOT_LICENSES),"root source set")
             # Preserve explicit source recipe paths; no inference of actual link/rebuild success.
             system_inputs=sorted(p for p in m["sources"] if p.startswith(("ubuntu/","homebrew/")) or p.startswith("external/") and not any(p==r["archive"] for r in roots))
@@ -102,18 +115,24 @@ def main():
                     require(len(declared)==len(set(declared)),"duplicate license declarations")
                     hashes={sha(whl.read(prefix+n)) for n in declared}
                     wheels[platform]={"sha256":sha(data),"declared_license_count":len(declared),
-                                      "exact_root_license_coverage":{r["repository"]:r["license_sha256"] in hashes for r in roots}}
+                                      "exact_root_license_coverage":{r["repository"]:r["license_sha256"] in hashes for r in roots},
+                                      "nested_notice_coverage":[{"repository":r["repository"],"path":n["path"],"sha256":n["sha256"],"declared_exact_match":n["sha256"] in hashes} for r in roots for n in r["additional_notices"]]}
             require(set(wheels)==PLATFORMS,"wheel platform set")
         missing=[{"platform":p,"repository":repo} for p,row in wheels.items() for repo,ok in row["exact_root_license_coverage"].items() if not ok]
+        nested_missing=[{"platform":p,**n} for p,row in wheels.items() for n in row["nested_notice_coverage"] if not n["declared_exact_match"]]
+        nested_count=sum(len(r["additional_notices"]) for r in roots)
         receipt={"status":"SOURCE_DELIVERY_REVIEW_ONLY","tree":TREE,"source_sha256":SOURCE,
                  "root_sources":roots,"system_source_inputs":system_inputs,"wheels":wheels,
-                 "missing_exact_root_notice_matches":missing,"distribution_authorized":False,"publication_authorized":False,
+                 "missing_exact_root_notice_matches":missing,"nested_notice_candidates":nested_count,"missing_exact_nested_notice_candidates":nested_missing,"source_members_verified":len(m["sources"]),"distribution_authorized":False,"publication_authorized":False,
                  "third_party_executables_modified":False,"third_party_rebuilds":0,
                  "remaining":["review applicable nested source notices and actual linked components",
                   "confirm complete corresponding source and usable relink route for external static dependencies; root license matches alone do not prove this",
                   "owner-approved durable public source delivery and anonymous SHA256 readback"]}
         (out/"source-delivery-review.json").write_text(json.dumps(receipt,sort_keys=True,indent=2)+"\n")
         print("SOURCE_DELIVERY_REVIEW_ONLY","root_sources",len(roots),"root_notice_matches",36-len(missing),"missing",len(missing),"system_inputs",len(system_inputs),flush=True)
+        print("NESTED_NOTICE_CANDIDATES",nested_count,"platform_matches",4*nested_count-len(nested_missing),"unmatched_candidates",len(nested_missing),flush=True)
+        for item in nested_missing:
+            print("NESTED_NOTICE_REVIEW",item["platform"],item["repository"],item["path"],item["sha256"],flush=True)
         for item in missing:
             print("MISSING_EXACT_ROOT_NOTICE",item["platform"],item["repository"],flush=True)
         for row in roots:

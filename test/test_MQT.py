@@ -4,6 +4,7 @@ from decimal import Decimal
 from fractions import Fraction
 
 import pytest
+from benchmarks.codspeed.solver_inclusive_scope import enabled, record_verification
 
 from QuPRS import check_equivalence
 from _benchmark_cases import MQT_CASES
@@ -51,6 +52,7 @@ def test_all_benchmarks(benchmark, file_name, strategy, tool_name, switch, backe
         switch=switch,
         backend=backend,
     )
+    record_verification(record_property, result, tool_name)
     # The proven source-distance bound is within the configured tolerance:
     # an ordinary equivalence PASS with separately auditable provenance.
     if file_name == "graphstate_nativegates_ibm_qiskit_opt0_16.qasm":
@@ -146,3 +148,8 @@ def test_all_benchmarks(benchmark, file_name, strategy, tool_name, switch, backe
         result, benchmark=benchmark, file_name=file_name, tool_name=tool_name,
         backend=backend,
     )
+
+# Separate measurement identity; historical node IDs remain available.
+if enabled():
+    test_all_benchmarks_solver_inclusive_v1 = test_all_benchmarks
+    del test_all_benchmarks

@@ -62,8 +62,19 @@ def load_provenance(folder, family, *, expected_sha, mode=None, count=1):
     return matches
 
 
-def validate_simulation(folder, sha):
+from benchmarks.codspeed.solver_inclusive_scope import SUITE_ID as SOLVER_INCLUSIVE_SUITE, canonical_uri
+
+
+def validate_simulation(folder, sha, *, require_solver_inclusive=False):
     entries = load_provenance(folder, "simulation-shard", expected_sha=sha, count=5)
+    scopes = {normalize_manifest(entry)["suite_id"] for entry in entries}
+    if len(scopes) != 1:
+        raise ValueError("mixed Simulation measurement scopes")
+    inclusive = scopes == {SOLVER_INCLUSIVE_SUITE}
+    if require_solver_inclusive and not inclusive:
+        raise ValueError("required solver-inclusive Simulation scope absent")
+    if inclusive and any(entry.get("simulation_track_subprocess") is not True for entry in entries):
+        raise ValueError("solver-inclusive tracking contract missing")
     found = set()
     measurements = {}
     for entry in entries:
@@ -80,6 +91,20 @@ def validate_simulation(folder, sha):
         decoded = json.loads(payload)
         if not isinstance(decoded.get("benchmarks"), list):
             raise ValueError(f"shard {idx}: missing original instrument benchmarks")
+        if inclusive:
+            metadata = decoded.get("quprs_verification")
+            expected = {r.get("uri") for r in decoded["benchmarks"]}
+            if not isinstance(metadata, dict) or set(metadata) != expected:
+                raise ValueError("missing per-case solver invocation receipts")
+            for uri, row in metadata.items():
+                if type(row.get("quprs_solver_invoked")) is not bool:
+                    raise ValueError(f"{uri}: missing solver invocation classification")
+                if row.get("quprs_requested_solver") not in {"none", "gpmc", "ganak"}:
+                    raise ValueError(f"{uri}: invalid solver identity")
+                if row["quprs_solver_invoked"] and row["quprs_requested_solver"] == "none":
+                    raise ValueError(f"{uri}: untracked solver identity")
+                if row.get("quprs_verdict") not in {"equivalent", "equivalent*", "not_equivalent"}:
+                    raise ValueError(f"{uri}: no decisive verification result")
         for result in decoded["benchmarks"]:
             uri = result.get("uri")
             if not isinstance(uri, str) or not uri.startswith((
@@ -91,9 +116,10 @@ def validate_simulation(folder, sha):
             measurements[uri] = result
     if found != set(range(5)):
         raise ValueError(f"incomplete canonical five-shard suite: {found}")
-    legacy = [uri for uri in measurements if uri.startswith(
+    canonical = [canonical_uri(uri) for uri in measurements] if inclusive else list(measurements)
+    legacy = [uri for uri in canonical if uri.startswith(
         ("test/test_Feynman.py::", "test/test_MQT.py::"))]
-    addon = [uri for uri in measurements if uri.startswith(QASM261_PREFIX)]
+    addon = [uri for uri in canonical if uri.startswith(QASM261_PREFIX)]
     digest = lambda rows: hashlib.sha256(
         "\n".join(sorted(rows)).encode("utf-8")
     ).hexdigest()
@@ -253,7 +279,7 @@ def cross_rows(simulation, walltime):
             "walltime_delta_percent": row["change_percent"],
             "verdict_base": row["verdict_base"], "verdict_head": row["verdict_head"],
             "comparable_verdict": row["performance_comparable"],
-            "scope_note": "Simulation host CPU excludes subprocess; WallTime includes process startup and Solver",
+            "scope_note": ("Simulation includes child CPU; WallTime includes process startup, wait and Solver" if "_solver_inclusive_v1[" in matching[0] else "Simulation host CPU excludes subprocess; WallTime includes process startup and Solver"),
         })
     if len(joined) != 3:
         raise ValueError("Required VQE4/QAOA7/QFT16 same-SHA evidence missing")
@@ -261,8 +287,8 @@ def cross_rows(simulation, walltime):
 
 
 def produce(folder, sha, base_sha, *, require_solver_cpu=False, require_memory=False,
-            require_cross_method=False, require_python_core=False):
-    sim = validate_simulation(folder, sha)
+            require_cross_method=False, require_python_core=False, require_solver_inclusive=False):
+    sim = validate_simulation(folder, sha, require_solver_inclusive=require_solver_inclusive)
     native = load_provenance(folder, "rust-core", expected_sha=sha, mode="simulation")[0]
     if len(native.get("expected_ids", [])) != NATIVE_CASES:
         raise ValueError("native Rust core IDs must equal its versioned manifest inventory")
@@ -287,6 +313,7 @@ def produce(folder, sha, base_sha, *, require_solver_cpu=False, require_memory=F
         "schema": "quprs-codspeed-cross-instrument-v2",
         "head_sha": sha, "base_sha": base_sha,
         "simulation_uris": sorted(sim),
+        "simulation_scope": ("verification_cpu_subprocess_included" if all("_solver_inclusive_v1[" in uri for uri in sim) else "host_cpu_model_subprocess_excluded"),
         "five_shard_canonical_count": 32,
         "qasm261_addon_count": len(sim) - 32,
         "simulation_total_count": len(sim),
@@ -324,6 +351,7 @@ def main():
     p.add_argument("--artifacts", required=True, type=Path)
     p.add_argument("--head-sha", required=True)
     p.add_argument("--base-sha", default="")
+    p.add_argument("--require-solver-inclusive", action="store_true")
     p.add_argument("--require-solver-cpu", action="store_true")
     p.add_argument("--require-memory", action="store_true")
     p.add_argument("--require-cross-method", action="store_true")
@@ -336,7 +364,8 @@ def main():
                          require_solver_cpu=a.require_solver_cpu,
                          require_memory=a.require_memory,
                          require_cross_method=a.require_cross_method,
-                         require_python_core=a.require_python_core)
+                         require_python_core=a.require_python_core,
+                         require_solver_inclusive=a.require_solver_inclusive)
     except (ValueError, KeyError, TypeError, OSError) as exc:
         print(f"CODEXPERIMENT_AUDIT_FAILED: {exc}", file=sys.stderr)
         return 1

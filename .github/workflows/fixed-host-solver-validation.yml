@@ -305,6 +305,7 @@ jobs:
           cd "$RUNNER_TEMP/review-input"
           gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15355691145/zip > browser.zip
           gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15360809265/zip > inventory.zip
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15362195417/zip > prior-delivery.zip
       - name: Read back public Playground source and license assets without credentials
         run: python3 scripts/review_browser_public_delivery.py "$RUNNER_TEMP/review-input" "$RUNNER_TEMP/review-output"
       - name: Preserve delivery receipt

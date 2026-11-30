@@ -65,7 +65,7 @@ def load_provenance(folder, family, *, expected_sha, mode=None, count=1):
 from benchmarks.codspeed.solver_inclusive_scope import SUITE_ID as SOLVER_INCLUSIVE_SUITE, canonical_uri
 
 
-def validate_simulation(folder, sha, *, require_solver_inclusive=False):
+def validate_simulation(folder, sha, *, require_solver_inclusive=False, ci_costs=None):
     entries = load_provenance(folder, "simulation-shard", expected_sha=sha, count=5)
     scopes = {normalize_manifest(entry)["suite_id"] for entry in entries}
     if len(scopes) != 1:
@@ -91,6 +91,10 @@ def validate_simulation(folder, sha, *, require_solver_inclusive=False):
         decoded = json.loads(payload)
         if not isinstance(decoded.get("benchmarks"), list):
             raise ValueError(f"shard {idx}: missing original instrument benchmarks")
+        if ci_costs is not None:
+            from benchmarks.codspeed.ci_shard_plan import validate_receipt
+            ci_costs[idx] = validate_receipt(decoded.get("quprs_ci_elapsed"),
+                                             [r.get("uri") for r in decoded["benchmarks"]])
         if inclusive:
             metadata = decoded.get("quprs_verification")
             expected = {r.get("uri") for r in decoded["benchmarks"]}
@@ -312,8 +316,11 @@ def cross_rows(simulation, walltime):
 
 
 def produce(folder, sha, base_sha, *, require_solver_cpu=False, require_memory=False,
-            require_cross_method=False, require_python_core=False, require_solver_inclusive=False):
-    sim = validate_simulation(folder, sha, require_solver_inclusive=require_solver_inclusive)
+            require_cross_method=False, require_python_core=False, require_solver_inclusive=False,
+            require_ci_elapsed=False):
+    ci_costs = {} if require_ci_elapsed else None
+    sim = validate_simulation(folder, sha, require_solver_inclusive=require_solver_inclusive,
+                              ci_costs=ci_costs)
     native = load_provenance(folder, "rust-core", expected_sha=sha, mode="simulation")[0]
     if len(native.get("expected_ids", [])) != NATIVE_CASES:
         raise ValueError("native Rust core IDs must equal its versioned manifest inventory")
@@ -368,6 +375,9 @@ def produce(folder, sha, base_sha, *, require_solver_cpu=False, require_memory=F
             "CPU Simulation and WallTime are different instruments and cannot be subtracted",
         ],
     }
+    if ci_costs is not None:
+        from benchmarks.codspeed.ci_shard_plan import plan_shards
+        report["ci_shard_plan"] = plan_shards(ci_costs, expected=sim)
     return report
 
 
@@ -377,6 +387,7 @@ def main():
     p.add_argument("--head-sha", required=True)
     p.add_argument("--base-sha", default="")
     p.add_argument("--require-solver-inclusive", action="store_true")
+    p.add_argument("--require-ci-elapsed", action="store_true")
     p.add_argument("--require-solver-cpu", action="store_true")
     p.add_argument("--require-memory", action="store_true")
     p.add_argument("--require-cross-method", action="store_true")
@@ -390,7 +401,8 @@ def main():
                          require_memory=a.require_memory,
                          require_cross_method=a.require_cross_method,
                          require_python_core=a.require_python_core,
-                         require_solver_inclusive=a.require_solver_inclusive)
+                         require_solver_inclusive=a.require_solver_inclusive,
+                         require_ci_elapsed=a.require_ci_elapsed)
     except (ValueError, KeyError, TypeError, OSError) as exc:
         print(f"CODEXPERIMENT_AUDIT_FAILED: {exc}", file=sys.stderr)
         return 1

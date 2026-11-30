@@ -12,10 +12,17 @@ import pytest
 
 _EXECUTED = []
 _VERIFICATION = {}
+_CI_PHASES = {}
 
 
 @pytest.hookimpl
 def pytest_runtest_logreport(report):
+    if os.environ.get("QUPRS_CODSPEED_CI_ELAPSED") == "1" and report.passed:
+        from benchmarks.codspeed.ci_shard_plan import duration_us
+        phases = _CI_PHASES.setdefault(report.nodeid, {})
+        if report.when in phases:
+            raise RuntimeError("Duplicate CI elapsed phase")
+        phases[report.when] = duration_us(report.duration)
     if report.when == "call" and report.passed:
         _EXECUTED.append(report.nodeid)
         props = dict(report.user_properties)
@@ -48,6 +55,12 @@ def pytest_sessionfinish(session, exitstatus):
         result["evidence_kind"] = "identity_only_no_local_cpu_metrics"
     if os.environ.get("QUPRS_SOLVER_INCLUSIVE_SIMULATION") == "1":
         result["quprs_verification"] = _VERIFICATION
+    if os.environ.get("QUPRS_CODSPEED_CI_ELAPSED") == "1":
+        from benchmarks.codspeed.ci_shard_plan import SCHEMA, validate_receipt
+        receipt = {"schema": SCHEMA, "cases": _CI_PHASES}
+        if exitstatus == 0:
+            validate_receipt(receipt, _EXECUTED)
+        result["quprs_ci_elapsed"] = receipt
     path = Path(destination)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n",

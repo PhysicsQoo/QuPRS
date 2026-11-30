@@ -237,6 +237,7 @@ jobs:
     env:
       BINARY_DIR: src/QuPRS/utils
       QUPRS_SOLVER_INCLUSIVE_SIMULATION: '1'
+      QUPRS_CODSPEED_CI_ELAPSED: '1'
       HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       QUPRS_CODSPEED_EXPORT: ${{ github.workspace }}/simulation-${{ matrix.shard_id }}.json
     steps:
@@ -823,7 +824,7 @@ jobs:
           if [[ "$PYTHON_CORE" == true ]]; then flags+=(--require-python-core); fi
           python scripts/report_codspeed_cross_instrument.py \
             --artifacts cross-evidence --head-sha "$HEAD_SHA" \
-            --base-sha "$BASE_SHA" --require-solver-inclusive --output cross-instrument-report.json \
+            --base-sha "$BASE_SHA" --require-solver-inclusive --require-ci-elapsed --output cross-instrument-report.json \
             --summary "$GITHUB_STEP_SUMMARY" "${flags[@]}"
       - name: Preserve complete cross-instrument audit
         if: always()

@@ -19,6 +19,7 @@ on:
       - 'scripts/audit_linux_arm64_static_witness.py'
       - 'scripts/audit_macos_static_witness.py'
       - 'scripts/seal_external_source_review.py'
+      - 'scripts/audit_source_supplement.py'
   workflow_dispatch:
     inputs:
       mode:
@@ -276,7 +277,7 @@ jobs:
 
   external-source-candidate:
     if: github.event_name == 'push' && github.ref_name == 'experiment/v018-external-source'
-    name: Seal immutable source review candidate (no compilation)
+    name: Review original release asset lineage and nested source notices
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -286,34 +287,30 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Download pinned previous evidence without rebuild
+      - name: Install source archive inspection tools
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends rpm2cpio cpio
+      - name: Retrieve previous immutable source inputs
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/review-input"
-          cd "$RUNNER_TEMP/review-input"
+          mkdir -p "$RUNNER_TEMP/supplement-input"
+          cd "$RUNNER_TEMP/supplement-input"
           fetch() {
-            gh api "/repos/PhysicsQoo/QuPRS/actions/artifacts/$2/zip" > "$1.zip"
+            gh api "/repos/PhysicsQoo/QuPRS/actions/artifacts/$1/zip" > "$3.zip"
+            echo "$2  $3.zip" | sha256sum -c -
+            unzip -q "$3.zip" -d "$3"
           }
-          fetch rust 15338704473
-          fetch external 15341209642
-          fetch rpm-gcc 15342990216
-          fetch notice-recipe 15344214932
-          fetch mac-dynamic 15344384200
-          fetch ubuntu 15346130244
-          fetch linux-x64 15346495154
-          fetch linux-arm64 15347125578
-          fetch mac-static 15347096299
-          fetch relink 15341211843
-      - name: Verify source receipts and assemble review-only source bundle
-        run: python scripts/seal_external_source_review.py "$RUNNER_TEMP/review-input" "$RUNNER_TEMP/review-evidence"
-      - name: Preserve candidate and manifest
+          fetch 15341209642 96b2d629cc410b79cc5b7822e42ec6f70c301c0e8e591d077d9d6558e90ee34a external
+          fetch 15342990216 c5bab3a4c9c1c9d5a77f6748e077fa9cde5763fa81da7d7d98554d7745b273b9 rpm-gcc
+      - name: Review upstream assets and nested notices
+        run: python scripts/audit_source_supplement.py "$RUNNER_TEMP/supplement-input" "$RUNNER_TEMP/supplement-evidence"
+      - name: Preserve supplement review
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: quprs-v018-source-review-candidate
-          path: ${{ runner.temp }}/review-evidence/
+          name: quprs-v018-source-supplement
+          path: ${{ runner.temp }}/supplement-evidence/
           if-no-files-found: warn
           retention-days: 90

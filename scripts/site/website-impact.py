@@ -74,6 +74,23 @@ DOC_VERSION_FILES = {
     DOC_VERSION_WORKFLOW,
 }
 
+# Exact names only: these do not contribute bytes to dev site products or
+# their publishers. PR validation continues to use the unfiltered routes.
+# Shared publisher/policy, router, workflow and product changes stay fail-closed.
+DEV_VALIDATION_ONLY = {
+    "scripts/site/test_homepage.py",
+    "scripts/web/test-publish-owned-paths.py",
+    "scripts/web/test-pages-deployment-status.py",
+    "scripts/web/test-reviewed-docs-artifact.py",
+    "scripts/web/test-stable-pages-rollback.py",
+    "test/test_docs_auto_publication.py",
+    "test/test_docs_rustdoc_versions.py",
+    "scripts/web/publish-stable-pages.sh",
+    "scripts/web/reviewed_docs_artifact.py",
+    ".github/workflows/docs-release-publish.yml",
+}
+
+
 def classify(paths: list[str]) -> dict[str, bool]:
     result = {key: False for key in ROUTES}
     if not paths:
@@ -119,6 +136,17 @@ def classify(paths: list[str]) -> dict[str, bool]:
     return result
 
 
+def classify_dev(paths: list[str]) -> dict[str, bool]:
+    # Validate the full input before filtering, including unsafe paths that
+    # happen to follow an ALL_GATE path (classify returns early for that case).
+    for path in paths:
+        classify([path])
+    if not paths:
+        raise ValueError("No changed files; cannot establish dev publication scope")
+    relevant = [path for path in paths if path not in DEV_VALIDATION_ONLY]
+    return classify(relevant) if relevant else dict.fromkeys(ROUTES, False)
+
+
 def git_changed(base: str, head: str) -> list[str]:
     for sha in (base, head):
         if len(sha) != 40 or any(c not in "0123456789abcdefABCDEF" for c in sha):
@@ -135,13 +163,17 @@ def main() -> None:
     p.add_argument("--base", required=True)
     p.add_argument("--head", required=True)
     p.add_argument("--github-output", required=True)
+    p.add_argument("--dev-publication", action="store_true")
     a = p.parse_args()
     paths = git_changed(a.base, a.head)
-    result = classify(paths)
+    result = classify_dev(paths) if a.dev_publication else classify(paths)
     with open(a.github_output, "a", encoding="utf-8") as output:
         for key, value in result.items():
             output.write(f"{key}={'true' if value else 'false'}\n")
-    print(json.dumps({"paths": paths, "routes": result}, indent=2))
+    print(json.dumps({"paths": paths, "routes": result,
+                      "mode": "dev-publication" if a.dev_publication else "pr-validation",
+                      "validation_only_excluded": sorted(set(paths) & DEV_VALIDATION_ONLY)
+                      if a.dev_publication else []}, indent=2))
 
 
 if __name__ == "__main__":

@@ -256,8 +256,10 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y cmake libgmp-dev libmpfr-dev zlib1g-dev
+          # Bounded retries for transient Ubuntu mirrors; retain apt's signed
+          # package verification and fail closed after the retry budget.
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update -o APT::Update::Error-Mode=any
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y cmake libgmp-dev libmpfr-dev zlib1g-dev
 
       - name: Cache Compiled Binaries (GPMC/Ganak)
         id: cache-wmc-tools 
@@ -279,12 +281,44 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Identify native dependency cache cohort
+        id: native-cache-cohort
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Do not share compiled dependency objects across runner images,
+          # toolchains, Python ABIs or native library package versions.
+          cohort="$(
+            {
+              printf '%s\n' "$ImageOS" "$ImageVersion"
+              rustc -Vv
+              python -c 'import sys,sysconfig; print(sys.version); print(sysconfig.get_config_var("SOABI"))'
+              dpkg-query -W -f='\${Package}\t\${Version}\n' cmake libgmp-dev libmpfr-dev zlib1g-dev
+              sha256sum src/QuPRS/utils/gpmc-release.txt src/QuPRS/utils/ganak-release.txt
+              printf '%s\n' 'maturin-release-default-features-abi3'
+            } | sha256sum | cut -d ' ' -f1
+          )"
+          echo "key=$cohort" >> "$GITHUB_OUTPUT"
+      - name: Restore shared Rust dependency cache (not QuPRS binaries)
+        id: python-rust-cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust -> target
+          shared-key: codspeed-python-release-dependencies-v1-${{ steps.native-cache-cohort.outputs.key }}
+          cache-workspace-crates: 'false'
+          cache-all-crates: 'false'
+          cache-bin: 'false'
+          cache-on-failure: 'false'
+          # Only one protected dev shard may seed this shared cache.
+          # PR caches cannot populate the protected dev baseline.
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && matrix.shard_id == 0 }}
+
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           pip install maturin
           export VIRTUAL_ENV=$(dirname $(dirname $(which python)))
-          maturin develop --release -E dev
+          maturin develop --locked --release -E dev
           pip install pytest-shard
 
       - name: Verify all five benchmark shards and paper input integrity (shard 0)

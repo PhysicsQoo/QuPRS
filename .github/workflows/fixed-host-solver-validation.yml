@@ -26,6 +26,7 @@ on:
       - 'scripts/seal_v018_source_only.py'
       - 'scripts/stage_v018_release_request.py'
       - 'scripts/review_existing_source_delivery.py'
+      - 'scripts/review_unified_distribution.py'
   workflow_dispatch:
     inputs:
       mode:
@@ -305,6 +306,20 @@ jobs:
           gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15354292652/zip > binding.zip
       - name: Verify source archive and exact upstream notice coverage
         run: python3 scripts/review_existing_source_delivery.py "$RUNNER_TEMP/review-input" "$RUNNER_TEMP/review-output"
+      - name: Read immutable browser, sdist, crate and release evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/review-input"
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15355691145/zip > browser.zip
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15352022217/zip > sdist.zip
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15358070495/zip > crate.zip
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15357115373/zip > request.zip
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15354568205/zip > relink.zip
+      - name: Generate common artifact-specific notice and source index
+        run: python3 scripts/review_unified_distribution.py "$RUNNER_TEMP/review-input" "$RUNNER_TEMP/review-output"
       - name: Preserve review receipt only
         uses: actions/upload-artifact@v4
         with:

@@ -99,6 +99,15 @@ def classify(paths: list[str]) -> dict[str, bool]:
         if path in {
             "scripts/site/stage-homepage.py",
             "scripts/web/stage-pages.py",
+            "scripts/web/publish_owned_paths.py",
+            "scripts/web/test-publish-owned-paths.py",
+            "scripts/web/publish-stable-pages.sh",
+            "scripts/web/pages-deployment-status.py",
+            "scripts/web/test-pages-deployment-status.py",
+            "scripts/web/reviewed_docs_artifact.py",
+            "scripts/web/test-reviewed-docs-artifact.py",
+            "scripts/web/test-stable-pages-rollback.py",
+            "scripts/web/verify_public_browser_assets.py",
             ".github/workflows/docs-release-publish.yml",
         }:
             result["homepage"] = True

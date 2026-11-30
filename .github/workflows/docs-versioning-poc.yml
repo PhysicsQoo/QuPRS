@@ -53,6 +53,14 @@ jobs:
         run: python -m unittest discover -s test -p 'test_docs_auto_publication.py'
       - name: Verify Browser stable snapshot isolation and fail-closed tests
         run: python scripts/web/test-stage-versioned-pages.py
+      - name: Test path-scoped Pages publication using local Git fixtures
+        run: python scripts/web/test-publish-owned-paths.py
+      - name: Verify shared Pages deployment admission (offline)
+        run: python scripts/web/test-pages-deployment-status.py
+      - name: Verify reviewed Docs artifact replay contracts (offline)
+        run: python scripts/web/test-reviewed-docs-artifact.py
+      - name: Exercise real stable publication shell rollback (offline)
+        run: python scripts/web/test-stable-pages-rollback.py
       - name: Syntax-check stable browser publication script
         run: bash -n scripts/web/publish-stable-pages.sh
       - name: Install pinned versioned documentation toolchain

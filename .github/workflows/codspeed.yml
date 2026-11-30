@@ -237,6 +237,7 @@ jobs:
     env:
       BINARY_DIR: src/QuPRS/utils
       QUPRS_SOLVER_INCLUSIVE_SIMULATION: '1'
+      QUPRS_CODSPEED_CI_ELAPSED: '1'
       HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       QUPRS_CODSPEED_EXPORT: ${{ github.workspace }}/simulation-${{ matrix.shard_id }}.json
     steps:
@@ -290,7 +291,7 @@ jobs:
         if: matrix.shard_id == 0
         run: |
           python -m pytest -q test/test_codspeed_suite_compatibility.py test/test_codspeed_cross_instrument.py
-          python scripts/check_codspeed_shards.py
+          python scripts/check_codspeed_shards.py --cost-aware
           python scripts/paper_corpus_audit.py --json "$RUNNER_TEMP/paper_corpus_sha256.json"
 
       - name: HEAD-only semantic handoff of all ten paired WallTime cases
@@ -313,6 +314,7 @@ jobs:
         env:
           # Only this upstream action receives bounded curl retries.
           CURL_HOME: ${{ github.workspace }}/.github/codspeed-download
+          QUPRS_CODSPEED_COST_SHARD: ${{ matrix.shard_id }}
         with:
           mode: simulation
           # v5 estimates CPU cycles rather than the pre-v5 simulation metric.
@@ -321,7 +323,7 @@ jobs:
           exclude-allocations: 'false'
           # Full verification CPU, including actual external solver children.
           simulation-track-subprocess: 'true'
-          run: pytest test/test_Feynman.py test/test_MQT.py benchmarks/codspeed/test_mqt_qasm261_simulation.py --codspeed --shard-id ${{ matrix.shard_id }} --num-shards ${{ matrix.num_shards }}
+          run: pytest test/test_Feynman.py test/test_MQT.py benchmarks/codspeed/test_mqt_qasm261_simulation.py --codspeed
 
       - name: Save original Simulation measurement and SHA
         run: |
@@ -823,7 +825,7 @@ jobs:
           if [[ "$PYTHON_CORE" == true ]]; then flags+=(--require-python-core); fi
           python scripts/report_codspeed_cross_instrument.py \
             --artifacts cross-evidence --head-sha "$HEAD_SHA" \
-            --base-sha "$BASE_SHA" --require-solver-inclusive --output cross-instrument-report.json \
+            --base-sha "$BASE_SHA" --require-solver-inclusive --require-ci-elapsed --require-cost-partition --output cross-instrument-report.json \
             --summary "$GITHUB_STEP_SUMMARY" "${flags[@]}"
       - name: Preserve complete cross-instrument audit
         if: always()

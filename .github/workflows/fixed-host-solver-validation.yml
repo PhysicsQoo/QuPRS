@@ -23,6 +23,7 @@ on:
       - 'scripts/stage_external_notice_wheels.py'
       - 'scripts/stage_source_only_inputs.py'
       - 'scripts/bind_v018_artifacts.py'
+      - 'scripts/seal_v018_source_only.py'
   workflow_dispatch:
     inputs:
       mode:
@@ -280,9 +281,9 @@ jobs:
 
   external-source-candidate:
     if: github.event_name == 'push' && github.ref_name == 'experiment/v018-external-source'
-    name: Bind versioned v0.18.0 artifacts to existing external source evidence
+    name: Seal v0.18.0 source-only candidate and perform scoped relink
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     permissions:
       contents: read
       actions: read
@@ -290,54 +291,56 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Retrieve fixed versioned and historical artifacts
+      - name: Retrieve exact versioned and historical inputs
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/binding-input"
-          cd "$RUNNER_TEMP/binding-input"
+          mkdir -p "$RUNNER_TEMP/final-input"
+          cd "$RUNNER_TEMP/final-input"
           fetch() {
             gh api "/repos/PhysicsQoo/QuPRS/actions/artifacts/$2/zip" > "$1.zip"
             echo "$3  $1.zip" | sha256sum -c -
             unzip -q "$1.zip" -d "$1"
           }
-          fetch rust 15352451161 301395980f28806a2c20d4d39c2599478e9fd3e70a29ef63cdda51c028b1e23a
-          fetch sdist 15352022217 ff5557cbd70786d3fe3ff5016a8324dd814eccf92d3ef4ca1317a0661765b37f
+          fetch source 15352451161 301395980f28806a2c20d4d39c2599478e9fd3e70a29ef63cdda51c028b1e23a
           fetch source-only 15350929868 a9bb78e8c95542cb421229d50095e27123a57559e37f8c8903213f1d4da123c4
-          fetch recipe 15344214932 7fbe4756085666f6f4f2c4220c7338c6f94cf44cf144f6896b69483e1f42102d
-          fetch linux 15346495154 c414af7f75fa47d42d5e6040beeb3200d859edbe8361b0141c7577f5befc278e
-          fetch mac 15347096299 49d27b7bb8172dd11ef920284250b47cc9586b9ffaf718a797c5b2da142b7ad0
-          fetch supplement 15346289913 d1fa3fa31107cadecf6b6541b93699dfb95b90540fd34d1ce1109daafa303f32
-          fetch old-linux-x64 15339268181 a5686c8f00996e9b9f1712360b79900c3d318b13ce5cc74658cc32bab158ac04
-          fetch old-linux-arm64 15339413536 c40ac6cb95fc0ba3591653f585881b6abb05b1b7f6bea2efaff5129faaae4877
-          fetch old-macos-arm64 15339723120 b9c5a92a5103e678d463bc7a8cc95be5780dc2e32c9e85c51fcd882a0871e782
-          fetch old-macos-intel 15339883652 1d12018651915b3d89d81b62df4a634f9544f48e7e52b397b002f982e1a73c2e
-          fetch linux-x64 15352232726 c47163f59662a6d1d1ffafeebc9fa0b6b502ca589a12845a6cce85b1de107c38
-          fetch linux-arm64 15352661425 490c71e1668eb507442bca1b287d027a339997fda85bd0a377ad0f811d863338
-          fetch macos-arm64 15352511779 5d5865d6fde9009dd88ec4dd552cb7c102509ec0994fc1a4100cb0ee50f23820
-          fetch macos-intel 15352117774 5ebd6e1c5f251c0e63b3016e6577e78970840a46fb2fcd7713e359836e4d0ba7
-      - name: Verify exact producer merge commit and parent tree
-        env:
-          GH_TOKEN: ${{ github.token }}
+          fetch binding 15354292652 16afd1126a63bcd9e8fa75f074260d2f546566bb4658361f5ab899dd9938e1d3
+          fetch wheel 15352232726 c47163f59662a6d1d1ffafeebc9fa0b6b502ca589a12845a6cce85b1de107c38
+          fetch linkage 15352681564 699cffdc9246f3898bf97d5c5efaedaa2138e50144311c93826f771b3b86adc7
+      - name: Replace historical QuPRS source with exact versioned source
+        run: python scripts/seal_v018_source_only.py "$RUNNER_TEMP/final-input" "$RUNNER_TEMP/final-source"
+      - name: Preserve versioned source-only candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: quprs-v018-versioned-source-only
+          path: ${{ runner.temp }}/final-source/
+          retention-days: 90
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Prepare scoped witness toolchain
         run: |
-          gh api /repos/PhysicsQoo/QuPRS/git/commits/d4bec679099b7d38fcf1c8ec07d4237e0e3fba50 > "$RUNNER_TEMP/producer-commit.json"
-          python - "$RUNNER_TEMP/producer-commit.json" <<'PY'
-          import json, sys
-          d = json.load(open(sys.argv[1]))
-          assert d["sha"] == "d4bec679099b7d38fcf1c8ec07d4237e0e3fba50"
-          assert d["tree"]["sha"] == "751768f295a7f7fae2861eb189cf384c5a1e5551"
-          assert [p["sha"] for p in d["parents"]] == ["2a510a7bba0d5af612c84fc2822cc29bcea45daa", "f7574458cf3f092c9d701171456f8aaef2b2316f"]
-          print("PRODUCER_MERGE_IDENTITY_PASS")
-          PY
-      - name: Bind exact unchanged external members and stage candidate notices
-        run: python scripts/bind_v018_artifacts.py "$RUNNER_TEMP/binding-input" "$RUNNER_TEMP/binding-evidence"
-      - name: Preserve versioned candidate binding
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev m4
+          python -m pip install 'maturin>=1.5,<2' numpy sympy symengine 'qiskit>=1,<3' qiskit-qasm3-import psutil
+      - name: Run versioned modified MPFR witness (not a release wheel)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p relink-evidence
+          rustc -vV > relink-evidence/rustc.txt
+          python --version > relink-evidence/python.txt
+          maturin --version > relink-evidence/maturin.txt
+          input="$RUNNER_TEMP/final-input"
+          python scripts/verify_native_relink.py --source "$input/source/quprs-native-rust-source-candidate.tar.gz" --receipt "$input/source/source-candidate.json" --wheel "$input/wheel/"*.whl --linkage "$input/linkage/registry-notice-receipt.json" --tree 751768f295a7f7fae2861eb189cf384c5a1e5551 --out relink-evidence 2>&1 | tee relink-evidence/build.log
+      - name: Preserve witness logs only
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: quprs-v018-versioned-binding-candidate
-          path: ${{ runner.temp }}/binding-evidence/
+          name: quprs-v018-versioned-relink-witness
+          path: relink-evidence/
           if-no-files-found: warn
           retention-days: 90

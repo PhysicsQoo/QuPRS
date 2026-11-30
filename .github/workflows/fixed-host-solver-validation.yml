@@ -4,8 +4,9 @@ on:
   push:
     branches: [experiment/v0181-final-delivery]
     paths:
+      - 'releases/source-delivery-review-candidate.json'
+      - 'scripts/deliver_release_source.py'
       - '.github/workflows/fixed-host-solver-validation.yml'
-      - 'scripts/stage_v0181_final_delivery.py'
   workflow_dispatch:
     inputs:
       mode:
@@ -21,7 +22,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: native-solver-research-validation-v0181-final
+  group: native-solver-research-validation-v0181-source-plan
   cancel-in-progress: false
 
 jobs:
@@ -201,11 +202,11 @@ jobs:
           retention-days: 90
           if-no-files-found: error
 
-  final-delivery:
+  source-delivery-plan:
     if: github.event_name == 'push' && github.ref_name == 'experiment/v0181-final-delivery'
-    name: Verify narrow publisher policy and stage exact final delivery (no builds)
+    name: Plan immutable source-only delivery (read-only)
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 12
     permissions:
       contents: read
       actions: read
@@ -213,45 +214,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          ref: '10a978701559fd61aedb81ee5e77f52a628048cf'
-          path: policy
-          fetch-depth: 0
-          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Existing release policy and historical delta negative tests
-        working-directory: policy
-        run: node scripts/test_release_ready_policy.js
-      - name: Download immutable current request and inputs
+      - name: Verify exact source-only delivery inputs without publication
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/final-input"
-          cd "$RUNNER_TEMP/final-input"
-          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15432930344/zip > request.zip
-          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15430341476/zip > binding.zip
-          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15430755352/zip > source.zip
-          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15430805208/zip > relink.zip
-          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15390744030/zip > sdist.zip
-          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15397456630/zip > crate.zip
-          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15431747380/zip > offline.zip
-          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15430276563/zip > delta.zip
-          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15395353682/zip > browser.zip
-      - name: Replay signed historical assets and stage current exact delivery
-        working-directory: policy
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PYTHONPATH: ${{ github.workspace }}/policy/scripts
-        run: |
-          set -euo pipefail
-          python "$GITHUB_WORKSPACE/scripts/stage_v0181_final_delivery.py" "$RUNNER_TEMP/final-input" "$RUNNER_TEMP/final-output"
+        run: python scripts/deliver_release_source.py "$RUNNER_TEMP/source-plan" --review releases/source-delivery-review-candidate.json
       - uses: actions/upload-artifact@v4
         with:
-          name: quprs-v0181-final-delivery-candidate
-          path: ${{ runner.temp }}/final-output/
+          name: quprs-v0181-source-delivery-plan
+          path: ${{ runner.temp }}/source-plan/
           if-no-files-found: error
           retention-days: 90

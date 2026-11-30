@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "status": "SOURCE_DELIVERY_REVIEW_CANDIDATE_ONLY",
+  "version": "0.18.1",
+  "tag": "source-v0.18.1",
+  "target": "33b049ef7973f7cb316af94ee7f7295e8ee15238",
+  "engineering_tree": "d497cf6da60237b76cf3a1ea95968abe9117a3ce",
+  "publisher_revision": "10a978701559fd61aedb81ee5e77f52a628048cf",
+  "request_sha256": "7800981c612aac4676401cda0ec30bd9c34770180ec30f052ab65f8c2e561193",
+  "delivery_receipt_sha256": "76cfb70daef5e33712dbc337864607e00d70100dde7e69065928f8e611699b44",
+  "external_relink_delta_sha256": "949a342bb73a009bf222f3e25af115a6872d4cdb9c641f919a71c83a1b9960d8",
+  "inputs": {
+    "source": {
+      "artifact_id": 15430755352,
+      "run_id": 46526744608,
+      "producer_head": "c3e210f6488bf510a347f05ffdb1451859eb69ea",
+      "workflow_path": ".github/workflows/fixed-host-solver-validation.yml",
+      "zip_sha256": "5f93e81f6692a7cc74e1ba8ee9c07509d8b84b47248ee9e147d18042e3b17138",
+      "name": "quprs-v0.18.1-source-only-candidate.tar.gz",
+      "sha256": "a57b57ae068f214966f380592bf06f3082dae7994b4ffc095bb15a8b883ac767"
+    },
+    "guide": {
+      "artifact_id": 15433603035,
+      "run_id": 46536569431,
+      "producer_head": "df3bfdd6841c7b43496075b68f4fa4ac671e0996",
+      "workflow_path": ".github/workflows/fixed-host-solver-validation.yml",
+      "zip_sha256": "1110f8860c021b56489a3f7a61de1390b1970fb156343190e188cb9603ce6635",
+      "name": "quprs-v0.18.1-source-delivery.zip",
+      "sha256": "343d490e921904289d30b2787fc5e984e2e3c5165e97845f7c97564d5c67f66d"
+    }
+  },
+  "browser_sha256": "ac94a61fd844758bf7e0bba39b267bfece36a680360ff215bcf3011c0b173089",
+  "review_scope": "Independent exact-byte audit PASS; retained historical external provenance and representative relink scope; no new external runtime rebuild or independent legal certification.",
+  "source_publication_authorized": false,
+  "distribution_authorized": false,
+  "publication_authorized": false
+}

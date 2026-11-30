@@ -1,6 +1,11 @@
 name: Opt-in Native Solver Lifecycle and Fixed-host Evidence
 
 on:
+  push:
+    branches: [experiment/v0181-delivery-delta]
+    paths:
+      - '.github/workflows/fixed-host-solver-validation.yml'
+      - 'scripts/stage_v0181_delivery_delta.py'
   workflow_dispatch:
     inputs:
       mode:
@@ -16,12 +21,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: native-solver-research-validation
+  group: native-solver-research-validation-v0181-delta
   cancel-in-progress: false
 
 jobs:
   native-lifecycle:
-    if: inputs.mode == 'hosted'
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'hosted'
     name: Hosted / Native Solver Lifecycle (non-performance)
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -195,3 +200,69 @@ jobs:
           path: fixed-host-evidence/
           retention-days: 90
           if-no-files-found: error
+
+  delivery-delta:
+    if: github.event_name == 'push' && github.ref_name == 'experiment/v0181-delivery-delta'
+    name: Reuse byte-identical external sources and seal v0.18.1 delta (no builds)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: '33b049ef7973f7cb316af94ee7f7295e8ee15238'
+          path: engineering
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Download immutable approved historical and new candidate inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/delta-input"
+          cd "$RUNNER_TEMP/delta-input"
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15366646996/zip > prior.zip
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15355220368/zip > prior_source.zip
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15391033812/zip > native.zip
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15396794390/zip > relink.zip
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15397456630/zip > crate.zip
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15395353682/zip > browser.zip
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15390909743/zip > linux-x64.zip
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15392566345/zip > linux-arm64.zip
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15391968738/zip > macos-intel.zip
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15391814876/zip > macos-arm64.zip
+      - name: Verify receipts, repack notices and source only
+        run: |
+          set -euo pipefail
+          python scripts/stage_v0181_delivery_delta.py "$RUNNER_TEMP/delta-input" "$RUNNER_TEMP/delta-output" engineering
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quprs-v0181-versioned-binding
+          path: ${{ runner.temp }}/delta-output/binding/
+          if-no-files-found: error
+          retention-days: 90
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quprs-v0181-versioned-source-only
+          path: ${{ runner.temp }}/delta-output/source/
+          if-no-files-found: error
+          retention-days: 90
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quprs-v0181-relink-replay
+          path: ${{ runner.temp }}/delta-output/relink/
+          if-no-files-found: error
+          retention-days: 90
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quprs-v0181-browser-delta
+          path: ${{ runner.temp }}/delta-output/browser-delta/
+          if-no-files-found: error
+          retention-days: 90

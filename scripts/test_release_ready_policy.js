@@ -268,7 +268,7 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
       /(  rust_preflight:[\s\S]*?github\.event_name == )'push'/,
       "$1'workflow_dispatch'")],
     ["shorten original Rust archive retention", x => x.replace(
-      "retention-days: 90", "retention-days: 7")],
+      /(name: release-native-\$\{\{ github\.sha \}\}[\s\S]*?retention-days: )90/, (_match, prefix) => prefix + "7")],
     ["preflight skips Rust dry-run", x => x.replace(
       'cargo publish --manifest-path "$RUNNER_TEMP/quprs-crate/Cargo.toml" --dry-run',
       'echo skipped-dry-run')],

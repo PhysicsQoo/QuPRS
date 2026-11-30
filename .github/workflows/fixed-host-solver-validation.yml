@@ -29,6 +29,7 @@ on:
       - 'scripts/review_unified_distribution.py'
       - 'scripts/review_browser_public_delivery.py'
       - 'scripts/index_v018_source_delivery.py'
+      - 'scripts/review_core_target_notices.py'
   workflow_dispatch:
     inputs:
       mode:
@@ -286,7 +287,7 @@ jobs:
 
   external-source-candidate:
     if: github.event_name == 'push' && github.ref_name == 'experiment/v018-external-source'
-    name: Review existing source and notice delivery without third-party rebuild
+    name: Review exact WASM core target notices and crate source scope
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -296,7 +297,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Read only existing source and review receipts
+      - uses: actions/checkout@v4
+        with:
+          ref: c40c70ac0f0f5614891adc299dd4b7d1e6884e59
+          path: engineering
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.100.1'
+      - name: Fetch exact existing core, native source and crate artifacts
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -304,16 +313,17 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/review-input" "$RUNNER_TEMP/review-output"
           cd "$RUNNER_TEMP/review-input"
-          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15355220368/zip > source.zip
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15355072792/zip > core.zip
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15352451161/zip > rust-source.zip
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15358070495/zip > crate.zip
           gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15360809265/zip > inventory.zip
-          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15362365127/zip > browser-public.zip
-          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15354568205/zip > relink.zip
-      - name: Map exact source delivery and relink evidence
-        run: python3 scripts/index_v018_source_delivery.py "$RUNNER_TEMP/review-input" "$RUNNER_TEMP/review-output"
-      - name: Preserve index and guide
+      - name: Resolve exact WASM target dependencies and stage original notices
+        run: python3 scripts/review_core_target_notices.py engineering "$RUNNER_TEMP/review-input" "$RUNNER_TEMP/review-output"
+      - name: Preserve scoped license payload and review receipt
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: quprs-v018-source-relink-index
+          name: quprs-v018-target-notice-review
           path: ${{ runner.temp }}/review-output/
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 90

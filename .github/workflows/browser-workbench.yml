@@ -98,9 +98,17 @@ jobs:
       - name: Build pinned original MPFR GPMC
         env:
           GH_TOKEN: ${{ github.token }}
+          LEGACY_RELEASE_SOURCE: ${{ inputs.release_tag != '' && inputs.source_sha != '' }}
         run: |
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update -qq -o APT::Update::Error-Mode=any
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y libgmp-dev libmpfr-dev zlib1g-dev
+          if grep -Fq -- '--apt-packages' scripts/install_linux_deps.sh; then
+            sudo sh scripts/install_linux_deps.sh --apt-packages libgmp-dev libmpfr-dev zlib1g-dev
+          else
+            # Historical signed source does not contain the new helper.
+            # Current dev and PR builds cannot bypass the shared policy.
+            test "$LEGACY_RELEASE_SOURCE" = true
+            sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update -qq -o APT::Update::Error-Mode=any
+            sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y libgmp-dev libmpfr-dev zlib1g-dev
+          fi
           bash scripts/web/build-counter.sh
       - uses: actions/upload-artifact@v4
         with:
@@ -156,10 +164,18 @@ jobs:
       - name: Native upstream unit suite in the default numerical profile
         env:
           QUPRS_GPMC_PATH: ${{ runner.temp }}/counter/native-gpmc
+          LEGACY_RELEASE_SOURCE: ${{ inputs.release_tag != '' && inputs.source_sha != '' }}
         run: |
           set -euo pipefail
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update -qq -o APT::Update::Error-Mode=any
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y libgmp-dev libmpfr-dev zlib1g-dev
+          if grep -Fq -- '--apt-packages' scripts/install_linux_deps.sh; then
+            sudo sh scripts/install_linux_deps.sh --apt-packages libgmp-dev libmpfr-dev zlib1g-dev
+          else
+            # Historical signed source does not contain the new helper.
+            # Current dev and PR builds cannot bypass the shared policy.
+            test "$LEGACY_RELEASE_SOURCE" = true
+            sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update -qq -o APT::Update::Error-Mode=any
+            sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y libgmp-dev libmpfr-dev zlib1g-dev
+          fi
           gh release download release/v2.8.0 --repo meelgroup/ganak --pattern ganak-v2.8.0-linux-amd64.tar.gz --dir "$RUNNER_TEMP/ganak-test"
           python3 scripts/web/install-test-ganak.py "$RUNNER_TEMP/ganak-test/ganak-v2.8.0-linux-amd64.tar.gz" "$RUNNER_TEMP/ganak-test/ganak"
           export QUPRS_GANAK_PATH="$RUNNER_TEMP/ganak-test/ganak"

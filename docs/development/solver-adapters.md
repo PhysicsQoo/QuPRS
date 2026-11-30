@@ -134,3 +134,19 @@ CMake retains a scoped prefix. Each candidate platform build records wheel
 and native-member SHA256 plus dynamic linkage inventory before artifact
 upload. Linkage inventory alone does not establish corresponding-source,
 relinkability or redistribution authorization; the tag HOLD remains.
+
+### Release CI ownership and distribution evidence
+
+Native source CI owns comprehensive pytest. The shared wheel builder
+produces exactly one cp311-abi3 wheel per platform and records binary
+linkage; the separate 16 installed-wheel slots retain their representative
+functional and ABI checks, including the four CP312 official API replays.
+Ganak's finite scalar WMC smoke uses a quarter-turn representable at its
+printed precision; arbitrary 0.25 rad remains covered by RR and the
+high-precision GPMC/RaWMoCS WMC arms. No solver tolerance is changed.
+The sealed sdist producer creates one shared checksum-verified Rust source
+candidate containing the exact sdist and vendored registry packages,
+including GMP/MPFR source and notices. This is not a complete corresponding
+source approval: exact wheel binding, system/external binary sources,
+build replay and a modified-library relink remain mandatory, as does
+owner approval. Tag publication remains blocked.

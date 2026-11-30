@@ -40,6 +40,8 @@ on:
       - '.github/workflows/python-publish.yml'
       - 'scripts/release_artifact_smoke.py'
       - 'scripts/seal_sdist_lock.py'
+      - 'scripts/stage_native_wheel_source.py'
+      - 'scripts/inspect_native_wheel.py'
       - 'scripts/check_installed_typing.py'
       - 'src/QuPRS/py.typed'
       - '.github/workflows/release-artifact-ci.yml'
@@ -218,6 +220,16 @@ jobs:
         run: |
           python scripts/seal_sdist_lock.py --self-test
           python scripts/seal_sdist_lock.py --dist-dir dist
+
+      - name: Prepare shared native Rust source candidate (no compilation)
+        run: python scripts/stage_native_wheel_source.py --dist-dir dist --out "$RUNNER_TEMP/quprs-native-source"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quprs-native-rust-source-candidate
+          path: ${{ runner.temp }}/quprs-native-source/
+          if-no-files-found: error
+          retention-days: 90
 
       - name: Upload sdist artifact (for all builds - general purpose)
         uses: actions/upload-artifact@v4

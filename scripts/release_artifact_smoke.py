@@ -133,6 +133,15 @@ def main() -> None:
     unbound = QuantumCircuit(1)
     unbound.global_phase = Parameter("phi")
     solvers = ("ganak", "gpmc", "rawmocs") if args.require_rawmocs_native else ("ganak", "gpmc")
+    # Ganak's printed complex counts have a known coarse numerical
+    # resolution. Use an exactly representable quarter-turn for its WMC
+    # smoke, not an arbitrary phase at a tolerance it cannot certify.
+    # Arbitrary 0.25 radians remains required for RR, GPMC and RaWMoCS.
+    import math
+    ganak_phase = QuantumCircuit(1)
+    ganak_phase.global_phase = math.pi / 2
+    ganak_neq = ganak_phase.copy()
+    ganak_neq.x(0)
     for solver in solvers:
         for safe_mode in (False, True):
             common = dict(tool_name=solver, backend="rust", timeout=60,
@@ -140,9 +149,11 @@ def main() -> None:
             rr = check_equivalence(identity, explicit_phase, method="reduction_rules", **common)
             if rr.equivalent != "equivalent*" or rr.wmc_solver_invoked:
                 raise AssertionError(f"Installed scalar RR label mismatch: {solver}, {rr}")
+            wmc_phase, wmc_neq = ((ganak_phase, ganak_neq)
+                                  if solver == "ganak" else (explicit_phase, phased_neq))
             for label, circuit, expected_projective in (
-                ("explicit_scalar", explicit_phase, True),
-                ("explicit_scalar_neq", phased_neq, False),
+                ("explicit_scalar", wmc_phase, True),
+                ("explicit_scalar_neq", wmc_neq, False),
             ):
                 if Operator(identity).equiv(Operator(circuit)) != expected_projective:
                     raise AssertionError(f"Scalar oracle mismatch: {label}")
@@ -152,7 +163,8 @@ def main() -> None:
                 if not valid or result.tool_name != solver or not result.wmc_solver_invoked:
                     raise AssertionError(f"Installed scalar WMC mismatch: {label}, {solver}, {result}")
                 measurements.append({"case": label, "backend": "rust", "solver": solver,
-                                     "safe_mode": safe_mode, "equivalent": result.equivalent})
+                                     "safe_mode": safe_mode, "equivalent": result.equivalent,
+                                     "scalar_radians": float(circuit.global_phase)})
             try:
                 check_equivalence(unbound, identity, method="reduction_rules", **common)
             except ValueError as exc:

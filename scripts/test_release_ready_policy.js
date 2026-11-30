@@ -113,6 +113,12 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.match(text, /name: all-builds-dist-wheels-\$\{\{ inputs\.os \}\}/);
     assert.doesNotMatch(text, /pattern: all-builds-dist-wheels-\*/);
     assert.match(text, /CIBW_ARCHS: \$\{\{ inputs\.arch \}\}/);
+    assert.match(text, /CIBW_BUILD: 'cp311-\*'/);
+    assert.doesNotMatch(text, /CIBW_TEST_(?:COMMAND|EXTRAS)/,
+      "The source correctness matrix owns full pytest; the builder must not repeat it");
+    assert.match(text, /QUPRS_SINGLE_ABI3_WHEEL_PASS/);
+    assert.match(text, /--require-rawmocs-native/);
+    assert.match(text, /RAWMOCS_RELEASE_WHEEL_CONSUMER_PASS/);
     assert.match(text, /python-version: \["3\.11", "3\.12", "3\.13", "3\.14"\]/);
   };
   check(common);
@@ -121,6 +127,8 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.doesNotMatch(text, /needs: \[verify_release_ref, build_wheels\]/);
   }
   for (const [name, mutate] of [
+    ["duplicate builder test suite", x => x.replace("CIBW_BUILD: 'cp311-*'", "CIBW_BUILD: 'cp311-*'\n          CIBW_TEST_COMMAND: pytest")],
+    ["lost single ABI3 build", x => x.replace("CIBW_BUILD: 'cp311-*'", "CIBW_BUILD: 'cp3*'")],
     ["lost local build dependency", x => x.replace("needs: build_wheels", "needs: build_sdist")],
     ["cross-platform wheel download", x => x.replace("name: all-builds-dist-wheels-${{ inputs.os }}", "pattern: all-builds-dist-wheels-*")],
   ]) {

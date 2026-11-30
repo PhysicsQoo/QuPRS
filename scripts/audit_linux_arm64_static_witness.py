@@ -135,10 +135,10 @@ def main():
             dest.parent.mkdir(exist_ok=True)
             dest.write_bytes(data)
         config=work/"snapshot.list"
-        config.write_text("".join(f"deb [arch=arm64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/{SNAPSHOT}/ {suite} main\n" for suite in ("noble","noble-updates","noble-security")))
+        config.write_text("".join(f"deb [arch=arm64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu-ports/{SNAPSHOT}/ {suite} main\n" for suite in ("noble","noble-updates","noble-security")))
         lists=work/"lists"
         lists.mkdir()
-        opts=["-o",f"Dir::Etc::sourcelist={config}","-o","Dir::Etc::sourceparts=-","-o",f"Dir::State::lists={lists}",
+        opts=["-o","APT::Architecture=arm64","-o","APT::Architectures=arm64","-o",f"Dir::Etc::sourcelist={config}","-o","Dir::Etc::sourceparts=-","-o",f"Dir::State::lists={lists}",
               "-o","Acquire::Check-Valid-Until=false","-o","Acquire::Retries=1","-o","APT::Get::AllowUnauthenticated=false"]
         try:
             (out/"apt-update.log").write_bytes(run("sudo","apt-get",*opts,"update","-o","APT::Update::Error-Mode=any"))
@@ -146,10 +146,11 @@ def main():
                 folder=work/(package+"-"+version.replace(":","_"))
                 folder.mkdir()
                 try:
-                    (out/(folder.name+".log")).write_bytes(run("apt-get",*opts,"download",package+"="+version,cwd=folder))
+                    (out/(folder.name+".log")).write_bytes(run("apt-get",*opts,"download",package+":arm64="+version,cwd=folder))
                     deb,=folder.glob("*.deb")
                     actual=run("dpkg-deb","-f",str(deb),"Version").decode().strip()
                     require(actual==version,"version mismatch")
+                    require(run("dpkg-deb","-f",str(deb),"Architecture").decode().strip()=="arm64","package architecture mismatch")
                     unpack=folder/"unpacked"
                     run("dpkg-deb","-x",str(deb),str(unpack))
                     archive,=[p for p in unpack.rglob(lib) if p.is_file() and not p.is_symlink()]
@@ -158,8 +159,15 @@ def main():
                                                "archive_sha256":sha(archive.read_bytes()),"matches":rows})
                     print("STATIC_WITNESS",package,version,len(rows),flush=True)
                 except Exception as exc:
+                    if isinstance(exc,subprocess.CalledProcessError):
+                        (out/(folder.name+".failure.log")).write_bytes(exc.output or b"")
+                        print((exc.output or b"").decode(errors="replace"),flush=True)
                     result["errors"].append({"package":package,"version":version,"error":str(exc)})
                     print("WITNESS_INCOMPLETE",package,version,str(exc),flush=True)
+        except subprocess.CalledProcessError as exc:
+            (out/"apt-failure.log").write_bytes(exc.output or b"")
+            print((exc.output or b"").decode(errors="replace"),flush=True)
+            result["errors"].append({"stage":"apt-update","error":str(exc)})
         finally:
             # APT owns partial; keep temporary state out of evidence.
             for p in lists.glob("*InRelease"):

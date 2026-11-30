@@ -275,7 +275,7 @@ jobs:
   external-source-candidate:
     if: github.event_name == 'push' && github.ref_name == 'experiment/v018-external-source'
     name: Compare ARM64 static archive and summarize both architectures
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read

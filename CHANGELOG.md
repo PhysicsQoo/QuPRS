@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## v0.18.1 — Pages publication reliability and solver-inclusive CI (candidate)
+
+- Serialize and replay reviewed owned-path Pages updates with bounded non-force retries, preserve unrelated publication trees, and fail closed on conflicting owned-tree changes. Add immutable reviewed Docs artifact replay across trusted runs, deployment readback, and rollback checks.
+- Track actual external solver processes in CodSpeed Simulation; retain the 44-case identity and scientific receipt contract, distinguish historical host-only series, and retain native WallTime/RSS for performance admission.
+- Measure CI shard costs, reuse locked dependency caches, centralize bounded signed APT provisioning, and retire stale research push triggers without removing unique scientific checks.
+- Keep the existing verifier algorithms, solver pins, public APIs, numerical tolerance and verdict semantics unchanged. No third-party dependency upgrade is intended.
+
+Release admission remains pending: exact candidate tests and distribution review, new immutable artifacts and explicit owner authorization, signed tag publication, and trusted-main cross-run Docs replay/public byte readback. No rebuild at tag publication. Historical v0.18.0 authorization is not authorization for v0.18.1.
+
 ## v0.18.0 — RaWMoCS native integration and solver selection (candidate)
 
 - Integrate the pinned RaWMoCS 0.5.1 native solver across Rust and Python, and the corresponding WASM solver selection in the browser Playground.

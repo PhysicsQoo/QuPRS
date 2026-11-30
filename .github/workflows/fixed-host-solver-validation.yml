@@ -5,10 +5,12 @@ on:
     branches:
       - research/fixed-host-resources-20261022
       - experiment/v018-native-relink
+      - experiment/v018-external-source
     paths:
       - '.github/workflows/fixed-host-solver-validation.yml'
       - 'scripts/validate_native_solver_actions.py'
       - 'scripts/verify_native_relink.py'
+      - 'scripts/collect_external_source_candidate.py'
   workflow_dispatch:
     inputs:
       mode:
@@ -262,4 +264,31 @@ jobs:
           name: quprs-native-relink-witness
           path: relink-evidence/
           if-no-files-found: warn
+          retention-days: 90
+
+  external-source-candidate:
+    if: github.event_name == 'push' && github.ref_name == 'experiment/v018-external-source'
+    name: External corresponding-source collection (no compilation)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Enable authenticated Ubuntu source indices and RPM metadata reader
+        run: |
+          sudo sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends rpm
+      - name: Collect pinned external source candidates
+        run: python scripts/collect_external_source_candidate.py "$RUNNER_TEMP/external-source"
+      - name: Preserve source candidate and incomplete evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: quprs-external-source-candidate
+          path: ${{ runner.temp }}/external-source/
+          if-no-files-found: error
           retention-days: 90

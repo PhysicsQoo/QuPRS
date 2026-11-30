@@ -11,7 +11,7 @@ for (const path of [
   'benchmarks/codspeed/test_pr_solver_walltime.py',
   'test/test_MQT.py', 'test/test_Feynman.py', 'test/conftest.py',
   'test/_benchmark_RR.py', 'test/test_benchmark_solvers.py',
-  'scripts/check_codspeed_shards.py', 'scripts/paper_corpus_audit.py',
+  'scripts/check_codspeed_shards.py', 'scripts/paper_corpus_audit.py', 'scripts/install_linux_deps.sh',
   '.github/workflows/codspeed.yml',
   '.github/scripts/codspeed-pr-impact.cjs',
   '.github/scripts/codspeed-metadata-only.cjs',

@@ -20,6 +20,7 @@ on:
       - 'pyproject.toml'
       - 'MANIFEST.in'
       - 'scripts/install_linux_deps.sh'
+      - 'scripts/test_install_linux_deps.py'
       - 'scripts/test_release_ready_policy.js'
       - '.github/workflows/dev-fast.yml'
       - '.github/scripts/ci-impact-reuse.cjs'
@@ -60,6 +61,8 @@ jobs:
           persist-credentials: false
       - name: Shared incremental routing contract owner
         run: node .github/scripts/test-ci-impact-reuse.cjs
+      - name: Exercise APT recovery policy without network or root
+        run: python3 scripts/test_install_linux_deps.py
       - name: Verify release-policy contracts without native/package matrix
         run: node scripts/test_release_ready_policy.js
       - id: resolve
@@ -112,8 +115,7 @@ jobs:
 
       - name: Install native build dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y cmake libgmp-dev libmpfr-dev zlib1g-dev
+          sudo sh scripts/install_linux_deps.sh --apt-packages cmake libgmp-dev libmpfr-dev zlib1g-dev
 
       - name: Cache compiled solver tools
         uses: actions/cache@v4

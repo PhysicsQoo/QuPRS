@@ -103,7 +103,7 @@ def classify(paths: list[str]) -> dict[str, bool]:
             return {key: True for key in ROUTES}
         if path == HOMEPAGE_WORKFLOW or path.startswith(("website/", "scripts/site/")):
             result["homepage"] = True
-        if path == BROWSER_WORKFLOW or path.startswith(("rust/", "web/", "scripts/web/")):
+        if path in {BROWSER_WORKFLOW, "scripts/install_linux_deps.sh"} or path.startswith(("rust/", "web/", "scripts/web/")):
             result["browser"] = True
         if (path == DOC_REFERENCE_WORKFLOW or path in DOC_REFERENCE_FILES or
                 path.startswith(("docs/site/", "rust/quprs/", "src/QuPRS/pathsum/gates/"))):

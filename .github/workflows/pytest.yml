@@ -143,7 +143,7 @@ jobs:
       # ==========================================
       - name: Install system dependencies (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y cmake libgmp-dev libmpfr-dev zlib1g-dev
+        run: sudo sh scripts/install_linux_deps.sh --apt-packages cmake libgmp-dev libmpfr-dev zlib1g-dev
       
       - name: Install system dependencies (macOS)
         if: runner.os == 'macOS'

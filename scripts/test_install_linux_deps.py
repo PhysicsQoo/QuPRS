@@ -1,0 +1,95 @@
+"""Run real POSIX shell policy with fake package commands; no network/root."""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+SCRIPT = Path(__file__).resolve().with_name("install_linux_deps.sh")
+
+
+class AptPolicyTests(unittest.TestCase):
+    def run_policy(self, mode, *packages, option="--apt-packages"):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            log = root / "log"
+            log.touch()
+
+            def stub(name, body):
+                path = root / name
+                path.write_text("#!/bin/sh\nset -eu\n" + body)
+                path.chmod(0o755)
+
+            stub("dpkg-query", """
+case "$*" in
+  *'db:Status-Status'*)
+    if [ "$MODE" = installed ] || [ -f "$STATE" ]; then printf installed; else exit 1; fi ;;
+  *) printf 'libmpfr-dev\\t1.0\\n' ;;
+esac
+""")
+            stub("timeout", 'shift 3\nexec "$@"\n')
+            stub("sleep", "exit 0\n")
+            stub("apt-get", """
+printf '%s\\n' "$*" >> "$LOG"
+case "$*" in
+  *' update '*) if [ "$MODE" = index-fail ]; then exit 100; fi ;;
+  *--download-only*)
+    if [ "$MODE" = persistent ]; then exit 100; fi
+    if [ "$MODE" = transient ] && [ ! -f "$STATE.retry" ]; then touch "$STATE.retry"; exit 100; fi ;;
+  *--no-download*)
+    if [ "$MODE" = dpkg-fail ]; then exit 42; fi
+    if [ "$MODE" != verify-fail ]; then touch "$STATE"; fi ;;
+  *) exit 99 ;;
+esac
+""")
+            env = dict(os.environ, PATH=str(root)+os.pathsep+os.environ["PATH"],
+                       MODE=mode, LOG=str(log), STATE=str(root/"installed"))
+            result = subprocess.run(["sh", str(SCRIPT), option, *packages],
+                                    env=env, text=True, capture_output=True, timeout=10)
+            return result, log.read_text().splitlines()
+
+    def test_installed_skips_network(self):
+        r, log = self.run_policy("installed", "libmpfr-dev")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(log, [])
+
+    def test_transient_download_retries_fresh_indexes(self):
+        r, log = self.run_policy("transient", "libmpfr-dev")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(sum(" update " in x for x in log), 2)
+        self.assertEqual(sum("--download-only" in x for x in log), 2)
+        self.assertEqual(sum("--no-download" in x for x in log), 1)
+
+    def test_no_recommends_policy_preserved(self):
+        r, log = self.run_policy("transient", "libmpfr-dev", option="--apt-packages-no-recommends")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(all("APT::Install-Recommends=false" in x for x in log if " install " in x))
+
+    def test_persistent_download_failure_does_not_install(self):
+        r, log = self.run_policy("persistent", "libmpfr-dev")
+        self.assertEqual(r.returncode, 100)
+        self.assertEqual(sum("--download-only" in x for x in log), 2)
+        self.assertFalse(any("--no-download" in x for x in log))
+
+    def test_update_failure_never_uses_stale_indexes(self):
+        r, log = self.run_policy("index-fail", "libmpfr-dev")
+        self.assertEqual(r.returncode, 100)
+        self.assertEqual(len(log), 2)
+        self.assertTrue(all(" update " in x for x in log))
+
+    def test_dpkg_failure_preserves_exit_code_without_retry(self):
+        r, log = self.run_policy("dpkg-fail", "libmpfr-dev")
+        self.assertEqual(r.returncode, 42)
+        self.assertEqual(sum("--no-download" in x for x in log), 1)
+
+    def test_verification_failure_and_invalid_args(self):
+        r, _ = self.run_policy("verify-fail", "libmpfr-dev")
+        self.assertEqual(r.returncode, 1)
+        for packages in ((), ("--allow-unauthenticated",)):
+            r, log = self.run_policy("installed", *packages)
+            self.assertEqual(r.returncode, 2)
+            self.assertEqual(log, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

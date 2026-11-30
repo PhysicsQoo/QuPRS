@@ -9,6 +9,7 @@ on:
       - 'web/**'
       - 'rust/**'
       - 'scripts/web/**'
+      - 'scripts/install_linux_deps.sh'
       - 'docs/site/**'
       - 'docs/requirements-site.txt'
       - 'docs/requirements-versioned.txt'

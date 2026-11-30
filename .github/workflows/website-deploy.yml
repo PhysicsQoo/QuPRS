@@ -94,7 +94,7 @@ jobs:
         run: |
           set -euo pipefail
           python scripts/site/website-impact.py \
-            --base "$BASE_SHA" --head "$HEAD_SHA" \
+            --base "$BASE_SHA" --head "$HEAD_SHA" --dev-publication \
             --github-output "$GITHUB_OUTPUT"
       - name: Summarize exactly selected dev publication lanes
         env:

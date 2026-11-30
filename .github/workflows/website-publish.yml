@@ -244,6 +244,12 @@ jobs:
           ref: ${{ inputs.target == 'playground-stable' && needs.policy.outputs.artifact_mode == 'true' && needs.policy.outputs.source_sha || github.sha }}
           path: source
           persist-credentials: false
+      - name: Check out trusted Pages publication policy
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: policy
+          persist-credentials: false
       - uses: actions/checkout@v4
         with:
           ref: gh-pages
@@ -286,8 +292,10 @@ jobs:
         if: ${{ inputs.target != 'playground-stable' }}
         run: |
           set -euo pipefail
+          reviewed_base="$(git -C pages rev-parse HEAD)"
           case "$TARGET" in
             playground)
+              owned_path=playground/dev
               test "$(tr -d '\r\n' < browser-site/source-sha.txt)" = "$GITHUB_SHA"
               test -f browser-site/index.html
               test -f browser-site/app.js
@@ -299,6 +307,7 @@ jobs:
               python3 source/scripts/web/stage-versioned-pages.py dev browser-site pages --sha "$GITHUB_SHA"
               ;;
             homepage)
+              owned_path=index.html
               python3 source/scripts/site/stage-homepage.py source/website pages "$GITHUB_SHA"
               ;;
             *) exit 1 ;;
@@ -335,10 +344,10 @@ jobs:
           git -C pages config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           if ! git -C pages diff --cached --quiet; then
             git -C pages commit -m "site: publish validated $TARGET"
-            git -C pages push origin HEAD:gh-pages
           fi
-          git -C pages fetch --no-tags origin gh-pages
-          test "$(git -C pages rev-parse HEAD)" = "$(git -C pages rev-parse FETCH_HEAD)"
+          published="$(python3 policy/scripts/web/publish_owned_paths.py --repo pages \
+            --base "$reviewed_base" --reviewed "$(git -C pages rev-parse HEAD)" --path "$owned_path")"
+          git -C pages reset --hard "$published"
           echo "Published $TARGET to gh-pages without altering sibling subtrees." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Request and verify real GitHub Pages publication
@@ -430,7 +439,7 @@ jobs:
           set -euo pipefail
           test "$(tr -d '\r\n' < browser-site/source-sha.txt)" = "$SOURCE_SHA"
           if [[ "$ARTIFACT_MODE" == true ]]; then
-            bash source/scripts/web/publish-stable-pages.sh browser-site pages "$RELEASE_TAG" "$SOURCE_SHA" "$RELEASE_SHA"
+            bash policy/scripts/web/publish-stable-pages.sh browser-site pages "$RELEASE_TAG" "$SOURCE_SHA" "$RELEASE_SHA"
           else
-            bash source/scripts/web/publish-stable-pages.sh browser-site pages "$RELEASE_TAG" "$SOURCE_SHA"
+            bash policy/scripts/web/publish-stable-pages.sh browser-site pages "$RELEASE_TAG" "$SOURCE_SHA"
           fi

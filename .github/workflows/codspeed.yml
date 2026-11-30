@@ -227,6 +227,7 @@ jobs:
     if: ${{ needs.ci-impact.outputs.run_heavy == 'true' && github.event.action != 'edited' && !(github.event_name == 'workflow_dispatch' && inputs.pilot_only) }}
     name: Run benchmarks
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -235,6 +236,7 @@ jobs:
         num_shards: [5]
     env:
       BINARY_DIR: src/QuPRS/utils
+      QUPRS_SOLVER_INCLUSIVE_SIMULATION: '1'
       HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       QUPRS_CODSPEED_EXPORT: ${{ github.workspace }}/simulation-${{ matrix.shard_id }}.json
     steps:
@@ -287,6 +289,7 @@ jobs:
       - name: Verify all five benchmark shards and paper input integrity (shard 0)
         if: matrix.shard_id == 0
         run: |
+          python -m pytest -q test/test_codspeed_suite_compatibility.py test/test_codspeed_cross_instrument.py
           python scripts/check_codspeed_shards.py
           python scripts/paper_corpus_audit.py --json "$RUNNER_TEMP/paper_corpus_sha256.json"
 
@@ -316,13 +319,13 @@ jobs:
           # Do not compare v5 reports against pre-v5 measurements.
           cycle-estimation: 'true'
           exclude-allocations: 'false'
-          # Evaluate solver subprocess instrumentation independently.
-          simulation-track-subprocess: 'false'
+          # Full verification CPU, including actual external solver children.
+          simulation-track-subprocess: 'true'
           run: pytest test/test_Feynman.py test/test_MQT.py benchmarks/codspeed/test_mqt_qasm261_simulation.py --codspeed --shard-id ${{ matrix.shard_id }} --num-shards ${{ matrix.num_shards }}
 
       - name: Save original Simulation measurement and SHA
         run: |
-          python scripts/write_codspeed_sha_manifest.py --sha "$HEAD_SHA" --family simulation-shard --instrument simulation --shard ${{ matrix.shard_id }} --measurement "$QUPRS_CODSPEED_EXPORT" --output "$RUNNER_TEMP/manifest.json"
+          python scripts/write_codspeed_sha_manifest.py --sha "$HEAD_SHA" --family simulation-shard --instrument simulation --suite-id quprs-solver-inclusive-simulation-44-v1 --num-shards 5 --shard ${{ matrix.shard_id }} --measurement "$QUPRS_CODSPEED_EXPORT" --output "$RUNNER_TEMP/manifest.json"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -820,7 +823,7 @@ jobs:
           if [[ "$PYTHON_CORE" == true ]]; then flags+=(--require-python-core); fi
           python scripts/report_codspeed_cross_instrument.py \
             --artifacts cross-evidence --head-sha "$HEAD_SHA" \
-            --base-sha "$BASE_SHA" --output cross-instrument-report.json \
+            --base-sha "$BASE_SHA" --require-solver-inclusive --output cross-instrument-report.json \
             --summary "$GITHUB_STEP_SUMMARY" "${flags[@]}"
       - name: Preserve complete cross-instrument audit
         if: always()
@@ -1511,3 +1514,5 @@ jobs:
             ${{ runner.temp }}/qoo170-real-abba-head-freeze.txt
           if-no-files-found: warn
           retention-days: 14
+
+

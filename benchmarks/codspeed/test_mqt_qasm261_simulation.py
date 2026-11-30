@@ -1,8 +1,8 @@
 """Original 32 Simulation cases PLUS 12 separately identified Qiskit261 CPU cases.
 
-This module only runs as part of CodSpeed. The 12 retired Ganak aliases from pre-release dev were not Solver-inclusive CPU
-measurements; remaining cases use GPMC as the deterministic representative.
-Real GPMC versus Ganak Solver costs belong in CodSpeed WallTime.
+This module runs as part of CodSpeed. The legacy 12 additive cases use GPMC.
+The versioned solver-inclusive suite preserves these cases and tracks actual
+child Solver CPU; native WallTime remains the end-to-end acceptance metric.
 
 The original MQTBench input QASM
 remains unchanged; only the corresponding target is re-transpiled with pinned
@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 
 import pytest
+from benchmarks.codspeed.solver_inclusive_scope import enabled, record_verification
 from QuPRS import check_equivalence
 
 from benchmarks.codspeed.simulation_addon import (
@@ -51,7 +52,7 @@ assert len(_CASE_PARAMS) == QASM261_COUNT
     "case_id,filename,strategy,reverse,solver,backend", _CASE_PARAMS
 )
 def test_versioned_mqt_simulation(
-    benchmark, case_id, filename, strategy, reverse, solver, backend,
+    benchmark, case_id, filename, strategy, reverse, solver, backend, record_property,
 ):
     if not os.environ.get("CODSPEED_ENV") and not os.environ.get("QUPRS_QASM261_SIMULATION_SMOKE"):
         pytest.skip("Additive QASM261 Simulation runs under CodSpeed, not general pytest")
@@ -59,6 +60,7 @@ def test_versioned_mqt_simulation(
     result = benchmark(
         verify_additive_pair, filename, strategy, reverse, solver, backend,
     )
+    record_verification(record_property, result, solver)
     verdict = str(result.equivalent)
     metadata = {
         "benchmark_suite": QASM261_SUITE_ID,
@@ -92,3 +94,9 @@ def test_versioned_mqt_simulation(
             f"{verdict} (not a comparable successful Simulation case)"
         )
     benchmark.extra_info.update(metadata)
+
+
+# Separate measurement identity; historical node IDs remain available.
+if enabled():
+    test_versioned_mqt_simulation_solver_inclusive_v1 = test_versioned_mqt_simulation
+    del test_versioned_mqt_simulation

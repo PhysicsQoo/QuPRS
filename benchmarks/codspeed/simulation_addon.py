@@ -1,8 +1,8 @@
 """12 distinct source-pinned QASM261 Hybrid CPU cases; preserve original legacy 32.
 
-Before v0.14 release, retire only the 12 additive Ganak aliases: external
-Solver is excluded from CPU Simulation. Ganak itself is timed by WallTime.
-The 12 surviving GPMC URI identities remain byte-for-byte stable.
+Historical host-only v0.14 suite retired the 12 additive Ganak aliases.
+The surviving GPMC canonical URI identities remain byte-for-byte stable.
+The new solver-inclusive suite uses separately versioned measurement URIs.
 """
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ QASM261_CASES = (
     ("qft16", "qft_nativegates_ibm_qiskit_opt0_16.qasm", "proportional", True),
     ("vqe4", "vqe_nativegates_ibm_qiskit_opt0_4.qasm", "proportional", False),
 )
-SOLVERS = ("gpmc",)  # CPU modeled instruction work, not a child Solver comparison
+SOLVERS = ("gpmc",)  # Preserve the pinned additive cohort; not a solver comparison.
 BACKENDS = ("python", "rust")
 QASM261_SUITE_ID = "qiskit-2.6.1-opt0-v2-cpu"
 QASM261_NODE_PREFIX = "benchmarks/codspeed/test_mqt_qasm261_simulation.py::test_versioned_mqt_simulation"

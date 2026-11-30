@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Publish an immutable snapshot first, then the stable alias. Signed release
 # provenance and exact-source WASM/Chromium qualification are mandatory upstream.
-set -euo pipefail
+set -Eeuo pipefail
+publisher="$(realpath "$(dirname "${BASH_SOURCE[0]}")/publish_owned_paths.py")"
 [[ "$#" == 4 || "$#" == 5 ]]
 artifact_mode=false
 if [[ "$#" == 5 ]]; then artifact_mode=true; fi
@@ -31,23 +32,23 @@ git -C "$pages" diff --quiet
 test -z "$(git -C "$pages" diff --cached --name-only)"
 test "$(git -C "$pages" rev-parse HEAD)" = "$(git -C "$pages" rev-parse refs/heads/gh-pages)"
 
+# Stable publication reads the complete version inventory. Treat the entire
+# Playground tree as owned; Docs, homepage and PR previews remain independent.
+promotion_reviewed=""
 commit_push() {
-  local title="$1" pushed remote
-  if git -C "$pages" diff --cached --quiet; then return; fi
-  git -C "$pages" diff --cached --check -- playground/versions.json playground/stable-release.json
-  git -C "$pages" commit -m "$title"
-  pushed="$(git -C "$pages" rev-parse HEAD)"
-  git -C "$pages" push origin HEAD:gh-pages
-  if ! git -C "$pages" fetch --no-tags origin gh-pages; then
-    echo "::error::Cannot fetch gh-pages after publishing $pushed" >&2
-    return 1
+  local title="$1" base reviewed remote
+  base="$(git -C "$pages" rev-parse HEAD)"
+  if ! git -C "$pages" diff --cached --quiet; then
+    git -C "$pages" diff --cached --check -- playground/versions.json playground/stable-release.json
+    git -C "$pages" commit -m "$title"
   fi
-  remote="$(git -C "$pages" rev-parse FETCH_HEAD)"
-  if [[ "$remote" != "$pushed" ]]; then
-    echo "::error::gh-pages changed during publication: pushed=$pushed remote=$remote" >&2
-    return 1
+  reviewed="$(git -C "$pages" rev-parse HEAD)"
+  if [[ "${promoted:-false}" == true ]]; then
+    promotion_reviewed="$reviewed"
   fi
-  echo "Confirmed gh-pages at published commit $pushed"
+  remote="$(python3 "$publisher" --repo "$pages" --base "$base" --reviewed "$reviewed" --path playground)"
+  git -C "$pages" reset --hard "$remote"
+  echo "Confirmed reviewed Playground tree at $remote"
 }
 
 # A GITHUB_TOKEN branch push does not reliably schedule Pages deployment.
@@ -56,7 +57,8 @@ commit_push() {
 # This avoids racing the built-in deployment and tolerates duplicate cancelled
 # runs as long as an exact-SHA success is eventually recorded.
 wait_for_pages() {
-  local target_sha="$1" deadline fallback_after status last_status="" runs
+  local target_sha="$1" deadline fallback_after status last_status="" runs remote target_tree
+  target_tree="$(git -C "$pages" rev-parse "$target_sha:playground")"
   local fallback_requested=false
   deadline=$((SECONDS + 900))
   fallback_after=$((SECONDS + 75))
@@ -78,6 +80,14 @@ wait_for_pages() {
           return 1
           ;;
         absent|cancelled)
+          git -C "$pages" fetch --no-tags origin gh-pages
+          remote="$(git -C "$pages" rev-parse FETCH_HEAD)"
+          test "$(git -C "$pages" rev-parse "$remote:playground")" = "$target_tree"
+          if [[ "$remote" != "$target_sha" ]]; then
+            target_sha="$remote"
+            last_status=""
+            continue
+          fi
           if [[ "$fallback_requested" == false ]] && (( SECONDS >= fallback_after )); then
             echo "::notice::No usable Pages deployment for $target_sha after 75s; requesting one legacy build"
             if ! gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds" >/dev/null; then
@@ -148,26 +158,23 @@ rollback() {
   local failure=$?
   trap - ERR
   if [[ "$promoted" == true ]]; then
-    # Never roll back somebody else's newer gh-pages revision. The publication
-    # lock serializes cooperating workflows; this guard also protects against
-    # unrelated out-of-band branch edits or a failed push.
-    local local_sha remote_sha
-    local_sha="$(git -C "$pages" rev-parse HEAD)"
-    remote_sha="$(git -C "$pages" ls-remote origin refs/heads/gh-pages | cut -f1)" || remote_sha=""
-    if [[ -n "$remote_sha" && "$remote_sha" == "$local_sha" &&
-          "$local_sha" != "$before_alias" ]]; then
-      echo "::error::Stable promotion failed; restoring prior alias on gh-pages" >&2
-      if git -C "$pages" restore --source="$before_alias" --staged --worktree -- playground &&
-         ! git -C "$pages" diff --cached --quiet; then
-        git -C "$pages" commit -m "site: restore prior Playground stable alias"
-        git -C "$pages" push origin HEAD:gh-pages || true
-        wait_for_pages "$(git -C "$pages" rev-parse HEAD)" || true
-        if [[ -n "$previous_sha" ]]; then
-          echo "Prior source SHA: $previous_sha" >> "$GITHUB_STEP_SUMMARY"
-        fi
+    # Replay the inverse transition only while the owned tree is exactly the
+    # reviewed promotion (or already rolled back). Preserve sibling updates.
+    local remote
+    if [[ -n "$promotion_reviewed" && "$promotion_reviewed" != "$before_alias" ]] &&
+       remote="$(python3 "$publisher" --repo "$pages" --base "$promotion_reviewed" \
+         --reviewed "$before_alias" --path playground)"; then
+      git -C "$pages" reset --hard "$remote"
+      if wait_for_pages "$remote"; then
+        echo "Rollback tree deployed: $remote" >> "$GITHUB_STEP_SUMMARY"
+      else
+        echo "::error::Rollback tree pushed but deployment was not confirmed" >&2
+      fi
+      if [[ -n "$previous_sha" ]]; then
+        echo "Prior source SHA: $previous_sha" >> "$GITHUB_STEP_SUMMARY"
       fi
     else
-      echo "::error::Could not safely roll back: publication HEAD differs from live gh-pages" >&2
+      echo "::error::Could not safely roll back the reviewed Playground tree" >&2
     fi
   fi
   exit "$failure"

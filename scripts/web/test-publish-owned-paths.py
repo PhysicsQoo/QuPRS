@@ -131,6 +131,33 @@ class PublicationTest(unittest.TestCase):
         self.assertEqual(self.git(self.writer, "show", published + ":playground/index"), "stable")
         self.assertEqual(self.git(self.writer, "show", published + ":playground/dev/index"), "dev")
 
+    def test_rollback_preserves_sibling_change(self):
+        self.write(self.writer, "playground/index", "promoted")
+        reviewed = self.commit(self.writer)
+        published = publisher.publish(self.writer, self.base, reviewed, ["playground"])
+        self.git(self.other, "pull", "--ff-only")
+        self.remote_edit("docs/old", "later docs")
+        rolled = publisher.publish(self.writer, reviewed, self.base, ["playground"])
+        self.assertNotEqual(rolled, published)
+        self.assertEqual(self.git(self.writer, "show", rolled + ":playground/index"), "playground")
+        self.assertEqual(self.git(self.writer, "show", rolled + ":docs/old"), "later docs")
+
+    def test_rollback_refuses_newer_owned_tree(self):
+        self.write(self.writer, "playground/index", "promoted")
+        reviewed = self.commit(self.writer)
+        publisher.publish(self.writer, self.base, reviewed, ["playground"])
+        self.git(self.other, "pull", "--ff-only")
+        self.remote_edit("playground/index", "newer release")
+        with self.assertRaisesRegex(RuntimeError, "Owned paths changed"):
+            publisher.publish(self.writer, reviewed, self.base, ["playground"])
+
+    def test_preview_isolation(self):
+        self.write(self.writer, "pr-preview/pr-1/index.html", "reviewed")
+        reviewed = self.commit(self.writer)
+        self.remote_edit("pr-preview/pr-2/index.html", "other preview")
+        published = publisher.publish(self.writer, self.base, reviewed, ["pr-preview/pr-1"])
+        self.assertEqual(self.git(self.writer, "show", published + ":pr-preview/pr-2/index.html"), "other preview")
+
 
 if __name__ == "__main__":
     unittest.main()

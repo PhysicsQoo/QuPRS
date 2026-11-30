@@ -40,6 +40,11 @@ fn packaged_binary_matches_the_pinned_release() {
     let path = std::path::Path::new(env!("GANAK_BIN_PATH"));
     let info = distribution::diagnostics(path, false).unwrap();
     assert!(info.contains("pinned=true"));
+    assert!(info.contains(distribution::UPSTREAM_SHA));
+    let fast = distribution::diagnostics_with_deadline(path, false, None).unwrap();
+    assert!(fast.contains("identity_source=pinned_sha256"));
+    assert!(fast.contains(distribution::UPSTREAM_SHA));
+    assert!(!info.contains("identity_source=pinned_sha256"));
 }
 
 #[test]

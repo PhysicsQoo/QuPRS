@@ -116,7 +116,22 @@ impl WmcManager {
         // expensive to hash. Generate each CNF literal's MPFR weight directly
         // and retain its original precision/serialized value. This may cost
         // more for repeated angles; CodSpeed decides whether to retain it.
-        for (mono, coeff) in &ps.p.terms {
+        // Canonical monomial traversal for cross-target browser capture/replay.
+        // FxHash bucket order is not a stable cross-architecture contract.
+        #[cfg(feature="browser-transport")]
+        let ordered_terms = if crate::browser_transport::active() {
+            let mut terms: Vec<_> = ps.p.terms.iter().collect();
+            terms.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+            Some(terms)
+        } else {
+            None
+        };
+        #[cfg(feature="browser-transport")]
+        let terms = ordered_terms.iter().flatten().copied()
+            .chain(ps.p.terms.iter().filter(|_| ordered_terms.is_none()));
+        #[cfg(not(feature="browser-transport"))]
+        let terms = &ps.p.terms;
+        for (mono, coeff) in terms {
             // Do not compute an f64 weight at all when the precise GPMC
             // distance-mode input is selected. The separate optional map
             // owns the original source phase's decimal weight.
@@ -290,7 +305,12 @@ impl WmcManager {
         for i in 0..ps.v.num_qubits {
             let a = self.get_dimacs_var(i as u32);
             
-            let anf_vec: Vec<Monomial> = ps.f.functions[i].iter().cloned().collect();
+            #[allow(unused_mut)]
+            let mut anf_vec: Vec<Monomial> = ps.f.functions[i].iter().cloned().collect();
+            #[cfg(feature="browser-transport")]
+            if crate::browser_transport::active() {
+                anf_vec.sort_unstable();
+            }
             let b = self.encode_anf(&anf_vec); 
             
             self.clauses.push(vec![-a, b]); // a -> b

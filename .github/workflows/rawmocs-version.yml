@@ -1,0 +1,259 @@
+name: RaWMoCS version admission
+on:
+  pull_request:
+    branches: [dev]
+    paths:
+      - 'scripts/web/rawmocs-release.json'
+      - 'scripts/web/rawmocs-release.py'
+      - 'rust/Cargo.lock'
+      - 'rust/quprs/Cargo.lock'
+      - 'rust/quprs/Cargo.toml'
+      - 'rust/quprs/src/lib.rs'
+      - 'rust/quprs/tests/rawmocs_native.rs'
+      - 'src/QuPRS/interface/load_qiskit.py'
+      - 'src/QuPRS/interface/rust_isolation.py'
+      - 'src/QuPRS/interface/ps2wmc.py'
+      - 'src/QuPRS/utils/solver_adapter.py'
+      - 'src/QuPRS/utils/precision_count.py'
+      - 'test/test_rawmocs_python_api.py'
+      - 'test/test_default_rust_backend.py'
+      - 'scripts/web/test_rawmocs_update_contract.py'
+      - 'scripts/web/rawmocs_admission_scope.py'
+      - 'scripts/web/test_rawmocs_admission_scope.py'
+      - 'web/**'
+      - 'rust/web/src/lib.rs'
+      - '.github/workflows/rawmocs-version.yml'
+      - '.github/scripts/ci-impact-reuse.cjs'
+      - '.github/scripts/test-ci-impact-reuse.cjs'
+      - '.github/scripts/codspeed-pr-impact.cjs'
+      - 'pyproject.toml'
+      - 'rust/Cargo.toml'
+      - 'rust/python_ffi/**'
+      - 'rust/quprs/src/**'
+      - 'rust/quprs/build.rs'
+      - 'rust/quprs/tests/**'
+      - 'src/QuPRS/**'
+      - 'test/conftest.py'
+      - 'scripts/install_gpmc_release.py'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact newer stable RaWMoCS version, or latest (explicit refresh)
+        required: true
+        default: latest
+        type: string
+      full_validation:
+        description: Revalidate official assets and APIs even when already current
+        required: false
+        default: false
+        type: boolean
+permissions:
+  contents: read
+concurrency:
+  group: rawmocs-version-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+jobs:
+  admission:
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      changed: ${{ steps.plan.outputs.changed }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+      QUPRS_SOLVER_PROVISION: external
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Offline unified pin and update contracts
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          python3 scripts/web/test_rawmocs_update_contract.py -v
+          python3 scripts/web/test_rawmocs_admission_scope.py -v
+          python3 scripts/web/rawmocs-release.py check
+          python3 -m py_compile src/QuPRS/interface/load_qiskit.py src/QuPRS/interface/rust_isolation.py
+          if git grep -n 'rawmocs_rust_native' -- rust/quprs/src rust/quprs/tests src/QuPRS web; then exit 1; fi
+      - name: Select full release admission only when necessary
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          EVENT: ${{ github.event_name }}
+        run: python3 scripts/web/rawmocs_admission_scope.py
+      - name: Resolve previous successful full admission
+        if: github.event_name == 'pull_request' && steps.scope.outputs.full == 'true'
+        id: reuse
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const resolve = require('./.github/scripts/ci-impact-reuse.cjs');
+            await resolve({
+              github, context, core,
+              workflowFile: 'rawmocs-version.yml',
+              requiredJobs: [{
+                name: 'admission', count: 1,
+                requiredSteps: [
+                  'Offline unified pin and update contracts',
+                  'Verify current official assets (PR or explicit full revalidation)',
+                  'Native registry dependency and scoped tests',
+                  'Python API and public Rust FFI admission (official source distribution)'
+                ]
+              }]
+            });
+      - name: Resolve official release metadata before allocating Rust
+        if: github.event_name == 'workflow_dispatch'
+        id: plan
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          python3 scripts/web/rawmocs-release.py plan "$REQUESTED_VERSION" --plan-file "$RUNNER_TEMP/rawmocs-plan.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          p=json.loads((Path(os.environ["RUNNER_TEMP"])/"rawmocs-plan.json").read_text())
+          with open(os.environ["GITHUB_OUTPUT"],"a") as f:
+              f.write("changed="+str(p["base"]!=p["candidate"]).lower()+"\n")
+          PY
+      - name: Select expensive asset and API validation
+        id: full
+        env:
+          ROUTED_FULL: ${{ steps.scope.outputs.full }}
+          FORCE_FULL: ${{ inputs.full_validation }}
+          EVENT: ${{ github.event_name }}
+          CHANGED: ${{ steps.plan.outputs.changed }}
+          REUSE_RUN_HEAVY: ${{ steps.reuse.outputs.run_heavy }}
+          REUSE_RUN_ID: ${{ steps.reuse.outputs.reused_run_id }}
+          MEASURED_HEAD: ${{ steps.reuse.outputs.measured_head_sha }}
+        run: |
+          set -euo pipefail
+          full="$ROUTED_FULL"
+          if [[ "$EVENT" == workflow_dispatch ]]; then
+            test "$CHANGED" = true || test "$CHANGED" = false
+            full=false
+            if [[ "$CHANGED" == true || "$FORCE_FULL" == true ]]; then full=true; fi
+          fi
+          mode=OFFLINE
+          if [[ "$full" == true ]]; then mode=FULL; fi
+          if [[ "$EVENT" == pull_request && "$full" == true && "$REUSE_RUN_HEAVY" == false ]]; then
+            if [[ "$REUSE_RUN_ID" =~ ^[0-9]+$ && "$MEASURED_HEAD" =~ ^[0-9a-f]{40}$ ]]; then
+              full=false
+              mode=REUSED_FULL
+              printf 'Reused full admission: run %s, measured HEAD %s (not a new measurement)\n' "$REUSE_RUN_ID" "$MEASURED_HEAD" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          echo "run=$full" >> "$GITHUB_OUTPUT"
+          echo "RAWMOCS_FULL_ADMISSION=$full"
+          echo "RAWMOCS_ADMISSION_MODE=$mode"
+          echo "RaWMoCS admission mode: $mode" >> "$GITHUB_STEP_SUMMARY"
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.full.outputs.run == 'true'
+      - uses: Swatinem/rust-cache@v2
+        if: steps.full.outputs.run == 'true'
+        with:
+          workspaces: rust -> target
+          key: rawmocs-version-admission
+          cache-workspace-crates: "false"
+      - name: Apply planned update and retain verified official assets
+        if: github.event_name == 'workflow_dispatch' && steps.plan.outputs.changed == 'true'
+        run: |
+          python3 scripts/web/rawmocs-release.py apply-plan --plan-file "$RUNNER_TEMP/rawmocs-plan.json" --download-dir "$RUNNER_TEMP/rawmocs"
+      - name: Verify current official assets (PR or explicit full revalidation)
+        if: steps.full.outputs.run == 'true' && steps.plan.outputs.changed != 'true'
+        run: python3 scripts/web/rawmocs-release.py fetch "$RUNNER_TEMP/rawmocs"
+      - name: Native registry dependency and scoped tests
+        if: steps.full.outputs.run == 'true'
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libgmp-dev libmpfr-dev m4 make gcc g++
+          cargo test --locked --manifest-path rust/Cargo.toml -p quprs --features rawmocs-native --test rawmocs_native
+      - name: Python API and public Rust FFI admission (official source distribution)
+        if: steps.full.outputs.run == 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/python-evidence" "$RUNNER_TEMP/quprs-wheel"
+          python -m pip install 'maturin>=1.8,<2' 'pytest>=8,<9'
+          v=$(python -c 'import json;print(json.load(open("scripts/web/rawmocs-release.json"))["version"])')
+          CARGO_TARGET_DIR="$RUNNER_TEMP/rawmocs-python-target" python -m pip install "$RUNNER_TEMP/rawmocs/rawmocs-$v.tar.gz"
+          maturin build --locked --features rawmocs-native --interpreter python --out "$RUNNER_TEMP/quprs-wheel" --compatibility off
+          python -m pip install "$RUNNER_TEMP/quprs-wheel/"*.whl
+          python -m pip check
+          python scripts/install_gpmc_release.py --dest "$RUNNER_TEMP/gpmc" | tee "$RUNNER_TEMP/python-evidence/gpmc-provenance.json"
+          export QUPRS_GPMC_PATH="$RUNNER_TEMP/gpmc"
+          export QUPRS_RAWMOCS_ADMISSION=1
+          python -m pytest -q test/test_rawmocs_python_api.py test/test_default_rust_backend.py --junitxml="$RUNNER_TEMP/python-evidence/junit.xml" 2>&1 | tee "$RUNNER_TEMP/python-evidence/pytest.log"
+          echo R4_DEFAULT_RUST_ADMISSION_PASS
+          python -m pip freeze > "$RUNNER_TEMP/python-evidence/pip-freeze.txt"
+          echo RAWMOCS_PYTHON_API_ADMISSION_PASS
+          # Replay the reviewed official wheel against the same installed
+          # QuPRS FFI; no second QuPRS or RaWMoCS native compilation.
+          python3 scripts/web/rawmocs-release.py fetch-wheel "$RUNNER_TEMP/rawmocs-wheel" --wheel-platform manylinux_2_28_x86_64
+          python -m pip install --force-reinstall --no-deps "$RUNNER_TEMP/rawmocs-wheel/"*.whl
+          python -m pip check
+          python -m pytest -q test/test_rawmocs_python_api.py test/test_default_rust_backend.py --junitxml="$RUNNER_TEMP/python-evidence/official-wheel-junit.xml" 2>&1 | tee "$RUNNER_TEMP/python-evidence/official-wheel-pytest.log"
+          cp "$RUNNER_TEMP/rawmocs-wheel/"wheel-{distribution,review}.json "$RUNNER_TEMP/python-evidence/"
+          echo RAWMOCS_OFFICIAL_WHEEL_API_ADMISSION_PASS
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.full.outputs.run == 'true'
+        with:
+          name: rawmocs-python-admission-evidence
+          path: ${{ runner.temp }}/python-evidence/
+          if-no-files-found: ignore
+      - name: Save candidate diff for review
+        if: github.event_name == 'workflow_dispatch' && steps.plan.outputs.changed == 'true'
+        run: |
+          git diff --check
+          git diff --binary > "$RUNNER_TEMP/rawmocs-update.patch"
+          git diff --stat
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' && steps.plan.outputs.changed == 'true'
+        with:
+          name: rawmocs-update-candidate
+          path: ${{ runner.temp }}/rawmocs-update.patch
+  propose:
+    if: github.event_name == 'workflow_dispatch' && needs.admission.outputs.changed == 'true'
+    needs: admission
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: rawmocs-update-candidate
+          path: ${{ runner.temp }}/candidate
+      - name: Propose verified update, never merge or publish automatically
+        run: |
+          set -euo pipefail
+          patch="$RUNNER_TEMP/candidate/rawmocs-update.patch"
+          if [[ ! -s "$patch" ]]; then echo 'Already current; no PR'; exit 0; fi
+          git apply --check "$patch"
+          git apply "$patch"
+          python3 scripts/web/rawmocs-release.py check
+          v=$(python3 -c 'import json;print(json.load(open("scripts/web/rawmocs-release.json"))["version"])')
+          branch="automation/rawmocs-$v-${GITHUB_RUN_ID}"
+          git switch -c "$branch"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -u
+          git commit -m "chore: update unified RaWMoCS to $v"
+          git push origin "$branch"
+          gh pr create --draft --base "$GITHUB_REF_NAME" --head "$branch" --title "chore: update RaWMoCS to $v" --body "Unified release pin, exact Cargo lock checksums, official WASM/source review and scoped native tests passed in run $GITHUB_RUN_ID. Full browser/release CI required before merge. If token-created PR events do not start CI, explicitly run the normal PR gates before merge. No automatic publication."

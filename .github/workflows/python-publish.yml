@@ -39,6 +39,10 @@ on:
     paths:
       - '.github/workflows/python-publish.yml'
       - 'scripts/release_artifact_smoke.py'
+      - 'scripts/seal_sdist_lock.py'
+      - 'scripts/stage_native_wheel_source.py'
+      - 'scripts/seal_native_wheel_notices.py'
+      - 'scripts/inspect_native_wheel.py'
       - 'scripts/check_installed_typing.py'
       - 'src/QuPRS/py.typed'
       - '.github/workflows/release-artifact-ci.yml'
@@ -126,6 +130,12 @@ jobs:
             fi
           fi
 
+      - name: Hold native Wheel publication until corresponding-source review
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        run: |
+          echo "::error::RAWMOCS_NATIVE_DISTRIBUTION_HOLD: QuPRS native wheel corresponding source and exact artifact redistribution review pending"
+          exit 1
+
       - name: Verify release publication safety policy
         run: |
           node scripts/test_release_ready_policy.js
@@ -168,7 +178,7 @@ jobs:
   # Parallel platform pipelines; each smoke depends only on its own wheel build.
   platform_wheels:
     name: Platform wheels (${{ matrix.os }})
-    needs: verify_release_ref
+    needs: [verify_release_ref, build_sdist]
     strategy:
       fail-fast: false
       matrix:
@@ -206,6 +216,30 @@ jobs:
 
       - name: Build sdist with build module
         run: python -m build --sdist
+
+      - name: Seal and verify extracted sdist Cargo lock
+        run: |
+          python scripts/seal_sdist_lock.py --self-test
+          python scripts/seal_sdist_lock.py --dist-dir dist
+
+      - name: Prepare shared native Rust source candidate (no compilation)
+        run: python scripts/stage_native_wheel_source.py --dist-dir dist --out "$RUNNER_TEMP/quprs-native-source"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quprs-native-rust-source-candidate
+          path: ${{ runner.temp }}/quprs-native-source/
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Prepare one shared registry notice payload
+        run: python scripts/seal_native_wheel_notices.py prepare --source "$RUNNER_TEMP/quprs-native-source" --payload "$RUNNER_TEMP/quprs-registry-notices/notices.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quprs-registry-notice-payload
+          path: ${{ runner.temp }}/quprs-registry-notices/notices.zip
+          if-no-files-found: error
 
       - name: Upload sdist artifact (for all builds - general purpose)
         uses: actions/upload-artifact@v4
@@ -269,8 +303,8 @@ jobs:
           source "$RUNNER_TEMP/quprs-sdist-env/bin/activate"
           python -m pip install --upgrade pip
           cd "$RUNNER_TEMP"
-          python -m pip install --no-cache-dir "$SDIST"
-          python "$GITHUB_WORKSPACE/scripts/release_artifact_smoke.py" --expected-version "$VERSION"
+          python -m pip install --no-cache-dir --config-settings="build-args=--locked --features rawmocs-native" "$SDIST"
+          python "$GITHUB_WORKSPACE/scripts/release_artifact_smoke.py" --expected-version "$VERSION" --require-rawmocs-native
       - name: Run published Python examples against the installed sdist
         if: matrix.os == 'ubuntu-latest'
         shell: bash

@@ -113,14 +113,26 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.match(text, /name: all-builds-dist-wheels-\$\{\{ inputs\.os \}\}/);
     assert.doesNotMatch(text, /pattern: all-builds-dist-wheels-\*/);
     assert.match(text, /CIBW_ARCHS: \$\{\{ inputs\.arch \}\}/);
+    assert.match(text, /CIBW_BUILD: 'cp311-\*'/);
+    assert.doesNotMatch(text, /CIBW_TEST_(?:COMMAND|EXTRAS)/,
+      "The source correctness matrix owns full pytest; the builder must not repeat it");
+    assert.match(text, /QUPRS_SINGLE_ABI3_WHEEL_PASS/);
+    assert.match(text, /name: quprs-registry-notice-payload/);
+    assert.match(text, /seal_native_wheel_notices\.py repack[\s\S]*?Inventory exact candidate wheel native linkage[\s\S]*?Upload wheel artifacts/);
+    assert.match(text, /--require-rawmocs-native/);
+    assert.match(text, /RAWMOCS_RELEASE_WHEEL_CONSUMER_PASS/);
     assert.match(text, /python-version: \["3\.11", "3\.12", "3\.13", "3\.14"\]/);
   };
   check(common);
   for (const text of [candidate, publisher]) {
     assert.match(text, /uses: \.\/\.github\/workflows\/platform-wheel-ci\.yml/);
+    assert.match(text, /platform_wheels:\n[\s\S]*?needs: \[verify_release_ref, build_sdist\]/);
+    assert.match(text, /seal_native_wheel_notices\.py prepare/);
     assert.doesNotMatch(text, /needs: \[verify_release_ref, build_wheels\]/);
   }
   for (const [name, mutate] of [
+    ["duplicate builder test suite", x => x.replace("CIBW_BUILD: 'cp311-*'", "CIBW_BUILD: 'cp311-*'\n          CIBW_TEST_COMMAND: pytest")],
+    ["lost single ABI3 build", x => x.replace("CIBW_BUILD: 'cp311-*'", "CIBW_BUILD: 'cp3*'")],
     ["lost local build dependency", x => x.replace("needs: build_wheels", "needs: build_sdist")],
     ["cross-platform wheel download", x => x.replace("name: all-builds-dist-wheels-${{ inputs.os }}", "pattern: all-builds-dist-wheels-*")],
   ]) {
@@ -260,7 +272,7 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
       /(  rust_preflight:[\s\S]*?github\.event_name == )'push'/,
       "$1'workflow_dispatch'")],
     ["shorten original Rust archive retention", x => x.replace(
-      "retention-days: 90", "retention-days: 7")],
+      /(name: release-native-\$\{\{ github\.sha \}\}[\s\S]*?retention-days: )90/, (_match, prefix) => prefix + "7")],
     ["preflight skips Rust dry-run", x => x.replace(
       'cargo publish --manifest-path "$RUNNER_TEMP/quprs-crate/Cargo.toml" --dry-run',
       'echo skipped-dry-run')],
@@ -396,9 +408,9 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
   const definitions = fs.readdirSync(".github/workflows")
     .filter(name => /\.ya?ml$/.test(name))
     .sort();
-  const workflowBudget = 49; // post-retirement baseline
+  const workflowBudget = 35; // ratcheted after historical wrapper retirement
   const checkBudget = entries => assert.ok(entries.length <= workflowBudget,
-    "Workflow inventory exceeds 49; consolidate or explicitly review budget");
+    "Workflow inventory exceeds 35; consolidate or explicitly review budget");
   checkBudget(definitions);
   assert.ok(!definitions.includes("python-reduction-profile-paired.yml"),
     "Retired Python-only profiling must not return as a standalone Action");
@@ -447,4 +459,81 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     fast.replace("run: node scripts/test_release_ready_policy.js", "run: echo skipped")),
     undefined, "Policy test must never be replaced with a no-op");
   console.log("Release policy-only PR routing budget and negative controls PASS");
+}
+
+
+// Retirement and surviving coverage: a historical source-paired cost harness
+// is not an evergreen CLI supervisor safety gate. Hosted cohort recipes
+// share one manual owner while preserving native eligibility.
+{
+  for (const path of [".github/workflows/qoo156-cli-hosted-abba.yml",".github/workflows/qoo156-cli-macro-pr-admission.yml",".github/workflows/hosted-solver-expanded-cohort.yml","scripts/qoo156_cli_abba.py","scripts/test_qoo156_verdict_guard.py","benchmarks/codspeed/test_qoo156_cli_supervisor.py","benchmarks/qoo156/single_h.qasm"]) {
+    assert.ok(!fs.existsSync(path), 'retired historical harness returned: '+path);
+  }
+  const cli=fs.readFileSync('rust/cli/tests/supervisor.rs','utf8');
+  for (const name of [
+    'failed_worker_cannot_emit_a_partial_success_verdict',
+    'supervisor_timeout_includes_qasm_read_and_both_cli_modes',
+    'deadline_cancels_detached_process_group_helper_without_partial_verdict',
+    'inherited_output_pipe_cannot_bypass_request_deadline_or_publish_success'
+  ]) assert.ok(cli.includes('fn '+name+'('),'missing CLI safety regression '+name);
+  const hosted=fs.readFileSync('.github/workflows/hosted-solver-comparison.yml','utf8');
+  assert.doesNotMatch(hosted,/^  push:|^  pull_request:/m);
+  assert.match(hosted,/^  workflow_dispatch:/m);
+  assert.match(hosted,/options:\n          - original\n          - expanded\n          - historical-adapter-ab/);
+  assert.match(hosted,/if: inputs\.cohort == 'original' \|\| inputs\.cohort == 'expanded'/);
+  assert.match(hosted,/if: inputs\.cohort == 'historical-adapter-ab'/);
+  assert.ok(!fs.existsSync('.github/workflows/rust-solver-adapter-ab.yml'), 'historical adapter A/B must use the existing manual owner');
+  assert.ok(fs.existsSync('scripts/measure_solver_adapter_ab.py'), 'retain historical adapter timing reproduction script');
+  assert.match(hosted,/BASE_SHA: 2cda80a03686abe1de785d5741101781f12d6c4f/);
+  assert.match(hosted,/for pair in "base 1" "head 1" "head 2" "base 2"/);
+  assert.match(hosted,/scripts\/measure_solver_adapter_ab\.py/);
+  assert.match(hosted,/name: rust-wmc-same-host-ab/);
+  assert.match(hosted,/timeout-minutes: 45/);
+  assert.match(hosted,/if: inputs\.cohort == 'expanded'/);
+  assert.match(hosted,/--case vqe4 --case graphstate16/);
+  assert.match(hosted,/--case grover4 --case qaoa7 --case qft16/);
+  assert.match(hosted,/--warmups 1 --repeats 4/);
+  assert.match(hosted,/--rss-limit-mib 3072 --sample-ms 50/);
+  assert.match(hosted,/budget=130/);
+  assert.match(hosted,/budget=120/);
+  assert.match(hosted,/native-preflight\/selected-cases\.txt/);
+}
+
+
+// Manual research consolidation: shared entry points, not interchangeable
+// scientific claims. Keep all selected measurements and offline analysis.
+{
+  for (const path of [".github/workflows/ffi-phase-solver-attribution.yml",".github/workflows/rust-native-stage-attribution.yml",".github/workflows/rust-elim-success-fixtures.yml",".github/workflows/rust-elim-cost-model-audit.yml"]) {
+    assert.ok(!fs.existsSync(path), 'duplicate research entry point returned: '+path);
+  }
+  const stage=fs.readFileSync('.github/workflows/exclusive-stage-ledger-pilot.yml','utf8');
+  const elim=fs.readFileSync('.github/workflows/rust-per-elim-cost-pilot.yml','utf8');
+  for(const workflow of [stage,elim]) {
+    assert.match(workflow,/^  workflow_dispatch:/m);
+    assert.doesNotMatch(workflow,/^  (push|pull_request|schedule):/m);
+    assert.doesNotMatch(workflow,/research_request:/);
+  }
+  assert.match(stage,/options:\n          - exclusive\n          - ffi\n          - native/);
+  for(const [study,command] of [
+    ['exclusive','.diagnostics/stage_ledger/run_pilot.py'],
+    ['ffi','.diagnostics/ffi_boundary/profile.py'],
+    ['native','.diagnostics/rust_stage_ledger/run.py']
+  ]) {
+    assert.ok(stage.includes("inputs.study == '"+study+"'"));
+    assert.ok(stage.includes('python -u '+command));
+  }
+  assert.equal((stage.match(/maturin develop --release -E dev/g)||[]).length,1);
+  assert.match(stage,/submodules: \$\{\{ inputs\.study == 'native' && 'false' \|\| 'recursive' \}\}/);
+  assert.match(stage,/gpmc-release-source\.txt/);
+  assert.match(elim,/options:\n          - six-family\n          - matched-fixtures\n          - historical-lofo/);
+  assert.match(elim,/if: inputs\.study == 'six-family'/);
+  assert.match(elim,/if: inputs\.study == 'matched-fixtures'/);
+  assert.match(elim,/if: inputs\.study == 'historical-lofo'/);
+  assert.match(elim,/controlled_elim_success_failure_cost_matrix/);
+  assert.match(elim,/\.diagnostics\/elim_timing\/pilot\.py/);
+  assert.match(elim,/\.diagnostics\/elim_success_fixture\/analyze\.py/);
+  const offline=elim.split(/^  source-pinned-model-audit:/m)[1];
+  assert.match(offline,/39528135089/);
+  assert.match(offline,/\.diagnostics\/cost_model_lofo\/validate\.py/);
+  assert.doesNotMatch(offline,/rust-toolchain|maturin|cargo test/);
 }

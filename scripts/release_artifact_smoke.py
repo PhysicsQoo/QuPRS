@@ -23,6 +23,8 @@ from QuPRS import check_equivalence
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--expected-version", required=True)
+    parser.add_argument("--require-rawmocs-native", action="store_true",
+                        help="require the actual installed Rust-native solver, without Python RaWMoCS")
     args = parser.parse_args()
 
     package = distribution("QuPRS")
@@ -100,24 +102,79 @@ def main() -> None:
                     "case": label, "backend": backend, "solver": solver,
                     "equivalent": result.equivalent, "tool_time": result.tool_time,
                 })
-    # Preserve the Rust QASM2 transport contract: unequal explicit scalar
-    # phases cannot be serialized faithfully and must fail closed, even when
-    # their operators are equal up to global phase.
+    if args.require_rawmocs_native:
+        # Rust selection must work independently of the optional CP312
+        # Python package, including when installed under Python 3.11/3.13/3.14.
+        import importlib.util
+        if importlib.util.find_spec("rawmocs") is not None:
+            raise AssertionError("Native-only smoke must not rely on Python rawmocs")
+        for label, circuit, should_match in cases:
+            for safe_mode in (False, True):
+                result = check_equivalence(
+                    identity, circuit, method="wmc_only", tool_name="rawmocs",
+                    backend="rust", timeout=60, safe_mode=safe_mode,
+                )
+                valid = (result.equivalent in {"equivalent", "equivalent*"}
+                         if should_match else result.equivalent == "not_equivalent")
+                if not valid or result.tool_name != "rawmocs" or not result.wmc_solver_invoked:
+                    raise AssertionError(f"Installed native RaWMoCS failed: {label}, safe={safe_mode}, {result}")
+                measurements.append({"case": label, "backend": "rust", "solver": "rawmocs",
+                                     "safe_mode": safe_mode, "equivalent": result.equivalent})
+        print("QUPRS_INSTALLED_RAWMOCS_NATIVE_PASS", flush=True)
+
+    # Finite Qiskit scalar phase is transported separately from QASM.
+    # Require the exact RR label as well as projective WMC equivalence,
+    # and retain a genuine negative and an invalid symbolic input.
+    from qiskit.circuit import Parameter
     explicit_phase = QuantumCircuit(1)
     explicit_phase.global_phase = 0.25
-    if not Operator(identity).equiv(Operator(explicit_phase)):
-        raise AssertionError("Explicit scalar phase oracle unexpectedly disagrees")
-    for solver in ("ganak", "gpmc"):
-        try:
-            check_equivalence(
-                identity, explicit_phase, method="wmc_only",
-                tool_name=solver, backend="rust", timeout=60,
-            )
-        except ValueError as exc:
-            if "global_phase" not in str(exc):
-                raise
-        else:
-            raise AssertionError(f"Rust QASM2 must reject unequal explicit scalar phases: {solver}")
+    phased_neq = explicit_phase.copy()
+    phased_neq.x(0)
+    unbound = QuantumCircuit(1)
+    unbound.global_phase = Parameter("phi")
+    solvers = ("ganak", "gpmc", "rawmocs") if args.require_rawmocs_native else ("ganak", "gpmc")
+    # Ganak's printed complex counts have a known coarse numerical
+    # resolution. Use an exactly representable quarter-turn for its WMC
+    # smoke, not an arbitrary phase at a tolerance it cannot certify.
+    # Arbitrary 0.25 radians remains required for RR, GPMC and RaWMoCS.
+    import math
+    ganak_phase = QuantumCircuit(1)
+    ganak_phase.global_phase = math.pi / 2
+    ganak_neq = ganak_phase.copy()
+    ganak_neq.x(0)
+    for solver in solvers:
+        for safe_mode in (False, True):
+            common = dict(tool_name=solver, backend="rust", timeout=60,
+                          safe_mode=safe_mode, strategy="Naive")
+            rr = check_equivalence(identity, explicit_phase, method="reduction_rules", **common)
+            if rr.equivalent != "equivalent*" or rr.wmc_solver_invoked:
+                raise AssertionError(f"Installed scalar RR label mismatch: {solver}, {rr}")
+            wmc_phase, wmc_neq = ((ganak_phase, ganak_neq)
+                                  if solver == "ganak" else (explicit_phase, phased_neq))
+            for label, circuit, expected_projective in (
+                ("explicit_scalar", wmc_phase, True),
+                ("explicit_scalar_neq", wmc_neq, False),
+            ):
+                if Operator(identity).equiv(Operator(circuit)) != expected_projective:
+                    raise AssertionError(f"Scalar oracle mismatch: {label}")
+                result = check_equivalence(identity, circuit, method="wmc_only", **common)
+                valid = (result.equivalent in {"equivalent", "equivalent*"}
+                         if expected_projective else result.equivalent == "not_equivalent")
+                if not valid or result.tool_name != solver or not result.wmc_solver_invoked:
+                    raise AssertionError(f"Installed scalar WMC mismatch: {label}, {solver}, {result}")
+                measurements.append({"case": label, "backend": "rust", "solver": solver,
+                                     "safe_mode": safe_mode, "equivalent": result.equivalent,
+                                     "scalar_radians": float(circuit.global_phase)})
+            try:
+                check_equivalence(unbound, identity, method="reduction_rules", **common)
+            except ValueError as exc:
+                if "bound numeric" not in str(exc) or "global_phase" not in str(exc):
+                    raise
+            else:
+                raise AssertionError("Unbound scalar phase must fail closed")
+    if float(explicit_phase.global_phase) != 0.25 or float(phased_neq.global_phase) != 0.25:
+        raise AssertionError("Scalar transport mutated caller circuit")
+    print("QUPRS_INSTALLED_SCALAR_TRANSPORT_PASS", flush=True)
 
     # Exercise the *installed archive's* private Python/Rust isolation
     # files. Source-tree editable installs can conceal packaging omissions.

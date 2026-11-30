@@ -27,3 +27,19 @@ Build zlib with `embuilder build zlib`; `em-config CACHE` identifies the Emscrip
 ```
 
 Then run `cmake --build /your/build-directory -j2`. The patched project already adds BrowserTime.cc only for Emscripten and emits gpmc.js/gpmc.wasm. Rebuilding/relinking modified numerical libraries is supported; do not run the clean-source cloning/checksum recipe over an intentionally modified tree. GPMC's MPFR complex arithmetic and search are upstream code. The resource shim uses monotonic elapsed wall time and a linear-memory proxy; it is not OS CPU/RSS measurement. Numerical outputs are not certified end-to-end error bounds.
+
+## Rebuilding QuPRS's standalone phase bridge
+
+The phase bridge uses the same GNU prefix above. Its thin C++ wrapper,
+C bridge, phase header and worker are in the adjacent
+`quprs-phase-bridge/` source directory. From that directory, with the
+same Emscripten SDK and an absolute PREFIX, run:
+
+```sh
+emcc -O2 -I"$PREFIX/include" -c mpfr_weight_bridge.c -o phase.o
+em++ -O2 -fexceptions -I. -I"$PREFIX/include" phase-bridge.cc phase.o -L"$PREFIX/lib" -lmpfr -lgmpxx -lgmp -sMODULARIZE=1 -sEXPORT_NAME=createPhaseBridge -sENVIRONMENT=worker -sEXPORTED_RUNTIME_METHODS=FS,callMain -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=67108864 -sINITIAL_MEMORY=33554432 -o phase.js
+```
+
+Replace phase.js, phase.wasm and phase-worker.js together. The official
+RaWMoCS solver itself is not built by QuPRS; its approved corresponding
+source archive and rebuild instructions are in the versioned RaWMoCS directory.

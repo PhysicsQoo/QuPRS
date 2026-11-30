@@ -45,13 +45,22 @@ pub fn validate(bytes: &[u8], os: &str, arch: &str) -> Result<String, String> {
 }
 
 pub fn diagnostics(path: &Path, overridden: bool) -> Result<String, String> {
-    diagnostics_with_deadline(path, overridden, None)
+    diagnostics_impl(path, overridden, None, true)
 }
 
 pub fn diagnostics_with_deadline(
     path: &Path,
     overridden: bool,
     deadline: Option<crate::clock::Instant>,
+) -> Result<String, String> {
+    diagnostics_impl(path, overridden, deadline, false)
+}
+
+fn diagnostics_impl(
+    path: &Path,
+    overridden: bool,
+    deadline: Option<crate::clock::Instant>,
+    verify_embedded: bool,
 ) -> Result<String, String> {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
@@ -69,24 +78,32 @@ pub fn diagnostics_with_deadline(
     let change_time = { use std::os::unix::fs::MetadataExt; (metadata.ctime(), metadata.ctime_nsec()) };
     #[cfg(not(unix))]
     let change_time = metadata.created();
-    let key = format!("{}:{:?}:{:?}:{}:{overridden}", path.display(), metadata.modified(), change_time, metadata.len());
+    let key = format!("{}:{:?}:{:?}:{}:{overridden}:{verify_embedded}", path.display(), metadata.modified(), change_time, metadata.len());
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     if let Some(info) = cache.lock().unwrap().get(&key) { return Ok(info.clone()); }
-    let info = uncached_diagnostics(path, overridden, deadline)?;
+    let info = uncached_diagnostics(path, overridden, deadline, verify_embedded)?;
     cache.lock().unwrap().insert(key, info.clone());
     Ok(info)
 }
 
-fn uncached_diagnostics(path: &Path, overridden: bool, deadline: Option<crate::clock::Instant>) -> Result<String, String> {
+fn uncached_diagnostics(path: &Path, overridden: bool, deadline: Option<crate::clock::Instant>, verify_embedded: bool) -> Result<String, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("Ganak {}: {e}", path.display()))?;
     let os = std::env::consts::OS;
     let arch = std::env::consts::ARCH;
     let hash = fingerprint(&bytes);
     if !architecture(&bytes, os, arch) { return Err(format!("Wrong Ganak architecture: {os}/{arch}, sha256={hash}")); }
-    let pinned = validate(&bytes, os, arch).is_ok();
+    // Reuse the already-computed digest; validate() would hash the whole
+    // executable again. Architecture was checked immediately above.
+    let fields = asset(os, arch)?;
+    let pinned = hash == fields[4];
     if !overridden && !pinned { return Err(format!("Unverified packaged Ganak: sha256={hash}; rebuild QuPRS")); }
-    // Ganak provenance is also a subprocess. Never bypass the bounded
-    // cancellation policy through the --version preflight.
+    // The manifest binds the exact official bytes to the upstream SHA.
+    // A matching digest is sufficient at runtime. Keep the actual embedded
+    // version probe for explicit distribution audits and unpinned overrides.
+    if pinned && !verify_embedded {
+        return Ok(format!("Ganak requested={VERSION} pinned=true override={overridden} sha256={hash} identity_source=pinned_sha256 upstream_sha={UPSTREAM_SHA}"));
+    }
+    // Explicit audits and unpinned overrides still use the bounded supervisor.
     let version_timeout = crate::clock::Instant::now()
         .checked_add(crate::clock::Duration::from_secs(10))
         .unwrap();

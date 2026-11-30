@@ -17,5 +17,30 @@ vm.runInNewContext(fs.readFileSync('web/engines/host.js','utf8').replaceAll('exp
  // A result arriving after timeout must not be forwarded or reported as success.
  c3.emit({stdout:'late result'});r3.emit({report:{verdict:'incorrect'}});
  assert.equal(r3.messages.length,0);
+ // RaWMoCS phase -> official disposable solver; no fallback.
+ const r4=new W(),h4=context.createHost(r4,'https://example.com/engines/',1000);
+ r4.emit({count_request:{id:4,engine:'rawmocs',cnf:'p cnf 1 0\nc p quprs-phase 1 1 2 0 1 0 96\n'}});
+ const p4=W.all.at(-1);assert.equal(p4.messages[0].id,4);
+ p4.emit({id:4,type:'materialized',cnf:'p cnf 1 0\n',ack:'c o quprs-phase-weights 1'});
+ assert(p4.terminated);const c4=W.all.at(-1);assert.notEqual(c4,p4);
+ assert.equal(c4.messages[0].type,'prepare');assert.equal(c4.messages[0].digits,30);
+ c4.emit({id:4,type:'ready'});assert.equal(c4.messages[1].type,'solve');
+ c4.emit({id:4,type:'count',status:0,stdout:'s SATISFIABLE\nc r mpfr 1 0',stderr:'receipt'});
+ assert(c4.terminated);assert.equal(r4.messages[0].count_result.engine,'rawmocs');
+ assert.equal(r4.messages[0].count_result.ack,'c o quprs-phase-weights 1');
+ r4.emit({report:{verdict:'ok'}});await h4.result;
+ const r5=new W(),h5=context.createHost(r5,'https://example.com/engines/',1000);
+ r5.emit({count_request:{id:5,engine:'rawmocs',cnf:'p cnf 1 0'}});
+ const p5=W.all.at(-1);const before=W.all.length;
+ p5.emit({id:99,type:'materialized',cnf:'p cnf 1 0',ack:null});
+ assert(p5.terminated);assert.equal(W.all.length,before);assert(r5.messages[0].count_result.error);
+ h5.cancel();await assert.rejects(h5.result,e=>e.code==='STOPPED');
+ const r6=new W(),h6=context.createHost(r6,'https://example.com/engines/',1000);
+ r6.emit({count_request:{id:6,engine:'rawmocs',cnf:'p cnf 1 0'}});
+ const p6=W.all.at(-1);p6.emit({id:6,type:'materialized',cnf:'p cnf 1 0',ack:null});
+ const c6=W.all.at(-1);h6.cancel();await assert.rejects(h6.result,e=>e.code==='STOPPED');
+ assert(p6.terminated&&c6.terminated&&r6.terminated);
+ c6.emit({id:6,type:'ready'});assert.equal(r6.messages.length,0);
+ console.log('RaWMoCS explicit phase/solver worker ownership, wrong-id and Stop PASS');
  console.log('Explicit worker ownership / cancellation / timeout PASS');
 })().catch(e=>{console.error(e);process.exitCode=1});

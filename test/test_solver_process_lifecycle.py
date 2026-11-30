@@ -433,10 +433,10 @@ def test_existing_host_sigalrm_timer_is_never_replaced(monkeypatch, failure):
             target = QuantumCircuit(1)
             target.x(0)  # Exact tautology fast path would not run a solver.
             with pytest.raises(RuntimeError, match="intentional solver failure"):
-                check_equivalence(circuit, target, method="wmc_only", timeout=5)
+                check_equivalence(circuit, target, method="wmc_only", backend="python", timeout=5)
         else:
             result = check_equivalence(
-                circuit, circuit, method="reduction_rules", timeout=5
+                circuit, circuit, method="reduction_rules", backend="python", timeout=5
             )
             assert result.equivalent == "equivalent"
         assert signal.getsignal(signal.SIGALRM) is host_handler

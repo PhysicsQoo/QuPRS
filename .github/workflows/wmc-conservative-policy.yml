@@ -45,8 +45,6 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Validate incremental routing contract tests
-        run: node .github/scripts/test-ci-impact-reuse.cjs
       - name: Validate previous successful results for unchanged source
         id: resolve
         uses: actions/github-script@v7

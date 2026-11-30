@@ -25,6 +25,10 @@ if [ ! -f "$PREFIX/lib/libmpfr.a" ]; then
  tar xf downloads/mpfr-4.2.1.tar.xz
  (cd mpfr-4.2.1 && emconfigure ./configure --host=wasm32 --disable-shared --with-gmp="$PREFIX" --prefix="$PREFIX" CFLAGS='-O2 -fPIC' && emmake make -j2 && emmake make install)
 fi
+# Build only QuPRS's phase bridge, sharing the existing GNU prefix.
+# RaWMoCS itself is always consumed as the official release binary.
+emcc -O2 -I"$PREFIX/include" -c "$ROOT/rust/quprs/native/mpfr_weight_bridge.c" -o "$BUILD/phase.o"
+em++ -O2 -fexceptions -I"$ROOT/scripts/web" -I"$PREFIX/include" "$ROOT/scripts/web/phase-bridge.cc" "$BUILD/phase.o" -L"$PREFIX/lib" -lmpfr -lgmpxx -lgmp -sMODULARIZE=1 -sEXPORT_NAME=createPhaseBridge -sENVIRONMENT=worker -sEXPORTED_RUNTIME_METHODS=FS,callMain -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=67108864 -sINITIAL_MEMORY=33554432 -o "$OUT/phase.js"
 git clone https://github.com/PhysicsQoo/GPMC.git gpmc
 git -C gpmc checkout 93cae8dbf2da967e34fea8b7f40bc8f98362e2e0
 cp "$ROOT/scripts/web/BrowserTime.cc" gpmc/utils/BrowserTime.cc
@@ -59,7 +63,7 @@ cp "$ROOT/LICENSE.md" source-bundle/QuPRS-LICENSE.md
 tar czf "$OUT/sources/gpmc-mpfr-browser-source.tar.gz" source-bundle
 python3 - "$OUT" <<'PY'
 import pathlib,hashlib,json,sys
-p=pathlib.Path(sys.argv[1]);files=[p/'gpmc.js',p/'gpmc.wasm',p/'native-gpmc',*sorted((p/'sources').iterdir())]
+p=pathlib.Path(sys.argv[1]);files=[p/'gpmc.js',p/'gpmc.wasm',p/'native-gpmc',p/'phase.js',p/'phase.wasm',p/'phase-worker.js',*sorted((p/'sources').iterdir())]
 manifest={'repository':'https://github.com/PhysicsQoo/GPMC','revision':'93cae8dbf2da967e34fea8b7f40bc8f98362e2e0','version':'v1.0.2','arithmetic':'Original QuPRS source-phase bridge (96–1024-bit selected input weights) and MPFR complex counting; numeric estimate, not an end-to-end certificate','emscripten':'4.0.23','wasm_memory_max_mib':512,'cpp_stack_mib':16,'resource_clock':'worker-local elapsed wall time and linear-memory proxy; not OS CPU/RSS','sha256':{str(f.relative_to(p)):hashlib.sha256(f.read_bytes()).hexdigest() for f in files}}
 (p/'PROVENANCE.json').write_text(json.dumps(manifest,indent=2)+'\n')
 PY

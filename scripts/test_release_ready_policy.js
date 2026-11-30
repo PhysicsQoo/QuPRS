@@ -180,8 +180,15 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.match(getJob(yaml, "verify_release_ref"), /RAWMOCS_NATIVE_DISTRIBUTION_HOLD/);
     assert.match(getJob(yaml, "verify_release_ref"), /Verify reproducible locked native crate archives without uploading\n        if: github\.event_name != 'push' \|\| github\.ref_type != 'tag'/);
     assert.match(preflight, /actions\/upload-artifact@v4/);
-    assert.match(preflight, /retention-days: 90/,
-      "Reviewed Rust crate archive must survive a later partial-release recovery");
+    const uploads = preflight.split(/(?=^      - uses: actions\/upload-artifact@v4$)/m)
+      .filter(block => block.startsWith("      - uses: actions/upload-artifact@v4"));
+    assert.equal(uploads.length, 3, "Exactly three admitted artifact handoffs");
+    for (const name of ["pypi-release-admitted", "release-native-${{ github.sha }}", "release-source-admitted"]) {
+      const blocks = uploads.filter(block => block.includes("          name: " + name + "\n"));
+      assert.equal(blocks.length, 1, "Missing or duplicate admitted artifact " + name);
+      assert.match(blocks[0], /^          retention-days: 90$/m, "Retention must independently cover " + name);
+      assert.match(blocks[0], /^          if-no-files-found: error$/m);
+    }
     assert.doesNotMatch(preflight, /crates-io-auth-action/, "OIDC token is obtained only for actual publish");
     assert.doesNotMatch(preflight, /cargo publish --manifest-path .* --registry crates-io/,
       "Native preflight must never upload to crates.io");
@@ -278,6 +285,10 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
       "$1'workflow_dispatch'")],
     ["shorten original Rust archive retention", x => x.replace(
       /(name: release-native-\$\{\{ github\.sha \}\}[\s\S]*?retention-days: )90/, (_match, prefix) => prefix + "7")],
+    ["shorten admitted Python retention", x => x.replace(
+      /(name: pypi-release-admitted[\s\S]*?retention-days: )90/, (_match, prefix) => prefix + "7")],
+    ["shorten admitted source retention", x => x.replace(
+      /(name: release-source-admitted[\s\S]*?retention-days: )90/, (_match, prefix) => prefix + "7")],
     ["preflight skips exact artifact admission", x => x.replace(
       "scripts/prepare_admitted_release.py", "scripts/unchecked.py")],
     ["preflight permits Tag wheel build", x => x.replace(

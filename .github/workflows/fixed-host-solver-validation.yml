@@ -16,6 +16,7 @@ on:
       - 'scripts/audit_macos_bottle_identity.py'
       - 'scripts/collect_historical_ubuntu_sources.py'
       - 'scripts/audit_linux_static_witness.py'
+      - 'scripts/audit_linux_arm64_static_witness.py'
   workflow_dispatch:
     inputs:
       mode:
@@ -273,8 +274,8 @@ jobs:
 
   external-source-candidate:
     if: github.event_name == 'push' && github.ref_name == 'experiment/v018-external-source'
-    name: Compare historical Linux static archive function witnesses
-    runs-on: ubuntu-24.04
+    name: Compare ARM64 static archive and summarize both architectures
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     permissions:
       contents: read
@@ -284,7 +285,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install ELF inspection dependency
-        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends python3-pyelftools dpkg-dev
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends python3-pyelftools
       - name: Download fixed evidence inputs
         env:
           GH_TOKEN: ${{ github.token }}
@@ -299,14 +300,15 @@ jobs:
             unzip -q "$3.zip" -d "$3"
           }
           fetch 15346130244 26f997c1a20cdd2900a49f1e135cdd167c522a8dfd9b170e2f57598b4044eb99 ubuntu
-          fetch 15339268181 a5686c8f00996e9b9f1712360b79900c3d318b13ce5cc74658cc32bab158ac04 wheel
-      - name: Compare archive function bytes and collect distro notices
-        run: /usr/bin/python3 scripts/audit_linux_static_witness.py "$RUNNER_TEMP/static-input" "$RUNNER_TEMP/static-evidence"
+          fetch 15339413536 c40ac6cb95fc0ba3591653f585881b6abb05b1b7f6bea2efaff5129faaae4877 wheel
+          fetch 15346495154 c414af7f75fa47d42d5e6040beeb3200d859edbe8361b0141c7577f5befc278e x64
+      - name: Compare ARM64 function bytes and read x64 witness differences
+        run: /usr/bin/python3 scripts/audit_linux_arm64_static_witness.py "$RUNNER_TEMP/static-input" "$RUNNER_TEMP/static-evidence"
       - name: Preserve witness candidates
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: quprs-linux-static-witness
+          name: quprs-linux-arm64-static-witness
           path: ${{ runner.temp }}/static-evidence/
           if-no-files-found: warn
           retention-days: 90

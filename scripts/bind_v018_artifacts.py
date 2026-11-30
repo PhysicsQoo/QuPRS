@@ -11,6 +11,8 @@ from stage_external_notice_wheels import collect as collect_prior_notices, WHEEL
 
 TREE="751768f295a7f7fae2861eb189cf384c5a1e5551"
 REVISION="f7574458cf3f092c9d701171456f8aaef2b2316f"
+BUILD_REVISION="d4bec679099b7d38fcf1c8ec07d4237e0e3fba50"
+BUILD_BASE="2a510a7bba0d5af612c84fc2822cc29bcea45daa"
 NEW={
 "linux-x64":"6ace32fee9d8032c71876be1b2fcb0240724121bbfc86498b6662e63801160f1",
 "linux-arm64":"2d026976f8e07cd19cbf9736150bce453621cf5ce48d393aa634fa845aeffb51",
@@ -35,7 +37,7 @@ def main():
     inp,out=(Path(x).resolve() for x in sys.argv[1:3])
     out.mkdir(parents=True,exist_ok=True)
     r=json.loads((inp/"rust/source-candidate.json").read_text())
-    require(r["tree"]==TREE and r["revision"]==REVISION and r["rawmocs_version"]=="0.5.1" and r["status"]=="RUST_SOURCE_CANDIDATE_ONLY","versioned rust receipt")
+    require(r["tree"]==TREE and r["revision"]==BUILD_REVISION and r["rawmocs_version"]=="0.5.1" and r["status"]=="RUST_SOURCE_CANDIDATE_ONLY","versioned rust receipt")
     require(file_sha(inp/"rust"/r["archive"]["name"])==r["archive"]["sha256"]==RUST,"Rust source archive hash")
     sdist,=[p for p in (inp/"sdist").rglob("*.tar.gz")]
     require("0.18.0" in sdist.name and file_sha(sdist)==r["sdist"]["sha256"],"sdist identity")
@@ -43,7 +45,7 @@ def main():
     require(prior["tree"]=="6a051ee261211ceef1bcbc41d6d29939dccec734" and not prior["errors"],"historical source receipt")
     require(file_sha(inp/"source-only/quprs-source-only-candidate.tar.gz")==SOURCE_ONLY,"historical source archive hash")
     payload,provenance=collect_prior_notices(inp)
-    result={"status":"VERSIONED_ARTIFACT_BINDING_CANDIDATE_ONLY","revision":REVISION,"tree":TREE,
+    result={"status":"VERSIONED_ARTIFACT_BINDING_CANDIDATE_ONLY","revision":REVISION,"build_revision":BUILD_REVISION,"build_parents":[BUILD_BASE,REVISION],"tree":TREE,
             "rust_source_sha256":RUST,"sdist_sha256":file_sha(sdist),"historical_source_only_sha256":SOURCE_ONLY,
             "historical_source_only_zip_sha256":SOURCE_ONLY_ZIP,"distribution_authorized":False,"wheels":[],"errors":[],
             "pending":["applicable license review and final source-only replacement of prior QuPRS source",
@@ -62,6 +64,8 @@ def main():
         unchanged={n:h for n,h in b.items() if a.get(n)==h}
         changed={n:{"old":a.get(n),"new":b.get(n)} for n in sorted(a.keys()|b.keys()) if a.get(n)!=b.get(n)}
         print("VERSIONED_EXTERNAL_IDENTITY",platform,"unchanged",len(unchanged),"changed",len(changed),flush=True)
+        for member,delta in changed.items():
+            print("EXTERNAL_MEMBER_DRIFT",platform,member,delta,flush=True)
         row={"platform":platform,"old_wheel":OLD[platform],"versioned_wheel":NEW[platform],"external_unchanged":unchanged,"external_changed":changed}
         result["wheels"].append(row)
         if changed:
@@ -82,7 +86,7 @@ def main():
             entries[path]=data
             header+=b"\nLicense-File: "+rel.encode("ascii")
         entries[meta]=header+b"\n\n"+body
-        entries[prefix+"quprs-external-source-review.json"]=json_bytes({"tree":TREE,"revision":REVISION,
+        entries[prefix+"quprs-external-source-review.json"]=json_bytes({"tree":TREE,"revision":REVISION,"build_revision":BUILD_REVISION,"build_parents":[BUILD_BASE,REVISION],
             "historical_source_tree":prior["tree"],"historical_source_only_sha256":SOURCE_ONLY,
             "rust_source_sha256":RUST,"original_wheel_sha256":NEW[platform],"external_exact_identity":unchanged,
             "notice_files":{n:sha(b) for n,b in sorted(payload.items())},"provenance":provenance,

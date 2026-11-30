@@ -318,6 +318,19 @@ jobs:
           fetch linux-arm64 15352661425 490c71e1668eb507442bca1b287d027a339997fda85bd0a377ad0f811d863338
           fetch macos-arm64 15352511779 5d5865d6fde9009dd88ec4dd552cb7c102509ec0994fc1a4100cb0ee50f23820
           fetch macos-intel 15352117774 5ebd6e1c5f251c0e63b3016e6577e78970840a46fb2fcd7713e359836e4d0ba7
+      - name: Verify exact producer merge commit and parent tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api /repos/PhysicsQoo/QuPRS/git/commits/d4bec679099b7d38fcf1c8ec07d4237e0e3fba50 > "$RUNNER_TEMP/producer-commit.json"
+          python - "$RUNNER_TEMP/producer-commit.json" <<'PY'
+          import json, sys
+          d = json.load(open(sys.argv[1]))
+          assert d["sha"] == "d4bec679099b7d38fcf1c8ec07d4237e0e3fba50"
+          assert d["tree"]["sha"] == "751768f295a7f7fae2861eb189cf384c5a1e5551"
+          assert [p["sha"] for p in d["parents"]] == ["2a510a7bba0d5af612c84fc2822cc29bcea45daa", "f7574458cf3f092c9d701171456f8aaef2b2316f"]
+          print("PRODUCER_MERGE_IDENTITY_PASS")
+          PY
       - name: Bind exact unchanged external members and stage candidate notices
         run: python scripts/bind_v018_artifacts.py "$RUNNER_TEMP/binding-input" "$RUNNER_TEMP/binding-evidence"
       - name: Preserve versioned candidate binding

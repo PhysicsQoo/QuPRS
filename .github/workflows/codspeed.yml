@@ -7,6 +7,7 @@ on:
     branches:
       - main
       - dev
+      - experiment/codspeed-subprocess-coverage
     paths:
       - 'src/**'
       - 'test/test_Feynman.py'
@@ -79,6 +80,7 @@ concurrency:
 
 jobs:
   ci-impact:
+    if: github.ref != 'refs/heads/experiment/codspeed-subprocess-coverage'
     name: Incremental CI impact / codspeed.yml
     runs-on: ubuntu-latest
     permissions:
@@ -1511,3 +1513,101 @@ jobs:
             ${{ runner.temp }}/qoo170-real-abba-head-freeze.txt
           if-no-files-found: warn
           retention-days: 14
+
+  subprocess-coverage-pilot:
+    if: github.ref == 'refs/heads/experiment/codspeed-subprocess-coverage' && github.event_name == 'push'
+    name: Explicit Python and native solver subprocess Simulation coverage pilot
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      QUPRS_SUBPROCESS_COVERAGE_PILOT: '1'
+      QUPRS_COVERAGE_CHILD: ${{ runner.temp }}/coverage-child
+      BINARY_DIR: src/QuPRS/utils
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: 'rust -> target'
+      - name: Build exact release-source dependencies and deterministic child
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y cmake libgmp-dev libmpfr-dev zlib1g-dev g++
+          python -m pip install maturin
+          export VIRTUAL_ENV=$(dirname $(dirname $(which python)))
+          maturin develop --release -E dev
+          g++ -O2 benchmarks/codspeed/subprocess_coverage_child.cpp -o "$QUPRS_COVERAGE_CHILD"
+          mkdir coverage-evidence
+          git rev-parse HEAD > coverage-evidence/head.txt
+          git rev-parse 'HEAD^{tree}' > coverage-evidence/tree.txt
+          sha256sum "$QUPRS_COVERAGE_CHILD" > coverage-evidence/child.sha256
+          python -m pip freeze > coverage-evidence/python-dependencies.txt
+      - name: Uninstrumented preflight real solver routes and child controls
+        env:
+          QUPRS_COVERAGE_TRACKING: 'on'
+        run: |
+          set -euo pipefail
+          python -m pytest -q -s benchmarks/codspeed/test_subprocess_coverage.py --benchmark-disable | tee coverage-evidence/preflight.log
+      - name: Negative control child CPU excluded
+        id: excluded
+        uses: CodSpeedHQ/action@v5
+        env:
+          QUPRS_COVERAGE_TRACKING: 'off'
+          QUPRS_CODSPEED_EXPORT: ${{ github.workspace }}/coverage-evidence/excluded.json
+          CURL_HOME: ${{ github.workspace }}/.github/codspeed-download
+        with:
+          mode: simulation
+          cycle-estimation: 'true'
+          exclude-allocations: 'false'
+          simulation-track-subprocess: 'false'
+          run: pytest -q -s benchmarks/codspeed/test_subprocess_coverage.py --codspeed -k 'test_child_coverage and off'
+      - name: Positive control and actual external solver CPU included
+        id: included
+        uses: CodSpeedHQ/action@v5
+        env:
+          QUPRS_COVERAGE_TRACKING: 'on'
+          QUPRS_CODSPEED_EXPORT: ${{ github.workspace }}/coverage-evidence/included.json
+          CURL_HOME: ${{ github.workspace }}/.github/codspeed-download
+        with:
+          mode: simulation
+          cycle-estimation: 'true'
+          exclude-allocations: 'false'
+          simulation-track-subprocess: 'true'
+          run: pytest -q -s benchmarks/codspeed/test_subprocess_coverage.py --codspeed -k 'not off'
+      - name: Seal action run IDs and explicit measurement scopes
+        env:
+          EXCLUDED_RUN: ${{ steps.excluded.outputs.run-id }}
+          INCLUDED_RUN: ${{ steps.included.outputs.run-id }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os,json
+          from pathlib import Path
+          d=Path("coverage-evidence")
+          assert (d/"excluded.json").is_file() and (d/"included.json").is_file()
+          r=dict(excluded_run=os.environ["EXCLUDED_RUN"],included_run=os.environ["INCLUDED_RUN"],excluded_track_subprocess=False,included_track_subprocess=True,scope="pilot; service numeric and process-level profiles require readback")
+          (d/"scopes.json").write_text(json.dumps(r,indent=2)+"\n")
+          print("SUBPROCESS_COVERAGE_ACTIONS_COMPLETE",json.dumps(r))
+          PY
+      - name: Preserve pilot evidence
+        if: always()
+        run: |
+          mkdir -p coverage-evidence
+          cd coverage-evidence
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: codspeed-subprocess-coverage-pilot
+          path: coverage-evidence/
+          if-no-files-found: error
+          retention-days: 30

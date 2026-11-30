@@ -15,7 +15,7 @@
     "phase-worker.js": "879611f266a54f3949039d863bfb4bb4ff20e89b844d0d77643b9253ed526f38",
     "sources/GPMC-browser.patch": "b3b7d6c24ee3185cb3d2832e00ac0ccfac29ae31706e86e2c64f117369d33b4a",
     "sources/gmp-6.3.0.tar.xz": "a3c2b80201b89e68616f4ad30bc66aee4927c3ce50e33929ca819d5c43538898",
-    "sources/gpmc-mpfr-browser-source.tar.gz": "97baad450b1ae41ae7ca7310d26f77f793dcb3f4d46246d9bf2db942cf34fb26",
+    "sources/gpmc-mpfr-browser-source.tar.gz": "13a9f39c5fc5fc2c366922ba8e81436430d8f762be60f84624137ebd123b26f4",
     "sources/mpfr-4.2.1.tar.xz": "277807353a6726978996945af13e52829e3abd7a9a5b7fb2793894e18f1fcbb2"
   },
   "native_ci_sha256": "258998968ddd745ec00fc9c2c3796233762f44c47fdcf78b52dabc581262b931"

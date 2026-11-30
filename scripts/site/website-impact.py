@@ -106,6 +106,7 @@ def classify(paths: list[str]) -> dict[str, bool]:
             "scripts/web/test-pages-deployment-status.py",
             "scripts/web/reviewed_docs_artifact.py",
             "scripts/web/test-reviewed-docs-artifact.py",
+            "scripts/web/test-stable-pages-rollback.py",
             "scripts/web/verify_public_browser_assets.py",
             ".github/workflows/docs-release-publish.yml",
         }:

@@ -598,7 +598,7 @@ jobs:
           cp "$RUNNER_TEMP/source-dist/"* "$RUNNER_TEMP/release-assets/"
           compgen -G "$RUNNER_TEMP/release-assets/*.whl" >/dev/null
           compgen -G "$RUNNER_TEMP/release-assets/*.tar.gz" >/dev/null
-          (cd "$RUNNER_TEMP/release-assets" && sha256sum -- *.whl *.tar.gz *.crate release-request.json source-delivery-url.txt > SHA256SUMS.txt)
+          (cd "$RUNNER_TEMP/release-assets" && sha256sum -- *.whl *.tar.gz *.crate *.zip release-request.json final-delivery-candidate.json source-delivery-url.txt source-guide-url.txt > SHA256SUMS.txt)
 
       - name: Create GitHub Release with Python and Rust artifacts
         uses: softprops/action-gh-release@v2

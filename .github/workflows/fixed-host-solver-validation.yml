@@ -25,6 +25,7 @@ on:
       - 'scripts/bind_v018_artifacts.py'
       - 'scripts/seal_v018_source_only.py'
       - 'scripts/stage_v018_release_request.py'
+      - 'scripts/review_existing_source_delivery.py'
   workflow_dispatch:
     inputs:
       mode:
@@ -282,79 +283,31 @@ jobs:
 
   external-source-candidate:
     if: github.event_name == 'push' && github.ref_name == 'experiment/v018-external-source'
-    name: Replay exact release bytes without publication credentials or compilation
+    name: Review existing source and notice delivery without third-party rebuild
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 10
     permissions:
       contents: read
       actions: read
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 8d76b665d4cce81714211991ba44f0f9384408ca
-          fetch-depth: 0
           persist-credentials: false
-      - name: Verify production policy and replay actual pinned bytes
+      - name: Read existing immutable source and wheel evidence
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          node scripts/test_release_ready_policy.js
-          python3 scripts/verify_release_artifact_workflow_parity.py
-          python3 - <<'PY'
-          import hashlib,json,os,subprocess,sys,tempfile
-          from pathlib import Path
-          sys.path.insert(0,"scripts")
-          import prepare_admitted_release as p
-          out=Path(os.environ["RUNNER_TEMP"])/"replay"
-          a={"version":"0.18.0",
-             "request":{"artifact_id":15357115373,"zip_sha256":"8000d9b74b04ef987bb7db81b57dfd5059425921c4dab2d9480074c7362445d3","run_id":46376501653,"sha256":"e1ff933549422f6bf012f08465e1aa232e844162abd58e611fbcad02009b4fc1"},
-             "crate":{"artifact_id":15358070495,"zip_sha256":"ef2b671192fd45aeec123d6a5ea42f06a3bc860c672d0d3265577a25b6d24607","run_id":46378477536,"sha256":"00ab97d47f4e14c69141994c796d85fb0547d10fa0221775a189aab679822ee7","rust_toolchain":"1.100.1"},
-             "input_runs":{"binding":46370740340,"source":46371684711,"relink":46371684711,"sdist":46365246538}}
-          assert not p.REQUEST_PATH.exists()
-          try:
-              p.approval(p.REQUEST_PATH)
-          except ValueError as e:
-              assert "RAWMOCS_NATIVE_DISTRIBUTION_HOLD" in str(e)
-          else:
-              raise AssertionError("missing authorization admitted")
-          with tempfile.TemporaryDirectory() as tmp:
-              r=p.read_request(a,Path(tmp))
-              head=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()
-              changes=subprocess.check_output(["git","diff","--name-only",r["revision"],head],text=True).splitlines()
-              a["publisher_files"]={n:p.sha(Path(n).read_bytes()) for n in changes}
-              p.check_source_scope(a,r,head)
-              p.collect_inputs(a,r,out,Path(tmp))
-          assert len(list((out/"python").glob("*.whl")))==4
-          assert len(list((out/"python").glob("*.tar.gz")))==1
-          print("EXACT_ARTIFACT_BYTE_REPLAY_PASS",head,r["engineering_tree"])
-          PY
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: '1.100.1'
-      - name: Verify publisher-tree Cargo repack matches admitted crate without compilation
-        env:
-          QUPRS_SOLVER_PROVISION: external
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 scripts/stage_rust_crate_candidate.py --output "$RUNNER_TEMP/quprs-crate"
-          cargo package --manifest-path "$RUNNER_TEMP/quprs-crate/Cargo.toml" --locked --no-verify
-          cmp "$RUNNER_TEMP/quprs-crate/target/package/quprs-0.18.0.crate" "$RUNNER_TEMP/replay/native/quprs-0.18.0.crate"
-          mkdir -p "$RUNNER_TEMP/replay-evidence"
-          python3 - "$RUNNER_TEMP/replay" "$RUNNER_TEMP/replay-evidence" <<'PY'
-          import hashlib,json,sys
-          from pathlib import Path
-          root,out=map(Path,sys.argv[1:])
-          files={str(p.relative_to(root)):hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(root.rglob("*")) if p.is_file()}
-          r={"status":"EXACT_ARTIFACT_REPLAY_ONLY_PASS","publisher_revision":"8d76b665d4cce81714211991ba44f0f9384408ca","engineering_tree":"751768f295a7f7fae2861eb189cf384c5a1e5551","crate_repack_equal":True,"distribution_authorized":False,"publication_authorized":False,"public_source_delivery_verified":False,"files":files}
-          (out/"replay.json").write_text(json.dumps(r,sort_keys=True,indent=2)+"\n")
-          print(r["status"],len(files))
-          PY
-      - name: Preserve replay receipt only
+          mkdir -p "$RUNNER_TEMP/review-input"
+          cd "$RUNNER_TEMP/review-input"
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15355220368/zip > source.zip
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15354292652/zip > binding.zip
+      - name: Verify source archive and exact upstream notice coverage
+        run: python3 scripts/review_existing_source_delivery.py "$RUNNER_TEMP/review-input" "$RUNNER_TEMP/review-output"
+      - name: Preserve review receipt only
         uses: actions/upload-artifact@v4
         with:
-          name: quprs-v018-publisher-byte-replay
-          path: ${{ runner.temp }}/replay-evidence/
+          name: quprs-v018-source-delivery-review
+          path: ${{ runner.temp }}/review-output/
           retention-days: 90

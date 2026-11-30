@@ -59,6 +59,19 @@ class StableDocumentationAutomationTests(unittest.TestCase):
         self.assertIn('group: quprs-docs-stable-release', src)
         self.assertIn("cancel-in-progress: false", src)
 
+    def test_explicit_replay_has_no_build_fallback(self):
+        src = self.source
+        self.assertIn("replay_artifact_id:", src)
+        self.assertIn("steps.replay.outputs.reviewed_docs_tree || steps.pages.outputs.reviewed_docs_tree", src)
+        for name in ("Resolve and admit immutable release source",
+                     "Generate Rustdoc from the same release SHA",
+                     "Stage versioned docs without publishing"):
+            self.assertIn("      - name: " + name + "\n        if: ${{ inputs.replay_artifact_id == '' }}", src)
+        self.assertIn("reviewed_docs_artifact.py replay", src)
+        self.assertIn("reviewed_docs_artifact.py unpack", src)
+        self.assertIn("--label docs", src)
+        self.assertIn("inputs.publish && inputs.replay_artifact_id == ''", src)
+
     def test_negative_mutations_are_rejected(self):
         source = self.source
         def safe(s):

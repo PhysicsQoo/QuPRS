@@ -57,6 +57,8 @@ jobs:
         run: python scripts/web/test-publish-owned-paths.py
       - name: Verify shared Pages deployment admission (offline)
         run: python scripts/web/test-pages-deployment-status.py
+      - name: Verify reviewed Docs artifact replay contracts (offline)
+        run: python scripts/web/test-reviewed-docs-artifact.py
       - name: Syntax-check stable browser publication script
         run: bash -n scripts/web/publish-stable-pages.sh
       - name: Install pinned versioned documentation toolchain

@@ -19,6 +19,11 @@ on:
         default: false
         required: true
         type: boolean
+      replay_artifact_id:
+        description: 'Existing reviewed Docs artifact ID; replay without rebuilding (optional)'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -46,6 +51,7 @@ jobs:
     outputs:
       release_tag: ${{ steps.gate.outputs.release_tag }}
       should_publish: ${{ steps.gate.outputs.should_publish }}
+      source_sha: ${{ steps.gate.outputs.source_sha }}
     steps:
       - name: Check out trusted release admission policy
         uses: actions/checkout@v5
@@ -60,6 +66,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
           MANUAL_TAG: ${{ inputs.tag }}
+          REPLAY_ID: ${{ inputs.replay_artifact_id }}
           SOURCE_EVENT: ${{ github.event.workflow_run.event }}
           SOURCE_RUN_REF: ${{ github.event.workflow_run.head_branch }}
           SOURCE_RUN_SHA: ${{ github.event.workflow_run.head_sha }}
@@ -90,6 +97,11 @@ jobs:
           git fetch --tags origin
           python3 scripts/docs_versioning.py check-release "$tag"
           tag_sha="$(git rev-parse "refs/tags/$tag^{commit}")"
+          echo "source_sha=$tag_sha" >> "$GITHUB_OUTPUT"
+          if [[ -n "$REPLAY_ID" ]]; then
+            test "$EVENT_NAME" = workflow_dispatch
+            [[ "$REPLAY_ID" =~ ^[1-9][0-9]*$ ]]
+          fi
           if [[ "$EVENT_NAME" == workflow_run && "$tag_sha" != "$SOURCE_RUN_SHA" ]]; then
             echo "::error::Successful package workflow did not build this exact signed tag"
             exit 1
@@ -131,7 +143,11 @@ jobs:
                 | length == 1
               ' >/dev/null
             echo "Already published from the correct signed source; skipping build"
-            echo "should_publish=false" >> "$GITHUB_OUTPUT"
+            if [[ -n "$REPLAY_ID" ]]; then
+              echo "should_publish=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "should_publish=false" >> "$GITHUB_OUTPUT"
+            fi
           else
             echo "should_publish=true" >> "$GITHUB_OUTPUT"
           fi
@@ -143,13 +159,16 @@ jobs:
     if: ${{ needs.admission.outputs.should_publish == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    permissions:
+      contents: read
+      actions: read
     outputs:
-      source_sha: ${{ steps.resolve.outputs.source_sha }}
-      pages_base: ${{ steps.pages.outputs.base_sha }}
-      pages_base_tree: ${{ steps.pages.outputs.base_docs_tree }}
-      reviewed_docs_tree: ${{ steps.pages.outputs.reviewed_docs_tree }}
-      archive_sha256: ${{ steps.pages.outputs.archive_sha256 }}
-      release_tag: ${{ steps.resolve.outputs.release_tag }}
+      source_sha: ${{ needs.admission.outputs.source_sha }}
+      pages_base: ${{ steps.replay.outputs.base_sha || steps.pages.outputs.base_sha }}
+      pages_base_tree: ${{ steps.replay.outputs.base_docs_tree || steps.pages.outputs.base_docs_tree }}
+      reviewed_docs_tree: ${{ steps.replay.outputs.reviewed_docs_tree || steps.pages.outputs.reviewed_docs_tree }}
+      archive_sha256: ${{ steps.replay.outputs.archive_sha256 || steps.pages.outputs.archive_sha256 }}
+      release_tag: ${{ needs.admission.outputs.release_tag }}
     steps:
       - name: Check out documentation tooling
         uses: actions/checkout@v5
@@ -161,7 +180,20 @@ jobs:
         uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - name: Admit and download a previous reviewed artifact without compiling
+        id: replay
+        if: ${{ inputs.replay_artifact_id != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPLAY_ID: ${{ inputs.replay_artifact_id }}
+          TAG: ${{ needs.admission.outputs.release_tag }}
+          SOURCE_SHA: ${{ needs.admission.outputs.source_sha }}
+        run: |
+          set -euo pipefail
+          python3 scripts/web/reviewed_docs_artifact.py replay "$RUNNER_TEMP/publish-evidence" \
+            --tag "$TAG" --source-sha "$SOURCE_SHA" --artifact-id "$REPLAY_ID"
       - name: Resolve and admit immutable release source
+        if: ${{ inputs.replay_artifact_id == '' }}
         id: resolve
         env:
           RELEASE_TAG: ${{ needs.admission.outputs.release_tag }}
@@ -183,35 +215,43 @@ jobs:
           echo "source_sha=$source_sha" >> "$GITHUB_OUTPUT"
           echo "release_tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
       - name: Install pinned versioned docs dependencies from tag
+        if: ${{ inputs.replay_artifact_id == '' }}
         run: python -m pip install -r docs/requirements-versioned.txt
       - name: Verify release's scientific documentation
+        if: ${{ inputs.replay_artifact_id == '' }}
         run: |
           python scripts/check_docs_site.py --sources
           python scripts/check_docs_science.py
           python scripts/check_docs_examples.py --check
       - name: Set up Rust
+        if: ${{ inputs.replay_artifact_id == '' }}
         uses: dtolnay/rust-toolchain@stable
       - name: Cache release Rustdoc
+        if: ${{ inputs.replay_artifact_id == '' }}
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: 'rust -> target'
           key: docs-stable-rustdoc
       - name: Install native build dependencies
+        if: ${{ inputs.replay_artifact_id == '' }}
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev libssl-dev
       - name: Restore pinned release archive from matching released manifest
+        if: ${{ inputs.replay_artifact_id == '' }}
         uses: actions/cache@v4
         with:
           path: rust/target/ganak-release-cache
           key: ganak-archive-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/QuPRS/utils/ganak-release.txt') }}
       - name: Generate Rustdoc from the same release SHA
+        if: ${{ inputs.replay_artifact_id == '' }}
         run: |
           bash scripts/build-rustdoc.sh
           cargo test --locked --manifest-path rust/Cargo.toml -p quprs --doc
           python scripts/docs_versioning.py stage-native --source-sha '${{ steps.resolve.outputs.source_sha }}'
           python scripts/docs_versioning.py config --ref '${{ steps.resolve.outputs.release_tag }}'
       - name: Stage versioned docs without publishing
+        if: ${{ inputs.replay_artifact_id == '' }}
         id: pages
         env:
           TAG: ${{ steps.resolve.outputs.release_tag }}
@@ -223,7 +263,8 @@ jobs:
           git fetch origin gh-pages:refs/heads/gh-pages
           base_sha="$(git rev-parse gh-pages)"
           echo "base_sha=$base_sha" >> "$GITHUB_OUTPUT"
-          echo "base_docs_tree=$(git rev-parse gh-pages:docs)" >> "$GITHUB_OUTPUT"
+          base_docs_tree="$(git rev-parse gh-pages:docs)"
+          echo "base_docs_tree=$base_docs_tree" >> "$GITHUB_OUTPUT"
           if git cat-file -e "gh-pages:docs/$TAG/index.html" 2>/dev/null; then
             echo "Immutable release docs already published: $TAG" >&2
             exit 1
@@ -245,17 +286,25 @@ jobs:
             --base-url "https://physicsqoo.github.io/QuPRS/docs/$TAG/"
           mkdir -p "$RUNNER_TEMP/publish-evidence"
           git archive gh-pages docs | gzip -9 > "$RUNNER_TEMP/publish-evidence/docs.tar.gz"
-          echo "reviewed_docs_tree=$(git rev-parse gh-pages:docs)" >> "$GITHUB_OUTPUT"
-          echo "archive_sha256=$(sha256sum "$RUNNER_TEMP/publish-evidence/docs.tar.gz" | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+          reviewed_docs_tree="$(git rev-parse gh-pages:docs)"
+          archive_sha256="$(sha256sum "$RUNNER_TEMP/publish-evidence/docs.tar.gz" | cut -d ' ' -f1)"
+          echo "reviewed_docs_tree=$reviewed_docs_tree" >> "$GITHUB_OUTPUT"
+          echo "archive_sha256=$archive_sha256" >> "$GITHUB_OUTPUT"
+          jq -n --arg tag "$TAG" --arg source "$EXPECTED_SHA" --arg base "$base_sha" \
+            --arg before "$base_docs_tree" --arg after "$reviewed_docs_tree" --arg digest "$archive_sha256" \
+            --argjson run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" \
+            '{schema:1,tag:$tag,source_sha:$source,base_sha:$base,base_docs_tree:$before,
+              reviewed_docs_tree:$after,archive_sha256:$digest,run_id:$run,run_attempt:$attempt}' \
+            > "$RUNNER_TEMP/publish-evidence/review.json"
           printf '%s\n' "$EXPECTED_SHA" > "$RUNNER_TEMP/publish-evidence/source-sha.txt"
           printf '%s\n' "$base_sha" > "$RUNNER_TEMP/publish-evidence/base-sha.txt"
           printf '%s\n' "$TAG" > "$RUNNER_TEMP/publish-evidence/tag.txt"
       - name: Preserve reviewed, non-published release site
         uses: actions/upload-artifact@v4
         with:
-          name: reviewed-stable-docs-${{ steps.resolve.outputs.release_tag }}-${{ steps.resolve.outputs.source_sha }}
+          name: reviewed-stable-docs-${{ needs.admission.outputs.release_tag }}-${{ needs.admission.outputs.source_sha }}
           path: ${{ runner.temp }}/publish-evidence/
-          retention-days: 7
+          retention-days: 90
           if-no-files-found: error
 
   publish:
@@ -325,18 +374,10 @@ jobs:
             echo 'Immutable documentation version already exists' >&2
             exit 1
           fi
-          mkdir -p "$RUNNER_TEMP/unpacked"
-          if tar -tzf reviewed/docs.tar.gz | grep -v -E '^docs(/|$)'; then
-            echo 'Archive contains paths outside the isolated docs subtree' >&2
-            exit 1
-          fi
-          tar -xzf reviewed/docs.tar.gz -C "$RUNNER_TEMP/unpacked" --no-same-owner
-          test -f "$RUNNER_TEMP/unpacked/docs/$TAG/source-sha.txt"
+          python3 policy/scripts/web/reviewed_docs_artifact.py unpack reviewed \
+            --tag "$TAG" --source-sha "$SOURCE_SHA" --base-tree "$BASE_DOCS_TREE" \
+            --reviewed-tree "$REVIEWED_DOCS_TREE" --destination "$RUNNER_TEMP/unpacked"
           test "$(tr -d '\r\n' < "$RUNNER_TEMP/unpacked/docs/$TAG/source-sha.txt")" = "$SOURCE_SHA"
-          if find "$RUNNER_TEMP/unpacked/docs" -type l | grep -q .; then
-            echo 'Symlinks in versioned site are not allowed' >&2
-            exit 1
-          fi
           rm -rf pages/docs
           cp -a "$RUNNER_TEMP/unpacked/docs" pages/docs
           git -C pages add -- docs
@@ -426,6 +467,8 @@ jobs:
             echo "::error::Pages deployment succeeded, but live tag/stable alias did not match $TAG within 3 minutes"
             exit 1
           fi
+          python3 policy/scripts/web/verify_public_browser_assets.py "$RUNNER_TEMP/unpacked/docs/$TAG" "$base/$TAG" "$EXPECTED_SHA" --label docs
+          cmp checked-versions.json "$RUNNER_TEMP/unpacked/docs/versions.json"
           echo "Public immutable docs ($TAG) and stable alias verified"
           echo "Live docs: $base/$TAG/ ; stable: $base/stable/" >> "$GITHUB_STEP_SUMMARY"
 
@@ -434,7 +477,7 @@ jobs:
     needs: admission
     if: >-
       ${{ needs.admission.result == 'success' &&
-          (github.event_name != 'workflow_dispatch' || inputs.publish) }}
+          (github.event_name != 'workflow_dispatch' || (inputs.publish && inputs.replay_artifact_id == '')) }}
     uses: ./.github/workflows/website-publish.yml
     with:
       target: playground-stable

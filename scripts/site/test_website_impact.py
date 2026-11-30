@@ -53,6 +53,10 @@ class WebsiteImpactTests(unittest.TestCase):
             selected("scripts/web/stage-pages.py"),
             {"homepage", "browser", "docs_version"},
         )
+        for path in ("scripts/web/publish_owned_paths.py",
+                     "scripts/web/test-publish-owned-paths.py",
+                     "scripts/web/publish-stable-pages.sh"):
+            self.assertEqual(selected(path), {"homepage", "browser", "docs_version"})
 
     def test_mixed_pr_unions_routing_without_duplicate_jobs(self) -> None:
         self.assertEqual(
@@ -181,7 +185,30 @@ class WebsiteImpactTests(unittest.TestCase):
         self.assertIn("target: playground", adapter)
         self.assertIn("target: homepage", adapter)
         self.assertIn("group: quprs-gh-pages-publish", workflow)
-        self.assertIn("git -C pages push origin HEAD:gh-pages", workflow)
+        self.assertIn("policy/scripts/web/publish_owned_paths.py --repo pages", workflow)
+        self.assertIn('--path "$owned_path"', workflow)
+        self.assertIn("owned_path=playground/dev", workflow)
+        self.assertIn("owned_path=index.html", workflow)
+        self.assertNotIn("git -C pages push origin HEAD:gh-pages", workflow)
+        self.assertIn("bash policy/scripts/web/publish-stable-pages.sh", workflow)
+        stable = (root / "scripts/web/publish-stable-pages.sh").read_text(encoding="utf-8")
+        self.assertIn('--base "$base" --reviewed "$reviewed" --path playground', stable)
+        self.assertIn('--base "$promotion_reviewed"', stable)
+        self.assertIn('--reviewed "$before_alias" --path playground', stable)
+        self.assertNotIn("push origin HEAD:gh-pages", stable)
+        docs = (root / ".github/workflows/docs-release-publish.yml").read_text(encoding="utf-8")
+        reference = (root / ".github/workflows/rust-api-docs.yml").read_text(encoding="utf-8")
+        self.assertIn("policy/scripts/web/publish_owned_paths.py --repo pages", docs)
+        self.assertIn("policy/scripts/web/publish_owned_paths.py --repo preview-branch", reference)
+        self.assertIn("scripts/web/publish_owned_paths.py --repo .", reference)
+        self.assertNotIn("git push origin gh-pages:gh-pages", reference)
+        for source in (workflow, docs, reference):
+            self.assertIn("group: quprs-gh-pages-publish", source)
+            self.assertIn("cancel-in-progress: false", source)
+        core = (root / "scripts/web/publish_owned_paths.py").read_text(encoding="utf-8")
+        self.assertIn('candidate + ":refs/heads/gh-pages", check=False', core)
+        self.assertNotIn('"--force"', core)
+        self.assertNotIn('"--force-with-lease"', core)
         self.assertIn('gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds"', workflow)
         self.assertIn("source-sha.txt", workflow)
         self.assertIn("sha256sum", workflow)

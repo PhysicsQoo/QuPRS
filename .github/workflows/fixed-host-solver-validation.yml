@@ -291,7 +291,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: a9a2cca8c4c4fa4678637ab4f1a3b17f6834aa0f
+          ref: 3e198f9eb2e6fc0e0cf2e2456fde24364740b3ca
           fetch-depth: 0
           persist-credentials: false
       - name: Validate publisher policy and fail-closed approval

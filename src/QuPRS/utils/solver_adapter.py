@@ -5,7 +5,12 @@ from threading import RLock
 from typing import Callable, ContextManager
 
 from QuPRS.utils.wmc_solvers import SOLVER_ARGUMENTS, parse_count_line
-from QuPRS.utils.precision_count import PrintedCount, parse_printed_solver_output
+from QuPRS.utils.precision_count import (
+    PrintedCount, parse_printed_solver_output, rawmocs_count_from_result,
+)
+
+# Generated mirror of scripts/web/rawmocs-release.json; checked on every admission.
+RAWMOCS_VERSION = "0.5.1"
 
 
 class SolverExecutionError(RuntimeError):
@@ -92,7 +97,50 @@ class GanakAdapter(SolverAdapter):
         )
 
 
+class RaWMoCSAdapter(SolverAdapter):
+    """Optional language-native API transport; no executable or environment lock."""
+
+    def format_weights(self, real, imag):
+        return f"{real} {imag} 0", "1.0 0.0 0"
+
+    def solve_file(self, cnf_path, remaining, capture_decimal):
+        from QuPRS.utils.solver_process import SolverTimeout
+        import math
+        try:
+            import rawmocs
+        except ImportError as exc:
+            raise SolverExecutionError(
+                f"RaWMoCS Python API unavailable; install official rawmocs=={RAWMOCS_VERSION} "
+                "on a supported Python version, or select backend='rust'."
+            ) from exc
+        if getattr(rawmocs, "__version__", None) != RAWMOCS_VERSION:
+            raise SolverExecutionError(
+                f"RaWMoCS Python API version mismatch: expected {RAWMOCS_VERSION}, "
+                f"got {getattr(rawmocs, '__version__', None)!r}"
+            )
+        budget = remaining()
+        if budget < 0.001:
+            raise SolverTimeout("SolverTimeout: budget exhausted before RaWMoCS API call")
+        ms = math.floor(min(budget, 86400.0) * 1000)
+        try:
+            result = rawmocs.solve_file(cnf_path, digits=30, mode="auto", timeout_ms=ms)
+        except rawmocs.SolveError as exc:
+            if exc.kind == "TIMEOUT":
+                raise SolverTimeout("RaWMoCS API deadline exceeded") from exc
+            raise SolverExecutionError(f"RaWMoCS API {exc.kind}: {exc.reason}") from exc
+        if remaining() <= 0:
+            raise SolverTimeout("SolverTimeout: budget exhausted during RaWMoCS API call")
+        try:
+            count = rawmocs_count_from_result(result)
+        except (ValueError, TypeError, AttributeError, OverflowError) as exc:
+            raise SolverResultError(str(exc)) from exc
+        if remaining() <= 0:
+            raise SolverTimeout("SolverTimeout: budget exhausted validating RaWMoCS result")
+        return count if capture_decimal else complex(float(count.real), float(count.imag))
+
+
 _BUILTINS = {
+    "rawmocs": RaWMoCSAdapter("rawmocs", (), SolverCapabilities("pair")),
     "gpmc": GpmcAdapter("gpmc", SOLVER_ARGUMENTS["gpmc"], SolverCapabilities("pair")),
     "ganak": GanakAdapter("ganak", SOLVER_ARGUMENTS["ganak"], SolverCapabilities("complex-i")),
 }
@@ -134,6 +182,10 @@ def execute_solver(adapter, cnf_path, timeout, *, resource_resolver, process_run
 
     def remaining():
         return max(0.0, budget - (time.monotonic() - started))
+
+    if isinstance(adapter, RaWMoCSAdapter):
+        count = adapter.solve_file(cnf_path, remaining, capture_decimal)
+        return SolverResult(adapter.solver_id, count, (), 0, time.monotonic() - started)
 
     if not SOLVER_ENV_LOCK.acquire(timeout=remaining()):
         raise SolverTimeout("SolverTimeout: expired while waiting for solver lock")

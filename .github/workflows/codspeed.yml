@@ -23,6 +23,8 @@ on:
       - '.github/scripts/codspeed-metadata-only.cjs'
       - '.github/scripts/test-ci-impact-reuse.cjs'
       - 'scripts/check_codspeed_shards.py'
+      - 'scripts/check_codspeed_walltime_handoff.py'
+      - 'scripts/report_codspeed_cross_instrument.py'
       - 'test/test_codspeed_qasm261_simulation_additive.py'
   # Cheap source-impact admission protects the complete CodSpeed suite from
   # CI-only/docs-only PRs. PR metadata edits do not trigger another run;
@@ -49,7 +51,7 @@ on:
         required: false
         default: false
       base_sha:
-        description: 'Manual paired source baseline'
+        description: 'Explicit manual base SHA for paired WallTime (otherwise Simulation only)'
         required: false
         type: string
       include_solver_cpu:
@@ -92,10 +94,8 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Run incremental routing and source-impact negative contracts
-        run: |
-          node .github/scripts/test-ci-impact-reuse.cjs
-          node .github/scripts/test-codspeed-pr-impact.cjs
+      - name: CodSpeed-specific source-impact negative contracts
+        run: node .github/scripts/test-codspeed-pr-impact.cjs
       - id: source_scope
         name: Require performance-bearing source changes before recurring measurement
         uses: actions/github-script@v7
@@ -290,6 +290,18 @@ jobs:
           python scripts/check_codspeed_shards.py
           python scripts/paper_corpus_audit.py --json "$RUNNER_TEMP/paper_corpus_sha256.json"
 
+      - name: HEAD-only semantic handoff of all ten paired WallTime cases
+        if: matrix.shard_id == 0
+        run: |
+          python -m pytest -q test/test_codspeed_simulation_first_receipt.py
+          python scripts/check_codspeed_walltime_handoff.py prepare --sha "$HEAD_SHA" --output "$RUNNER_TEMP/walltime-handoff.json"
+      - name: Preserve semantic handoff evidence
+        if: matrix.shard_id == 0
+        uses: actions/upload-artifact@v4
+        with:
+          name: quprs-sha-walltime-handoff
+          path: ${{ runner.temp }}/walltime-handoff.json
+          if-no-files-found: error
       - name: Verify exact HEAD source
         run: test "$(git rev-parse HEAD)" = "$HEAD_SHA"
 
@@ -324,12 +336,13 @@ jobs:
   pr-solver-inclusive-walltime:
     needs: [ci-impact, ganak-prefetch]
     name: Paired Solver-inclusive CodSpeed WallTime
-    # Unlike CPU Simulation, measure complete verifier + GPMC/Ganak elapsed time.
-    if: ${{ needs.ci-impact.outputs.run_heavy == 'true' && github.event.action != 'edited' && !(github.event_name == 'workflow_dispatch' && inputs.pilot_only) && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.base_sha != '')) }}
+    # Manual only after d8c51a1's same-HEAD ten-case semantic overlap PASS.
+    # Retain the historical job/check identity and full elapsed-time experiment.
+    if: ${{ needs.ci-impact.outputs.run_heavy == 'true' && github.event_name == 'workflow_dispatch' && !inputs.pilot_only && inputs.base_sha != '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
-      BASE_SHA: ${{ github.event.pull_request.base.sha || inputs.base_sha }}
+      BASE_SHA: ${{ inputs.base_sha }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
       - name: Checkout PR HEAD with benchmark harness
@@ -342,7 +355,7 @@ jobs:
       - name: Checkout exact PR base on the SAME runner
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.base.sha || inputs.base_sha }}
+          ref: ${{ inputs.base_sha }}
           submodules: recursive
           persist-credentials: false
           path: pr-walltime-base
@@ -572,56 +585,168 @@ jobs:
 
 
   solver-inclusive-cpu:
-    name: Same SHA Solver subprocess CPU (manual)
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.include_solver_cpu }}
+    # Keep the existing manual subprocess cohort and add an independent,
+    # bounded production Native matrix; no second workflow or legacy ID drift.
+    needs: [ci-impact, ganak-prefetch]
+    # Pilot-only is deliberately exclusive; use include_solver_cpu without pilot_only for the extended matrix.
+    if: ${{ needs.ci-impact.outputs.run_heavy == 'true' && github.event.action != 'edited' && !(github.event_name == 'workflow_dispatch' && inputs.pilot_only) }}
+    name: ${{ matrix.cohort == 'legacy' && 'Same SHA Solver subprocess CPU (manual)' || format('Same SHA RaWMoCS / GPMC CPU ({0})', matrix.cohort) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.include_solver_cpu && 45 || 25 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        cohort: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.include_solver_cpu && '["rust","python","legacy"]' || '["rust"]') }}
     env:
-      HEAD_SHA: ${{ github.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       QUPRS_CODSPEED_EXPORT: ${{ github.workspace }}/solver-cpu.json
+      QUPRS_RAWMOCS_MATRIX_BACKEND: ${{ matrix.cohort }}
+      QUPRS_RAWMOCS_MATRIX_EXTENDED: ${{ github.event_name == 'workflow_dispatch' && inputs.include_solver_cpu && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           submodules: recursive
           persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust -> target
+          key: codspeed-solver-cpu-${{ matrix.cohort }}
+          cache-workspace-crates: 'false'
       - name: Restore pinned Ganak archive when available
+        if: matrix.cohort != 'rust'
         uses: ./.github/actions/cache-ganak-release
-      - name: Build exact source and solver instrumentation
+      - name: Restore exact-run Ganak archive for native matrix
+        if: matrix.cohort == 'rust'
+        uses: actions/download-artifact@v4
+        with:
+          name: quprs-ganak-2-8-0-linux-x64
+          path: rust/target/ganak-release-cache
+      - name: Build locked Rust native verifier and provision pinned C++ solvers
+        if: matrix.cohort == 'rust'
+        env:
+          QUPRS_SOLVER_PROVISION: external
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$HEAD_SHA"
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev
+          sudo apt-get install -y --no-install-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev m4 make gcc g++
+          python scripts/web/rawmocs-release.py check
+          python scripts/install_gpmc_release.py --dest "$RUNNER_TEMP/gpmc" > "$RUNNER_TEMP/gpmc-provenance.json"
+          echo "QUPRS_GPMC_PATH=$RUNNER_TEMP/gpmc" >> "$GITHUB_ENV"
+          read -r archive archive_hash exe_hash <<<"$(awk '$1=="linux" && $2=="x86_64" {print $3, $4, $5}' src/QuPRS/utils/ganak-release.txt)"
+          echo "$archive_hash  rust/target/ganak-release-cache/$archive" | sha256sum --check
+          tar -xOzf "rust/target/ganak-release-cache/$archive" ganak > "$RUNNER_TEMP/ganak"
+          echo "$exe_hash  $RUNNER_TEMP/ganak" | sha256sum --check
+          chmod 755 "$RUNNER_TEMP/ganak"
+          "$RUNNER_TEMP/ganak" --version | grep -F b4ca02f78301aadeb7fa9acb5ed1524dc3fa0281
+          echo "QUPRS_GANAK_PATH=$RUNNER_TEMP/ganak" >> "$GITHUB_ENV"
+          cargo build --locked --release --manifest-path rust/Cargo.toml -p quprs --features rawmocs-native --example codspeed_solver_native
+      - name: Capture exact CNF and qualify native pairs outside Simulation
+        if: matrix.cohort == 'rust'
+        run: |
+          python -m pip install --disable-pip-version-check pytest
+          python -m pytest -q --noconftest benchmarks/codspeed/test_printed_count_contract.py
+          python benchmarks/codspeed/native_solver_matrix.py prepare
+      - name: Build exact source and solver instrumentation
+        if: matrix.cohort != 'rust'
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev m4 make gcc g++
           python -m pip install --disable-pip-version-check maturin pytest-codspeed==5.0.3
           export VIRTUAL_ENV="$(dirname "$(dirname "$(command -v python)")")"
-          maturin develop --release -E dev
-      - name: Measure verifier plus Solver CPU
+          if [[ "$QUPRS_RAWMOCS_MATRIX_BACKEND" == legacy ]]; then
+            maturin develop --release -E dev
+          else
+            python scripts/web/rawmocs-release.py check
+            maturin develop --locked --release -E dev
+          fi
+      - name: Install exact official RaWMoCS Python source (manual matrix only)
+        if: matrix.cohort == 'python'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          read -r version asset_id expected <<<"$(python - <<'PY'
+          import json
+          p = json.load(open('scripts/web/rawmocs-release.json'))
+          v = p['version']
+          a = p['assets'][f'rawmocs-{v}.tar.gz']
+          print(v, a['id'], a['sha256'])
+          PY
+          )"
+          target="$RUNNER_TEMP/rawmocs-$version.tar.gz"
+          gh api -H 'Accept: application/octet-stream' "repos/PhysicsQoo/RaWMoCS/releases/assets/$asset_id" > "$target"
+          echo "$expected  $target" | sha256sum --check
+          CARGO_TARGET_DIR="$RUNNER_TEMP/rawmocs-python-target" python -m pip install "$target"
+          python -c 'import rawmocs,sys; assert rawmocs.__version__ == sys.argv[1]' "$version"
+      - name: Native Rust and C++ solver-inclusive Simulation
+        id: native_simulation
+        if: matrix.cohort == 'rust'
         uses: CodSpeedHQ/action@v5
         env:
-          # Only this upstream action receives bounded curl retries.
           CURL_HOME: ${{ github.workspace }}/.github/codspeed-download
         with:
           mode: simulation
           cycle-estimation: 'true'
           exclude-allocations: 'false'
           simulation-track-subprocess: 'true'
-          run: python -m pytest test/test_codspeed_solver_cpu.py -q --codspeed
-      - name: Record same SHA subprocess CPU evidence
+          config: codspeed-native.generated.yml
+      - name: Verify native Simulation outputs and pinned inputs
+        if: matrix.cohort == 'rust'
+        env:
+          CODSPEED_RUN_ID: ${{ steps.native_simulation.outputs.run-id }}
+        run: python benchmarks/codspeed/native_solver_matrix.py audit
+      - name: Measure verifier plus Solver CPU
+        if: matrix.cohort != 'rust'
+        uses: CodSpeedHQ/action@v5
+        env:
+          CURL_HOME: ${{ github.workspace }}/.github/codspeed-download
+        with:
+          mode: simulation
+          cycle-estimation: 'true'
+          exclude-allocations: 'false'
+          simulation-track-subprocess: 'true'
+          run: |
+            if [[ "$QUPRS_RAWMOCS_MATRIX_BACKEND" == legacy ]]; then
+              python -m pytest test/test_codspeed_solver_cpu.py -q --codspeed
+            else
+              python -m pytest benchmarks/codspeed/test_rawmocs_matrix.py -q --codspeed
+            fi
+      - name: Record same SHA solver CPU evidence
+        if: matrix.cohort != 'rust'
         run: |
+          set -euo pipefail
+          if [[ "$QUPRS_RAWMOCS_MATRIX_BACKEND" != legacy ]]; then
+            python benchmarks/codspeed/test_rawmocs_matrix.py --audit
+          fi
           python scripts/write_codspeed_sha_manifest.py \
             --sha "$HEAD_SHA" --family solver-cpu --instrument simulation \
             --measurement "$QUPRS_CODSPEED_EXPORT" \
             --output "$RUNNER_TEMP/manifest.json"
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: quprs-sha-solver-cpu
+          name: ${{ matrix.cohort == 'legacy' && 'quprs-sha-solver-cpu' || format('quprs-sha-rawmocs-cpu-{0}', matrix.cohort) }}
           path: |
             ${{ env.QUPRS_CODSPEED_EXPORT }}
             ${{ runner.temp }}/manifest.json
-          if-no-files-found: error
+            ${{ runner.temp }}/rawmocs-matrix.jsonl
+            ${{ runner.temp }}/gpmc-provenance.json
+            .native-solver-simulation/evidence.json
+            .native-solver-simulation/*.cnf
+            .native-solver-simulation/*.stdout
+            codspeed-native.generated.yml
+          include-hidden-files: true
+          if-no-files-found: warn
           retention-days: 14
-
 
   cross-validate:
     name: Per-SHA CodSpeed cross-instrument evidence
@@ -633,7 +758,8 @@ jobs:
       actions: read
     env:
       HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-      BASE_SHA: ${{ github.event.pull_request.base.sha || inputs.base_sha || '' }}
+      # Base SHA is an explicit manual WallTime request, never an implicit PR base.
+      BASE_SHA: ${{ github.event_name == 'workflow_dispatch' && inputs.base_sha || '' }}
       SOLVER_CPU: ${{ github.event_name == 'workflow_dispatch' && inputs.include_solver_cpu }}
       RUST_MEMORY: ${{ github.event_name == 'workflow_dispatch' && inputs.include_rust_memory }}
       CROSS_METHOD: ${{ github.event_name == 'workflow_dispatch' && inputs.include_cross_method }}
@@ -652,10 +778,10 @@ jobs:
           test "${{ needs.native-core.result }}" = success
           if [[ -n "$BASE_SHA" ]]; then
             test "${{ needs.pr-solver-inclusive-walltime.result }}" = success
+          else
+            test "${{ needs.pr-solver-inclusive-walltime.result }}" = skipped
           fi
-          if [[ "$SOLVER_CPU" == true ]]; then
-            test "${{ needs.solver-inclusive-cpu.result }}" = success
-          fi
+          test "${{ needs.solver-inclusive-cpu.result }}" = success
           if [[ "$RUST_MEMORY" == true ]]; then
             test "${{ needs.native-memory.result }}" = success
           fi
@@ -677,6 +803,12 @@ jobs:
         with:
           name: paired-codspeed-walltime-provenance
           path: cross-evidence/walltime-report
+      - name: Require exact-SHA native Simulation and ten-case semantic handoff
+        run: |
+          set -euo pipefail
+          python scripts/check_codspeed_walltime_handoff.py audit --sha "$HEAD_SHA" --artifacts cross-evidence \
+            --walltime-base-sha "$BASE_SHA" --summary "$GITHUB_STEP_SUMMARY" \
+            --output simulation-first-receipt.json
       - name: Check exact SHA, five shards, native core, and Solver verdict
         shell: bash
         run: |
@@ -695,7 +827,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: quprs-cross-instrument-audit
-          path: cross-instrument-report.json
+          path: |
+            cross-instrument-report.json
+            simulation-first-receipt.json
           if-no-files-found: warn
           retention-days: 14
 

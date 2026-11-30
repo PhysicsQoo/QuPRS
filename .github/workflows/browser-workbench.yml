@@ -54,7 +54,9 @@ jobs:
           cp rust/Cargo.lock build-evidence/Cargo.lock
       - name: Build actual QuPRS core as WebAssembly
         run: |
-          cargo install wasm-bindgen-cli --locked --version 0.2.100
+          if ! command -v wasm-bindgen || [[ "$(wasm-bindgen --version)" != 'wasm-bindgen 0.2.100' ]]; then
+            cargo install wasm-bindgen-cli --locked --version 0.2.100 --force
+          fi
           RUSTFLAGS='-C link-arg=--max-memory=536870912' cargo build --locked --manifest-path rust/Cargo.toml --release --target wasm32-unknown-unknown -p quprs-web
           wasm-bindgen rust/target/wasm32-unknown-unknown/release/quprs_web.wasm --target web --out-dir web/pkg
           cp rust/Cargo.lock build-evidence/Cargo.lock
@@ -133,7 +135,13 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/web/assemble.py "$RUNNER_TEMP/core" "$RUNNER_TEMP/counter" "$RUNNER_TEMP/site"
-          python3 scripts/web/check-wasm-limits.py "$RUNNER_TEMP/site/pkg/quprs_web_bg.wasm" "$RUNNER_TEMP/site/engines/gpmc.wasm" > "$RUNNER_TEMP/site/engines/MEMORY_LIMITS.json"
+          wasm=("$RUNNER_TEMP/site/pkg/quprs_web_bg.wasm" "$RUNNER_TEMP/site/engines/gpmc.wasm")
+          if [[ -f scripts/web/rawmocs-release.json ]]; then
+            v=$(python3 -c 'import json;print(json.load(open("scripts/web/rawmocs-release.json"))["version"])')
+            wasm+=("$RUNNER_TEMP/site/engines/phase.wasm" "$RUNNER_TEMP/site/engines/rawmocs-v$v/rawmocs.wasm")
+            test -f "$RUNNER_TEMP/site/engines/RAWMOCS_PROVENANCE.json"
+          fi
+          python3 scripts/web/check-wasm-limits.py "${wasm[@]}" > "$RUNNER_TEMP/site/engines/MEMORY_LIMITS.json"
           python3 scripts/web/test-wasm-limits.py
           chmod +x "$RUNNER_TEMP/core/build-evidence/native-check" "$RUNNER_TEMP/counter/native-gpmc"
           printf '%s\n' '${{ inputs.source_sha || github.event.pull_request.head.sha || github.sha }}' > "$RUNNER_TEMP/site/source-sha.txt"
@@ -159,6 +167,9 @@ jobs:
           cc -shared -fPIC rust/quprs/native/mpfr_weight_bridge.c -lmpfr -lgmp -o "$RUNNER_TEMP/phase-reference.so"
           python3 scripts/web/check-phase-weights.py prepare "$RUNNER_TEMP/phase-reference.so" "$QUPRS_GPMC_PATH" "$RUNNER_TEMP/qa-results/phase-reference.json"
           cargo test --locked --manifest-path rust/Cargo.toml -p quprs --features browser-transport --lib -- --test-threads=1 2>&1 | tee "$RUNNER_TEMP/qa-results/upstream-unit.log"
+          if [[ -f scripts/web/rawmocs-release.json ]]; then
+            cargo test --locked --manifest-path rust/Cargo.toml -p quprs --test qasm_unreduced_matrix_semantics 2>&1 | tee "$RUNNER_TEMP/qa-results/source-matrix.log"
+          fi
       - name: Actual browser and native differential checks
         env:
           QUWEB_BASE_PATH: ${{ inputs.release_tag != '' && format('/QuPRS/playground/{0}/', inputs.release_tag) || '/QuPRS/playground/' }}
@@ -189,12 +200,20 @@ jobs:
           taskset -c "$core" node web/tests/counter.cjs
           python3 scripts/web/check-phase-weights.py verify "$RUNNER_TEMP/qa-results/phase-results.json"
           taskset -c "$core" node web/tests/smoke.cjs
+          if [[ -f scripts/web/rawmocs-release.json ]]; then
+            test -f web/tests/solver-selector.cjs && test -f web/tests/solver-e2e.cjs
+            node web/tests/solver-selector.cjs
+            QUWEB_SOURCE_SHA="$(git rev-parse HEAD)"
+            export QUWEB_SOURCE_SHA
+            taskset -c "$core" node web/tests/solver-e2e.cjs
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: browser-validation
           path: ${{ runner.temp }}/qa-results
       - uses: actions/upload-artifact@v4
+        if: success()
         with:
           name: tested-browser-site
           path: ${{ runner.temp }}/site

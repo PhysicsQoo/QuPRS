@@ -84,6 +84,34 @@ def _number_and_unit(
     return Fraction(number), unit
 
 
+def rawmocs_count_from_result(result) -> PrintedCount:
+    """Decode structured MPFR decimal + binary evidence, not a solver certificate.
+
+    Match the native Rust boundary: decimal intervals must contain the stored
+    MPFR binary components. No binary64 conversion or synthetic stdout.
+    """
+    if type(result.sat) is not bool or result.digits != 30 or result.precision_bits != 100:
+        raise ValueError("RaWMoCS status or precision mismatch")
+    parts = []
+    for token, binary in ((result.real, result.real_binary), (result.imag, result.imag_binary)):
+        if not isinstance(token, str) or "/" in token:
+            raise ValueError("RaWMoCS decimal count required")
+        value, unit = _number_and_unit(token)
+        if (binary.precision_bits != 100 or type(binary.exponent2) is not int
+                or abs(binary.exponent2) > 16384
+                or not isinstance(binary.significand, str)
+                or re.fullmatch(r"[+-]?\d{1,32}", binary.significand) is None):
+            raise ValueError("RaWMoCS invalid binary evidence")
+        exact = Fraction(int(binary.significand)) * Fraction(2) ** binary.exponent2
+        if abs(exact - value) > unit:
+            raise ValueError("RaWMoCS decimal/binary mismatch")
+        parts.append((value, unit))
+    (real, real_unit), (imag, imag_unit) = parts
+    if not result.sat and (real or imag):
+        raise ValueError("RaWMoCS UNSAT with nonzero count")
+    return PrintedCount(real, imag, real_unit, imag_unit, "rawmocs-mpfr")
+
+
 def parse_printed_count_line(
     line: str, *, reported_significant_digits: int | None = None,
 ) -> PrintedCount | None:

@@ -1,6 +1,8 @@
 name: Dev Fast CI
 
-# Check only code-affecting dev PRs; the 12-platform matrix covers dev integration pushes.
+# Ordinary code-affecting dev PR correctness owner. The full 16-slot matrix
+# runs automatically on dev/main integration; explicit PR qualification
+# is available via ci-full-native or workflow_dispatch.
 # No required status is configured on dev, so documentation-only PRs need no CI status.
 on:
   pull_request:
@@ -22,6 +24,12 @@ on:
       - '.github/workflows/dev-fast.yml'
       - '.github/scripts/ci-impact-reuse.cjs'
       - '.github/scripts/test-ci-impact-reuse.cjs'
+      - '.github/scripts/native-matrix-reuse-admission.cjs'
+      - '.github/workflows/codspeed.yml'
+      - '.github/workflows/benchmarks.yml'
+      - '.github/workflows/docker-build.yml'
+      - '.github/workflows/solver-cross-backend-conformance.yml'
+      - '.github/workflows/wmc-conservative-policy.yml'
       - 'scripts/check_coverage_xml.py'
       - '.github/workflows/pytest.yml'
       - '.github/workflows/native-cross-platform-pr.yml'
@@ -50,7 +58,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Run incremental routing negative contracts
+      - name: Shared incremental routing contract owner
         run: node .github/scripts/test-ci-impact-reuse.cjs
       - name: Verify release-policy contracts without native/package matrix
         run: node scripts/test_release_ready_policy.js
@@ -161,9 +169,6 @@ jobs:
           python scripts/check_gpmc_release_runtime.py \
             --binary src/QuPRS/utils/wmc_tools/gpmc --adapter
 
-      - name: Verify bundled native solver distribution
-        run: python -m QuPRS.utils.ganak_distribution
-
       - name: Run locked Rust correctness tests
         run: cargo test --locked --manifest-path rust/Cargo.toml -p quprs -p QuPRS_cli
 
@@ -175,7 +180,7 @@ jobs:
         if: ${{ !cancelled() && steps.python_correctness.outcome != 'skipped' }}
         run: |
           python scripts/check_benchmark_evidence.py \
-            --junit dev-fast-pytest.xml \
+            --junit dev-fast-pytest.xml --require-ganak-distribution \
             --json dev-fast-benchmark-evidence.json \
             --markdown dev-fast-benchmark-evidence.md
 

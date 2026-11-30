@@ -156,7 +156,7 @@ pub fn parse_qasm_str(source: &str) -> Result<(Vec<QuantumOp>, usize), String> {
         // measure/reset/conditional syntax is not unitary target syntax.
         if !matches!(gate_name.as_str(),
             "h" | "x" | "y" | "z" | "s" | "sdg" | "t" | "tdg" | "sx" | "sxdg" | "id"
-            | "cx" | "cz" | "swap" | "ccx" | "rx" | "ry" | "rz"
+            | "cx" | "cz" | "ch" | "swap" | "ccx" | "rx" | "ry" | "rz"
             | "p" | "cp" | "u1" | "u2" | "u3" | "u" | "barrier") {
             return Err(format!("Unsupported QASM gate '{}' at line {}", gate_name, line_num + 1));
         }
@@ -166,7 +166,7 @@ pub fn parse_qasm_str(source: &str) -> Result<(Vec<QuantumOp>, usize), String> {
         // constructing a different quantum operation or indexing past a Vec.
         let arity = match gate_name.as_str() {
             "h" | "x" | "y" | "z" | "s" | "sdg" | "t" | "tdg" | "sx" | "sxdg" | "id" => (1, 0),
-            "cx" | "cz" | "swap" => (2, 0),
+            "cx" | "cz" | "ch" | "swap" => (2, 0),
             "ccx" => (3, 0),
             "rx" | "ry" | "rz" | "p" | "u1" => (1, 1),
             "cp" => (2, 1),
@@ -181,11 +181,22 @@ pub fn parse_qasm_str(source: &str) -> Result<(Vec<QuantumOp>, usize), String> {
                 gate_name, line_num + 1, qubits.len(), params.len()
             ));
         }
-        if (gate_name == "cx" || gate_name == "cz" || gate_name == "swap" || gate_name == "ccx" || gate_name == "cp")
+        if (gate_name == "cx" || gate_name == "cz" || gate_name == "ch" || gate_name == "swap" || gate_name == "ccx" || gate_name == "cp")
             && qubits.iter().enumerate().any(|(i, &q)| qubits[..i].contains(&q)) {
             return Err(format!("Duplicate qubit operand at line {}", line_num + 1));
         }
         if gate_name == "barrier" || gate_name == "id" { continue; }
+        if gate_name == "ch" {
+            // H = RY(pi/4) Z RY(-pi/4) exactly, including the relative
+            // phase of the controlled block. Use exact symbolic pi angles.
+            let control = qubits[0];
+            let target = qubits[1];
+            let quarter = Angle::from_qasm_str("pi").unwrap() / 4;
+            ops.push(QuantumOp::RY(target, Angle::ZERO - quarter.clone()));
+            ops.push(QuantumOp::CZ(control, target));
+            ops.push(QuantumOp::RY(target, quarter));
+            continue;
+        }
         if gate_name == "cp" {
             // Controlled-P(theta) is exactly:
             //   P(theta/2) on control, CX, P(-theta/2) on target, CX,
@@ -556,6 +567,22 @@ mod tests {
             QuantumOp::H(0), QuantumOp::S(0), QuantumOp::H(0),
             QuantumOp::H(0), QuantumOp::SDG(0), QuantumOp::H(0),
         ]);
+    }
+
+    #[test]
+    fn ch_exact_symbolic_rotation_decomposition_and_arity() {
+        let prefix = "OPENQASM 2.0;\ninclude \"qelib1.inc\";\nqreg q[2];\n";
+        let (ops, n) = parse_qasm_str(&format!("{prefix}ch q[0],q[1];")).unwrap();
+        let quarter = Angle::from_qasm_str("pi").unwrap() / 4;
+        assert_eq!(n, 2);
+        assert_eq!(ops, vec![
+            QuantumOp::RY(1, Angle::ZERO - quarter.clone()),
+            QuantumOp::CZ(0, 1),
+            QuantumOp::RY(1, quarter),
+        ]);
+        for source in ["ch q[0];", "ch q[0],q[0];", "ch(pi) q[0],q[1];", "ch q[0],q[2];"] {
+            assert!(parse_qasm_str(&format!("{prefix}{source}")).is_err());
+        }
     }
 
     #[test]

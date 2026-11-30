@@ -156,12 +156,11 @@ async function tests(){
     'Main and dev have separate groups');
 
   // Every supported OS/architecture keeps a Rust correctness run on the
-  // canonical Python 3.12 slot, while full Python + coverage runs on all 12.
-  const solverStep = workflow.match(
-    /\n      - name: Verify pinned solver distribution \(Unix\)\n([\s\S]*?)\n      - name: Run Rust source tests \(once per OS\)\n/
-  );
-  assert.ok(solverStep, 'Pinned solver validation must remain on every Unix slot');
-  assert.match(solverStep[1], /python -m QuPRS\.utils\.ganak_distribution/);
+  // canonical Python 3.12 slot, while full Python + coverage runs on all 16.
+  // The full Python suite owns the actual Ganak probe; its JUnit row must
+  // pass exactly once, instead of launching a duplicate standalone check.
+  assert.doesNotMatch(workflow, /python -m QuPRS\.utils\.ganak_distribution/);
+  assert.match(workflow, /check_benchmark_evidence\.py[^\n]*--require-ganak-distribution/);
   const rustStep = workflow.match(
     /\n      - name: Run Rust source tests \(once per OS\)\n([\s\S]*?)\n      - name: Run tests \(Unix\)\n/
   );

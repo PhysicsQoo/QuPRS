@@ -169,3 +169,20 @@ REPEATABILITY_EXPECTATIONS = {
 REPEATABILITY_CASES = tuple(
     case for case in PILOT_CASES if case.id in REPEATABILITY_EXPECTATIONS
 )
+
+
+# Shared native and optional Python matrix inventory; keep historical IDs.
+RAWMOCS_MATRIX_SHORT = (
+    ("t1_neq", None, "Difference", False, "wmc_only", "not_equivalent"),
+    ("hh1_eq", None, "Difference", False, "wmc_only", "equivalent"),
+    ("vqe4", "vqe_nativegates_ibm_qiskit_opt0_4.qasm",
+     "proportional", False, "hybrid", "positive"),
+    ("grover4", "grover-noancilla_nativegates_ibm_qiskit_opt0_4.qasm",
+     "proportional", True, "hybrid", "positive"),
+)
+RAWMOCS_MATRIX_LONG = (
+    ("qaoa7", "qaoa_nativegates_ibm_qiskit_opt0_7.qasm",
+     "proportional", False, "hybrid", "positive"),
+    ("qft16", "qft_nativegates_ibm_qiskit_opt0_16.qasm",
+     "proportional", True, "hybrid", "positive"),
+)

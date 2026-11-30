@@ -336,10 +336,12 @@ function native(request){
   await h.page.keyboard.press('Enter');
   assert((await editor.inputValue()).endsWith('\n  '),'Enter should carry forward indentation');
   await h.page.locator('#caseFile').setInputFiles(casePath);
-  await h.page.waitForFunction(()=>document.querySelector('#state').textContent.includes('Imported case'));
+  await h.page.waitForFunction(()=>document.querySelector('#state').textContent.includes('Imported case')&&!document.querySelector('#run').disabled);
+  assert.equal(await editor.inputValue(),beforeCase.circuit1,'Keyboard run must use the newly imported case');
   await editor.focus();
   await h.page.keyboard.press('Control+Enter');
-  await h.page.waitForFunction(()=>document.querySelector('#state').textContent==='Completed.');
+  try{await h.page.waitForFunction(()=>document.querySelector('#state').textContent==='Completed.');}
+  catch(e){fs.writeFileSync(path.join(out,'keyboard-run-failure.json'),JSON.stringify(await h.page.evaluate(()=>({state:document.querySelector('#state').textContent,error:document.querySelector('#inputError').textContent,runDisabled:document.querySelector('#run').disabled,active:document.activeElement?.id,runState:document.body.dataset.runState})),null,2));throw e;}
   assert(await h.page.locator('#download').isEnabled(),'Keyboard run must verify restored case locally');
 
   // Manual text is subject to the same per-circuit UTF-8 byte bound as JSON:

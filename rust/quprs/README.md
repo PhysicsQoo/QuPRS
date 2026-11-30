@@ -99,13 +99,18 @@ To use real GPMC in Hybrid mode, keep `VerificationMethod::Hybrid`
 A single Hadamard compared against the identity is a verified example
 that reaches the external solver after reduction.
 
+To select RaWMoCS, build with the optional `rawmocs-native` feature and
+set `tool_name: "rawmocs".to_owned()`. The solver runs through the native
+Rust library, not an external executable. The same selector is used by the
+Python Rust backend and browser Playground; GPMC remains the default.
+
 ## Interpreting results
 
 `EquivalenceCheckResult::status` is a typed `EquivalenceStatus`:
 `Equivalent`, `EquivalentUpToGlobalPhase`, `NotEquivalent`,
 `Unknown`, `Timeout` or `MemoryOut`. An inconclusive status is
 **not** proof of non-equivalence. `wmc_solver_invoked()` tells you
-whether an actual external process was used.
+whether a weighted model counter was invoked (native library or external process).
 
 `VerificationOptions` separates RR coefficient-matching tolerance
 (`rr_tolerance`, default `1e-10`), phase tolerance (`phase_tolerance`,

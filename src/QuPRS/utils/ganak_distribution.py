@@ -33,7 +33,7 @@ def architecture_matches(data, system, machine):
     return False
 
 
-def binary_diagnostics(path, overridden=False, timeout=10.0):
+def binary_diagnostics(path, overridden=False, timeout=10.0, *, verify_embedded=False):
     path = Path(path).resolve()
     packaged = Path(__file__).with_name('wmc_tools') / ('ganak.exe' if platform.system() == 'Windows' else 'ganak')
     overridden = overridden and path != packaged.resolve()
@@ -50,12 +50,12 @@ def binary_diagnostics(path, overridden=False, timeout=10.0):
         budget = float(int(budget))
     return _binary_diagnostics(
         str(path), stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns,
-        overridden, budget,
+        overridden, budget, verify_embedded,
     )
 
 
 @lru_cache(maxsize=16)
-def _binary_diagnostics(path, size, mtime, ctime, overridden, timeout):
+def _binary_diagnostics(path, size, mtime, ctime, overridden, timeout, verify_embedded):
     fields = release_asset()
     data = Path(path).read_bytes()
     fingerprint = hashlib.sha256(data).hexdigest()
@@ -64,8 +64,16 @@ def _binary_diagnostics(path, size, mtime, ctime, overridden, timeout):
     pinned = fingerprint == fields[4]
     if not overridden and not pinned:
         raise RuntimeError(f'Unverified packaged Ganak: sha256={fingerprint}; rebuild QuPRS')
-    # The version check is a subprocess too; supervise its output, deadline,
-    # and descendants rather than leaving a separate unsafe launch path.
+    # A verified release digest binds the bytes to the pinned upstream SHA.
+    # Do not start a second process on the ordinary pinned-solver path.
+    if pinned and not verify_embedded:
+        return dict(requested_version=VERSION, actual_version=VERSION, pinned=True,
+                    override=overridden, sha256=fingerprint,
+                    architecture='/'.join(fields[:2]),
+                    embedded_version=None, upstream_sha=UPSTREAM_SHA,
+                    identity_source='pinned_sha256')
+    # Explicit distribution audits and unpinned overrides still execute the
+    # bounded version probe; never infer an unpinned executable's identity.
     from QuPRS.utils.solver_process import run as run_solver
     output = run_solver([path, '--version'], timeout=timeout)
     if output.returncode != 0:
@@ -74,7 +82,8 @@ def _binary_diagnostics(path, size, mtime, ctime, overridden, timeout):
     if pinned and UPSTREAM_SHA not in embedded:
         raise RuntimeError(f'Ganak embedded version mismatch: {embedded}')
     info = dict(requested_version=VERSION, actual_version=VERSION if pinned else None, pinned=pinned, override=overridden,
-                sha256=fingerprint, architecture='/'.join(fields[:2]), embedded_version=embedded)
+                sha256=fingerprint, architecture='/'.join(fields[:2]), embedded_version=embedded,
+                identity_source='version_probe')
     logging.getLogger(__name__).info('Ganak provenance: %s', info)
     if overridden and not pinned:
         logging.getLogger(__name__).warning('Ganak override does not match pinned v%s: %s', VERSION, info)
@@ -85,7 +94,7 @@ if __name__ == '__main__':
     import json
     from . import WMC
     with WMC('ganak') as binary:
-        info = binary_diagnostics(binary)
+        info = binary_diagnostics(binary, verify_embedded=True)
     if not info['pinned']:
         raise SystemExit('CI requires the pinned Ganak release')
     print(json.dumps(info, indent=2))

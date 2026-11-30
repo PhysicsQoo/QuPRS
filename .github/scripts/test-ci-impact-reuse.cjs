@@ -96,11 +96,63 @@ async function execute({files = [{filename: 'docs/development/notes.md'}], prior
   assert.equal(await execute({files: [{filename: '.github/workflows/wmc-conservative-policy.yml'}]}), false, 'unrelated WMC workflow does not force CodSpeed');
   assert.equal(await execute({workflowFile: 'wmc-conservative-policy.yml', files: [{filename: '.github/workflows/wmc-conservative-policy.yml'}]}), true, 'own workflow change forces validation');
   assert.equal(await execute({workflowFile: 'native-cross-platform-pr.yml', files: [{filename: '.github/workflows/pytest.yml'}]}), true, 'called pytest workflow invalidates native evidence');
-  assert.equal(await execute({jobs: [{name:'Native parser and QASM source semantics',status:'completed',conclusion:'success'}],
-      workflowFile:'rust-qasm-source-guard.yml', requiredJobs:[{name:'Native parser and QASM source semantics',count:1}]}), false, 'single current Rust QASM job is reusable');
-  assert.equal(await execute({jobs: [{name:'Native parser and QASM source semantics',status:'completed',conclusion:'skipped'}],
-      workflowFile:'rust-qasm-source-guard.yml', requiredJobs:[{name:'Native parser and QASM source semantics',count:1}]}), true, 'skipped Rust QASM job cannot be reused');
-  assert.equal(await execute({jobs: [{name:'Native parser and QASM source semantics (old)',status:'completed',conclusion:'success'}],
-      workflowFile:'rust-qasm-source-guard.yml', requiredJobs:[{name:'Native parser and QASM source semantics',count:1}]}), true, 'mismatched Rust QASM job identity cannot be reused');
-  process.stdout.write('ci-impact-reuse: 18 contract cases passed\\n');
+  // A green lightweight admission job is not proof that the expensive
+  // official asset, native and installed-wheel gates ever ran.
+  const fullSteps = [
+    'Offline unified pin and update contracts',
+    'Verify current official assets (PR or explicit full revalidation)',
+    'Native registry dependency and scoped tests',
+    'Python API and public Rust FFI admission (official source distribution)'
+  ];
+  const admissionJob = {name:'admission', status:'completed', conclusion:'success',
+    steps:fullSteps.map(name=>({name,status:'completed',conclusion:'success'}))};
+  const admission = (overrides={}) => execute({
+    workflowFile:'rawmocs-version.yml',
+    requiredJobs:[{name:'admission',count:1,requiredSteps:fullSteps}],
+    jobs:[admissionJob],
+    files:[{filename:'.github/workflows/hosted-solver-comparison.yml'}],
+    ...overrides
+  });
+  assert.equal(await admission(),false,'fully measured same-base admission can be reused');
+  assert.equal(await admission({files:[{filename:'scripts/test_release_ready_policy.js'}]}),false,'independent release-policy test does not rebuild admission');
+  for (const file of ['README.md','pyproject.toml','rust/quprs/src/wmc.rs',
+    'rust/python_ffi/src/lib.rs','scripts/install_gpmc_release.py','scripts/web/rawmocs-release.json',
+    '.github/scripts/ci-impact-reuse.cjs','.github/workflows/rawmocs-version.yml']) {
+    assert.equal(await admission({files:[{filename:file}]}),true,'changed admission dependency '+file);
+  }
+  for(const conclusion of ['skipped','failure','cancelled']) {
+    assert.equal(await admission({jobs:[{...admissionJob,steps:admissionJob.steps.map((step,i)=>i===3?{...step,conclusion}:step)}]}),true,'partial or reused admission cannot be a full witness');
+  }
+  assert.equal(await admission({jobs:[{...admissionJob,steps:undefined}]}),true,'missing step evidence forces fresh admission');
+  assert.equal(await admission({jobs:[{...admissionJob,steps:admissionJob.steps.slice(0,3)}]}),true,'missing required step forces fresh admission');
+  assert.equal(await admission({jobs:[{...admissionJob,steps:[...admissionJob.steps,admissionJob.steps[0]]}]}),true,'ambiguous step evidence forces fresh admission');
+  assert.equal(await admission({throwAPI:true}),true,'API outage forces full admission');
+  assert.equal(await admission({eventName:'workflow_dispatch'}),true,'manual path never reuses PR evidence');
+  const {expectedSlots} = require('./native-matrix-reuse-admission.cjs');
+  const names = expectedSlots.map(slot => {
+    const [py, os] = slot.split('|');
+    return `Native source correctness matrix / build (${py}, ${os})`;
+  });
+  const required = [...names.map(name => ({name,count:1})),
+    {prefix:'Native source correctness matrix / build (', count:names.length}];
+  const fullJobs = names.map(name => ({name,status:'completed',conclusion:'success'}));
+  const reuse = jobs => execute({workflowFile:'native-cross-platform-pr.yml',requiredJobs:required,jobs});
+  assert.equal(names.length,16);
+  assert.equal(await reuse(fullJobs),false,'all exact 16 slots may reuse same-base evidence');
+  assert.equal(await reuse(fullJobs.slice(0,12)),true,'legacy 12 slots cannot reuse');
+  assert.equal(await reuse([...fullJobs.slice(0,15),fullJobs[0]]),true,'duplicate slot cannot reuse');
+  assert.equal(await reuse([...fullJobs,{...fullJobs[0],name:'Native source correctness matrix / build (unknown)'}]),true,'unexpected slot cannot reuse');
+  assert.equal(await reuse(fullJobs.map((job,i)=>i===0?{...job,conclusion:'skipped'}:job)),true,'skipped slot cannot reuse');
+  process.stdout.write('ci-impact-reuse: exact sixteen-slot and fail-closed contracts passed\\n');
 })().catch(error => { console.error(error); process.exitCode = 1; });
+
+
+// One current owner of the shared PR reuse fixture. Actual per-lane routing
+// and lane-specific fail-closed controls still execute in their own jobs.
+{
+  const fs=require('node:fs');
+  const root='.github/workflows/';
+  const owners=fs.readdirSync(root).filter(name=>name.endsWith('.yml') &&
+    fs.readFileSync(root+name,'utf8').split('\n').some(line=>/^\s*(?:run:\s*)?node \.github\/scripts\/test-ci-impact-reuse\.cjs\s*$/.test(line)));
+  assert.deepEqual(owners,['dev-fast.yml']);
+}

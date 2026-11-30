@@ -31,27 +31,53 @@ jobs:
           
           # Release wheel deployment minimum is macOS 15.0.
           # A macOS 14 sdist smoke is not evidence of macOS 14 wheel compatibility.
-            echo "CIBW_ENVIRONMENT_MACOS=MACOSX_DEPLOYMENT_TARGET=15.0 CFLAGS=\"-I$GMP/include -I$MPFR/include\" LDFLAGS=\"-L$GMP/lib -Wl,-rpath,$GMP/lib -L$MPFR/lib -Wl,-rpath,$MPFR/lib\" CMAKE_PREFIX_PATH=\"$GMP;$MPFR\"" >> $GITHUB_ENV          
+          # Do not inject Homebrew GMP/MPFR headers or linker flags into
+          # gmp-mpfr-sys's private vendored build. QuPRS's C bridge discovers
+          # system headers via pkg-config; CMake has its own scoped prefix.
+          echo "CIBW_ENVIRONMENT_MACOS=MACOSX_DEPLOYMENT_TARGET=15.0 CFLAGS=\"\" CPPFLAGS=\"\" LDFLAGS=\"\" PKG_CONFIG_PATH=\"$GMP/lib/pkgconfig:$MPFR/lib/pkgconfig\" CMAKE_PREFIX_PATH=\"$GMP;$MPFR\" GMP_MPFR_SYS_CACHE=_" >> "$GITHUB_ENV"
 
       - name: Build wheels
         uses: pypa/cibuildwheel@v3.3.1
         env:
           CIBW_ARCHS: ${{ inputs.arch }}
+          # Release artifacts explicitly carry native RaWMoCS; routine source
+          # builds and the standalone Rust crate retain opt-in features.
+          CIBW_CONFIG_SETTINGS: 'build-args="--locked --features rawmocs-native"'
 
-          # Install the built wheel with its dev extras, not the source tree.
-          CIBW_TEST_EXTRAS: dev
-          CIBW_TEST_COMMAND: >-
-            python -c "from pathlib import Path; from importlib.metadata import distribution, version;
-            import QuPRS; import QuPRS._pathsum_rust as ext; from QuPRS._version import __version__;
-            root = Path(distribution('QuPRS').locate_file('')).resolve();
-            assert Path(QuPRS.__file__).resolve().is_relative_to(root), QuPRS.__file__;
-            assert Path(ext.__file__).resolve().is_relative_to(root), ext.__file__;
-            assert version('QuPRS') == __version__"
-            && pytest -n auto -k "not (Feynman or MQT)" {project}/test
+          # One CP311 ABI3 wheel per arch. The separate installed-artifact
+          # matrix exercises Python 3.11–3.14; Native CI owns full pytest.
+          CIBW_BUILD: 'cp311-*'
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: quprs-registry-notice-payload
+          path: ${{ runner.temp }}/quprs-registry-notices
+
+      - name: Seal registry notices into the built wheel without recompilation
+        shell: bash
+        run: |
+          python scripts/seal_native_wheel_notices.py repack --wheel-dir wheelhouse --payload "$RUNNER_TEMP/quprs-registry-notices/notices.zip" --receipt "$RUNNER_TEMP/quprs-wheel-linkage/registry-notice-receipt.json"
 
       - name: Validate built macOS wheel tags and metadata
         if: runner.os == 'macOS'
         run: python scripts/verify_macos_wheel_support.py --wheel-dir wheelhouse --arch "${{ inputs.arch }}"
+
+      - name: Inventory exact candidate wheel native linkage
+        shell: bash
+        run: |
+          python scripts/inspect_native_wheel.py --wheel-dir wheelhouse --out "$RUNNER_TEMP/quprs-wheel-linkage"
+          python - <<'PY'
+          from pathlib import Path
+          wheels = list(Path("wheelhouse").glob("*.whl"))
+          assert len(wheels) == 1 and "-cp311-abi3-" in wheels[0].name, wheels
+          print("QUPRS_SINGLE_ABI3_WHEEL_PASS", wheels[0].name)
+          PY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quprs-wheel-linkage-${{ inputs.os }}
+          path: ${{ runner.temp }}/quprs-wheel-linkage/
+          if-no-files-found: error
 
       - name: Upload wheel artifacts (for all builds - general purpose)
         uses: actions/upload-artifact@v4
@@ -122,7 +148,31 @@ jobs:
           )"
           python -m pip install "$LOCAL_WHEEL"
           cd "$RUNNER_TEMP"
-          python "$GITHUB_WORKSPACE/scripts/release_artifact_smoke.py" --expected-version "$QU_VERSION"
+          python "$GITHUB_WORKSPACE/scripts/release_artifact_smoke.py" --expected-version "$QU_VERSION" --require-rawmocs-native
+
+      - name: Replay official RaWMoCS Python wheel on the installed QuPRS artifact
+        if: matrix.python-version == '3.12'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLATFORM_RUNNER: ${{ inputs.os }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$PLATFORM_RUNNER" in
+            ubuntu-latest) platform=manylinux_2_28_x86_64 ;;
+            ubuntu-24.04-arm) platform=manylinux_2_28_aarch64 ;;
+            macos-15-intel) platform=macosx_10_12_x86_64 ;;
+            macos-15) platform=macosx_11_0_arm64 ;;
+            *) echo "Unrecognized official RaWMoCS wheel platform"; exit 1 ;;
+          esac
+          python scripts/web/rawmocs-release.py fetch-wheel "$RUNNER_TEMP/rawmocs-wheel" --wheel-platform "$platform"
+          python -m pip install --no-deps "$RUNNER_TEMP/rawmocs-wheel/"*.whl
+          python -m pip check
+          export QUPRS_RAWMOCS_ADMISSION=1
+          python -m pip install 'pytest>=8,<9'
+          cd "$RUNNER_TEMP"
+          python -m pytest -q "$GITHUB_WORKSPACE/test/test_rawmocs_python_api.py" "$GITHUB_WORKSPACE/test/test_default_rust_backend.py" --junitxml="$RUNNER_TEMP/rawmocs-consumer.xml"
+          echo RAWMOCS_RELEASE_WHEEL_CONSUMER_PASS "$platform"
 
       # The PR and tag workflow has its own artifact-install jobs; keep the
       # same representative consumer typing gate as release-artifact-ci.yml.

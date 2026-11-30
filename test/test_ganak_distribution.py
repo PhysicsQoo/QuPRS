@@ -45,7 +45,7 @@ def test_packaged_binary_provenance(monkeypatch):
     from QuPRS.utils.ganak_distribution import binary_diagnostics
     monkeypatch.delenv('QUPRS_GANAK_PATH', raising=False)
     with WMC('ganak') as binary:
-        info = binary_diagnostics(binary)
+        info = binary_diagnostics(binary, verify_embedded=True)
     assert info['pinned'] is True
     assert info['requested_version'] == '2.8.0'
     assert 'b4ca02f78301aadeb7fa9acb5ed1524dc3fa0281' in info['embedded_version']
@@ -94,3 +94,21 @@ def test_ganak_conjugate_weights(tmp_path):
     cnf = tmp_path / 'conjugate.cnf'
     cnf.write_text('p cnf 1 0\nc t wmc\nc p weight 1 1.5 + 0.25i 0\nc p weight -1 1.5 - 0.25i 0\n')
     assert run_wmc(str(cnf), 'ganak') == (3, 0)
+
+
+def test_pinned_runtime_does_not_spawn_version_process(monkeypatch):
+    from QuPRS.utils.ganak_distribution import binary_diagnostics, _binary_diagnostics, UPSTREAM_SHA
+    import QuPRS.utils.solver_process as process
+    monkeypatch.delenv('QUPRS_GANAK_PATH', raising=False)
+    _binary_diagnostics.cache_clear()
+    try:
+        def forbidden(*args, **kwargs):
+            raise AssertionError('ordinary pinned identity must not spawn --version')
+        monkeypatch.setattr(process, 'run', forbidden)
+        with WMC('ganak') as binary:
+            info = binary_diagnostics(binary)
+        assert info['identity_source'] == 'pinned_sha256'
+        assert info['upstream_sha'] == UPSTREAM_SHA
+        assert info['embedded_version'] is None
+    finally:
+        _binary_diagnostics.cache_clear()

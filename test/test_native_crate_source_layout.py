@@ -1,8 +1,4 @@
-"""Guard the native Cargo source move against stale live build wiring.
-
-The historical source-paired CLI experiment intentionally references an old
-source tree in its fixed comparison checkout, not the active checkout.
-"""
+"""Guard the native Cargo source move against stale live build wiring."""
 from pathlib import Path
 import tomllib
 
@@ -39,11 +35,4 @@ def test_live_ci_scripts_do_not_reference_deleted_crate_path():
             for n, line in enumerate(lines, 1):
                 if "rust/pathsum" not in line:
                     continue
-                historical = (
-                    file.name in {
-                        "qoo156-cli-hosted-abba.yml",
-                        "qoo156-cli-macro-pr-admission.yml",
-                    }
-                    and "git -C qoo156-base rev-parse HEAD:rust/pathsum" in line
-                )
-                assert historical, f"stale active native source reference: {file}:{n}"
+                raise AssertionError(f"stale active native source reference: {file}:{n}")

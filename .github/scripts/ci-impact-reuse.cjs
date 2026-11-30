@@ -62,7 +62,11 @@ module.exports = async function resolver({ github, context, core, workflowFile, 
         const isUnrelated = async f => {
           if (f.status !== 'modified' || f.previous_filename) return false;
           const path = f.filename || '';
-          if (documentation.test(path)) return true;
+          // Admission builds a wheel that consumes root README metadata; only
+          // explicitly independent docs/CI paths are irrelevant to this lane.
+          if (workflowFile === 'rawmocs-version.yml') {
+            if (/^docs\/.*\.md$/.test(path) || path === 'scripts/test_release_ready_policy.js') return true;
+          } else if (documentation.test(path)) return true;
           const match = workflowSource.exec(path);
           if (match) return match[1] !== workflowFile && !indirect.includes(match[1]);
           if (workflowFile !== 'codspeed.yml' || !/^rust\/.*\.rs$/.test(path)) return false;
@@ -82,7 +86,15 @@ module.exports = async function resolver({ github, context, core, workflowFile, 
       if (!Array.isArray(jobs)) continue;
       const matches = requiredJobs.every(rule => {
         const items = jobs.filter(job => job.name === rule.name || (rule.prefix && job.name.startsWith(rule.prefix)));
-        return items.length === rule.count && items.every(job => job.status === 'completed' && job.conclusion === 'success');
+        return items.length === rule.count && items.every(job => {
+          if (job.status !== 'completed' || job.conclusion !== 'success') return false;
+          if (rule.requiredSteps === undefined) return true;
+          if (!Array.isArray(rule.requiredSteps) || !rule.requiredSteps.length || !Array.isArray(job.steps)) return false;
+          return rule.requiredSteps.every(name => {
+            const steps = job.steps.filter(step => step.name === name);
+            return steps.length === 1 && steps[0].status === 'completed' && steps[0].conclusion === 'success';
+          });
+        });
       });
       if (matches) return result(false, 'Only source-irrelevant paths differ from a completed, same-base, same-PR successful workflow.', candidate);
     }

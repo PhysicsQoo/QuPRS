@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v0.18.0 — RaWMoCS native integration and solver selection (candidate)
+
+- Integrate the pinned RaWMoCS 0.5.1 native solver across Rust and Python, and the corresponding WASM solver selection in the browser Playground.
+- Preserve explicit solver identity and admission, locked dependency resolution, and the existing EQ/NEQ/UNKNOWN semantics; no default solver or numerical tolerance change is introduced by this version bump.
+- Reuse scoped source and license evidence collected for the preceding integration tree. The native distribution hold remains in force until the exact versioned artifacts, corresponding sources, notices, and rebuild/relink contract have been reviewed and explicitly approved.
+
 ## v0.17.3 — Playground reproducibility, guarded inputs and site publication reliability (candidate)
 
 This v0.17.x maintenance candidate consolidates the already source-verified

@@ -90,6 +90,7 @@ def approval(path):
     require(hex_digest(a["request"]["sha256"]) and hex_digest(a["crate"]["sha256"]),"request/crate digest")
     require(re.fullmatch(r"\d+\.\d+\.\d+",a["crate"]["rust_toolchain"]) is not None,"exact Rust toolchain required")
     require(a["source_delivery_url"].startswith("https://"),"public HTTPS source delivery required")
+    require(set(a["input_runs"])=={"binding","source","relink","sdist"},"input run inventory")
     return a
 
 
@@ -110,6 +111,11 @@ def check_tree(a,r):
     require(os.environ.get("GITHUB_REPOSITORY")==REPO and os.environ.get("GITHUB_REF")==f"refs/tags/v{a['version']}","not trusted version tag")
     head=run("git","rev-parse","HEAD").decode().strip()
     require(head==os.environ["GITHUB_SHA"],"tag checkout mismatch")
+
+    check_source_scope(a,r,head)
+
+
+def check_source_scope(a,r,head):
     require(run("git","rev-parse",r["revision"]+"^{tree}").decode().strip()==r["engineering_tree"],"engineering tree mismatch")
     subprocess.run(["git","merge-base","--is-ancestor",r["revision"],head],check=True)
     changes=set(run("git","diff","--name-only","--no-renames",r["revision"],head).decode().splitlines())
@@ -120,7 +126,7 @@ def check_tree(a,r):
         require(hex_digest(h) and Path(p).is_file() and sha(Path(p).read_bytes())==h,"publisher file digest "+p)
 
 
-def prepare(a,out,root):
+def read_request(a,root):
     successful_run(a["request"]["run_id"])
     with archive(a["request"],root,"request") as z:
         data=read(z,f"v{a['version']}-release-request-candidate.json")
@@ -128,7 +134,11 @@ def prepare(a,out,root):
         r=json.loads(data)
     require(r["status"]=="RELEASE_REQUEST_CANDIDATE_ONLY" and r["version"]==a["version"]
             and r["distribution_authorized"] is False and r["publication_authorized"] is False,"request status")
-    check_tree(a,r)
+    return r
+
+
+def collect_inputs(a,r,out,root):
+    """Verify and stage bytes only; this does not confer publication authority."""
     successful_run(r["producer_run"],r["revision"])
     successful_run(r["final_smoke_run"])
     successful_run(r["source_relink_run"])
@@ -177,8 +187,15 @@ def prepare(a,out,root):
         (native/name).write_bytes(data)
         (native/"SHA256SUMS").write_text(sha(data)+"  "+name+"\n")
         (native/"rust-toolchain.txt").write_text(receipt["rust_toolchain"]+"\n")
-    source_delivery(a["source_delivery_url"],r["source_archive"]["sha256"])
     (source/"release-request.json").write_text(json.dumps(r,sort_keys=True,indent=2)+"\n")
+
+
+def prepare(a,out,root):
+    r=read_request(a,root)
+    check_tree(a,r)
+    collect_inputs(a,r,out,root)
+    source=out/"source"
+    source_delivery(a["source_delivery_url"],r["source_archive"]["sha256"])
     (source/"source-delivery-url.txt").write_text(a["source_delivery_url"]+"\n")
     print("EXACT_RELEASE_ARTIFACT_ADMISSION_PASS",r["engineering_tree"],flush=True)
 

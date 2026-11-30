@@ -11,6 +11,7 @@ on:
       - 'scripts/validate_native_solver_actions.py'
       - 'scripts/verify_native_relink.py'
       - 'scripts/collect_external_source_candidate.py'
+      - 'scripts/audit_external_binary_source.py'
   workflow_dispatch:
     inputs:
       mode:
@@ -268,27 +269,44 @@ jobs:
 
   external-source-candidate:
     if: github.event_name == 'push' && github.ref_name == 'experiment/v018-external-source'
-    name: External corresponding-source collection (no compilation)
+    name: Verify system source and static toolchain evidence (no compilation)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Enable authenticated Ubuntu source indices and RPM metadata reader
+      - name: Enable authenticated source indices and RPM evidence tools
         run: |
           sudo sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends rpm
-      - name: Collect pinned external source candidates
-        run: python scripts/collect_external_source_candidate.py "$RUNNER_TEMP/external-source"
-      - name: Preserve source candidate and incomplete evidence
+          sudo apt-get install -y --no-install-recommends rpm rpm2cpio cpio binutils gnupg
+      - name: Verify original candidate archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/source-audit-input"
+          cd "$RUNNER_TEMP/source-audit-input"
+          fetch() {
+            gh api "/repos/PhysicsQoo/QuPRS/actions/artifacts/$1/zip" > "$3.zip"
+            echo "$2  $3.zip" | sha256sum -c -
+            unzip -q "$3.zip" -d "$3"
+          }
+          fetch 15341209642 96b2d629cc410b79cc5b7822e42ec6f70c301c0e8e591d077d9d6558e90ee34a external
+          fetch 15339268181 a5686c8f00996e9b9f1712360b79900c3d318b13ce5cc74658cc32bab158ac04 linux-x64
+          fetch 15339413536 c40ac6cb95fc0ba3591653f585881b6abb05b1b7f6bea2efaff5129faaae4877 linux-arm64
+      - name: Audit signed RPM sources and bundled binary identity
+        run: python scripts/audit_external_binary_source.py "$RUNNER_TEMP/source-audit-input" "$RUNNER_TEMP/source-audit-evidence"
+      - name: Preserve verified evidence and explicit gaps
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: quprs-external-source-candidate
-          path: ${{ runner.temp }}/external-source/
+          name: quprs-external-binary-source-audit
+          path: ${{ runner.temp }}/source-audit-evidence/
           if-no-files-found: error
           retention-days: 90

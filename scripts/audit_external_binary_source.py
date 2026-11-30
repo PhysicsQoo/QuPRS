@@ -130,18 +130,23 @@ def main():
                             producer.stdout.close()
                             require(p.returncode == producer.wait() == 0, "RPM extraction failed")
                         members = [p for p in folder.rglob(lib + ".so.*") if p.is_file() and not p.is_symlink()]
-                        require(len(members) == 1, "ambiguous binary RPM library")
+                        require(bool(members), "no binary RPM library")
                         member, = [n for n in z.namelist() if n.split("/")[-1].startswith(lib + "-") and ".so." in n]
                         installed = folder / "wheel-library.so"
                         installed.write_bytes(z.read(member))
-                        a = elf_identity(members[0], folder)
                         b = elf_identity(installed, folder)
-                        require(a == b, "repaired wheel ELF does not match RPM build id/text")
+                        candidates = [{"path": p.relative_to(folder).as_posix(),
+                                       "sha256": sha(p), "identity": elf_identity(p, folder)}
+                                      for p in sorted(members)]
+                        matches = [row for row in candidates if row["identity"] == b]
+                        require(len(matches) == 1, "expected exactly one RPM variant matching ELF build id/text")
+                        a = matches[0]["identity"]
                         result["rpm"].append({"platform": platform, "package": package, "binary_rpm_sha256": sha(binary),
                                               "source": expected, "source_sha256": sha(source),
                                               "rpm_metadata": metadata, "binary_signature": signature,
                                               "source_signature": source_signature, "member": member,
-                                              "member_sha256": sha(installed), "identity": a})
+                                              "member_sha256": sha(installed), "identity": a,
+                                              "rpm_library": matches[0], "rpm_library_candidates": candidates})
                     attempt(platform + "/" + package, check)
     def gcc():
         folder = out / "gcc-13"

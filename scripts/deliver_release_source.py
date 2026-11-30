@@ -32,7 +32,7 @@ def configure(path):
     require(r["schema"]==1 and r["status"]=="SOURCE_DELIVERY_REVIEW_CANDIDATE_ONLY"
             and r["source_publication_authorized"] is False and r["distribution_authorized"] is False
             and r["publication_authorized"] is False,"review is not approval")
-    VERSION=r["version"];require(re.fullmatch(r"[0-9]+\\.[0-9]+\\.[0-9]+",VERSION),"stable version")
+    VERSION=r["version"];require(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",VERSION),"stable version")
     TAG=r["tag"];require(TAG=="source-v"+VERSION,"source-only tag")
     TARGET=r["target"];TREE=r["engineering_tree"];DELIVERY_RECEIPT=r["delivery_receipt_sha256"]
     require(all(re.fullmatch(r"[0-9a-f]{40}",r[k]) for k in ("target","engineering_tree","publisher_revision")),"Git identity")
@@ -43,7 +43,7 @@ def configure(path):
         require(v["name"]==expected and all(type(v[x]) is int and v[x]>0 for x in ("artifact_id","run_id"))
                 and all(re.fullmatch(r"[0-9a-f]{64}",v[x]) for x in ("zip_sha256","sha256"))
                 and re.fullmatch(r"[0-9a-f]{40}",v["producer_head"])
-                and re.fullmatch(r"\\.github/workflows/[A-Za-z0-9_-]+\\.yml",v["workflow_path"]),"input identity "+k)
+                and re.fullmatch(r"\.github/workflows/[A-Za-z0-9_-]+\.yml",v["workflow_path"]),"input identity "+k)
         PINS[k]=(v["artifact_id"],v["run_id"],v["zip_sha256"],v["name"],v["sha256"])
         PRODUCERS[k]=v
     BASE=f"https://github.com/{REPO}/releases/download/{TAG}/"

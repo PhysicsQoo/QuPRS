@@ -27,6 +27,7 @@ on:
       - 'scripts/stage_v018_release_request.py'
       - 'scripts/review_existing_source_delivery.py'
       - 'scripts/review_unified_distribution.py'
+      - 'scripts/review_browser_public_delivery.py'
   workflow_dispatch:
     inputs:
       mode:
@@ -294,35 +295,23 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Read existing immutable source and wheel evidence
+      - name: Fetch only admitted Browser and common inventory artifacts
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/review-input"
-          cd "$RUNNER_TEMP/review-input"
-          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15355220368/zip > source.zip
-          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15354292652/zip > binding.zip
-      - name: Verify source archive and exact upstream notice coverage
-        run: python3 scripts/review_existing_source_delivery.py "$RUNNER_TEMP/review-input" "$RUNNER_TEMP/review-output"
-      - name: Read immutable browser, sdist, crate and release evidence
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/review-input" "$RUNNER_TEMP/review-output"
           cd "$RUNNER_TEMP/review-input"
           gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15355691145/zip > browser.zip
-          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15352022217/zip > sdist.zip
-          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15358070495/zip > crate.zip
-          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15357115373/zip > request.zip
-          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15354568205/zip > relink.zip
-      - name: Generate common artifact-specific notice and source index
-        run: python3 scripts/review_unified_distribution.py "$RUNNER_TEMP/review-input" "$RUNNER_TEMP/review-output"
-      - name: Preserve review receipt only
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15360809265/zip > inventory.zip
+      - name: Read back public Playground source and license assets without credentials
+        run: python3 scripts/review_browser_public_delivery.py "$RUNNER_TEMP/review-input" "$RUNNER_TEMP/review-output"
+      - name: Preserve delivery receipt
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: quprs-v018-source-delivery-review
+          name: quprs-v018-browser-public-delivery
           path: ${{ runner.temp }}/review-output/
+          if-no-files-found: warn
           retention-days: 90

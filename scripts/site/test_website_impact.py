@@ -134,6 +134,7 @@ class WebsiteImpactTests(unittest.TestCase):
             ("homepage HTML", "website/index.html", {"homepage"}, {"homepage"}, {"homepage"}),
             ("homepage validation", "scripts/site/test_homepage.py", {"homepage"}, {"homepage"}, set()),
             ("Playground frontend", "web/worker.js", {"browser"}, {"browser"}, {"playground"}),
+            ("Shared Linux build dependencies", "scripts/install_linux_deps.sh", {"browser"}, {"browser"}, {"playground"}),
             ("Playground Rust adapter", "rust/web/src/lib.rs", {"browser"}, {"browser"}, {"playground"}),
             ("Docs content", "docs/site/index.md",
              {"docs_reference", "docs_version"}, {"docs-reference", "docs-version"}, {"docs-dev"}),

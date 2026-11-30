@@ -576,6 +576,24 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
   assert.match(fixed, /if: inputs\.mode == 'hosted'/);
   assert.match(fixed, /inputs\.mode == 'fixed-host'/);
   const browser = fs.readFileSync('.github/workflows/browser-workbench.yml','utf8');
-  assert.equal((browser.match(/apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update -qq -o APT::Update::Error-Mode=any/g)||[]).length, 2);
-  assert.equal((browser.match(/apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y libgmp-dev libmpfr-dev zlib1g-dev/g)||[]).length, 2);
+}
+
+
+// Common Linux APT policy must remain wired to the recurring CI lanes.
+{
+  const deps=fs.readFileSync('scripts/install_linux_deps.sh','utf8');
+  for(const marker of ['APT_ALREADY_INSTALLED','APT_DOWNLOAD_FAILED',
+                        '--download-only install','--no-download install',
+                        'APT::Update::Error-Mode=any','APT_INSTALL_VERIFICATION_FAILED']) {
+    assert.ok(deps.includes(marker), 'missing shared APT policy '+marker);
+  }
+  const browser=fs.readFileSync('.github/workflows/browser-workbench.yml','utf8');
+  assert.equal((browser.match(/sudo sh scripts\/install_linux_deps\.sh --apt-packages libgmp-dev libmpfr-dev zlib1g-dev/g)||[]).length,2);
+  assert.equal((browser.match(/test "\$LEGACY_RELEASE_SOURCE" = true/g)||[]).length,2);
+  for(const name of ['codspeed','dev-fast','pytest']) {
+    const workflow=fs.readFileSync('.github/workflows/'+name+'.yml','utf8');
+    assert.match(workflow,/sudo sh scripts\/install_linux_deps\.sh --apt-packages cmake libgmp-dev libmpfr-dev zlib1g-dev/);
+  }
+  const fast=fs.readFileSync('.github/workflows/dev-fast.yml','utf8');
+  assert.ok(fast.includes('python3 scripts/test_install_linux_deps.py'));
 }

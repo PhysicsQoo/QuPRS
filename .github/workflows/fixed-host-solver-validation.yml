@@ -14,6 +14,7 @@ on:
       - 'scripts/audit_external_binary_source.py'
       - 'scripts/consolidate_external_source_evidence.py'
       - 'scripts/audit_macos_bottle_identity.py'
+      - 'scripts/collect_historical_ubuntu_sources.py'
   workflow_dispatch:
     inputs:
       mode:
@@ -271,38 +272,26 @@ jobs:
 
   external-source-candidate:
     if: github.event_name == 'push' && github.ref_name == 'experiment/v018-external-source'
-    name: Match sealed macOS dynamic libraries to historical bottles
+    name: Acquire authenticated historical Ubuntu static source candidates
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 12
     permissions:
       contents: read
-      actions: read
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Download exact sealed macOS wheel inputs
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/bottle-input"
-          cd "$RUNNER_TEMP/bottle-input"
-          fetch() {
-            gh api "/repos/PhysicsQoo/QuPRS/actions/artifacts/$1/zip" > "$3.zip"
-            echo "$2  $3.zip" | sha256sum -c -
-            unzip -q "$3.zip" -d "$3"
-          }
-          fetch 15339883652 1d12018651915b3d89d81b62df4a634f9544f48e7e52b397b002f982e1a73c2e intel
-          fetch 15339723120 b9c5a92a5103e678d463bc7a8cc95be5780dc2e32c9e85c51fcd882a0871e782 arm64
-      - name: Compare historical bottle content without executing or compiling
-        run: python scripts/audit_macos_bottle_identity.py "$RUNNER_TEMP/bottle-input" "$RUNNER_TEMP/bottle-evidence"
-      - name: Preserve matched and unmatched evidence
+      - name: Acquire snapshot source packages without compilation
+        run: python scripts/collect_historical_ubuntu_sources.py "$RUNNER_TEMP/ubuntu-source-evidence"
+      - name: Preserve source candidates and signed index receipts
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: quprs-macos-bottle-identity
-          path: ${{ runner.temp }}/bottle-evidence/
+          name: quprs-historical-ubuntu-source-candidates
+          path: |
+            ${{ runner.temp }}/ubuntu-source-evidence/
+            !${{ runner.temp }}/ubuntu-source-evidence/apt-lists/*_Sources*
+            !${{ runner.temp }}/ubuntu-source-evidence/apt-lists/partial/**
+            !${{ runner.temp }}/ubuntu-source-evidence/apt-lists/lock
           if-no-files-found: warn
           retention-days: 90

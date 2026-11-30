@@ -129,7 +129,14 @@ def main():
                             p = subprocess.run(["cpio", "-id", "--no-absolute-filenames"], cwd=folder, stdin=producer.stdout, capture_output=True)
                             producer.stdout.close()
                             require(p.returncode == producer.wait() == 0, "RPM extraction failed")
-                        members = [p for p in folder.rglob(lib + ".so.*") if p.is_file() and not p.is_symlink()]
+                        # RPM also ships FIPS HMAC metadata named libgmp.so.*.hmac.
+                        # Only actual ELF payloads are library candidates.
+                        members = []
+                        for p in folder.rglob(lib + ".so.*"):
+                            if p.is_file() and not p.is_symlink():
+                                with p.open("rb") as candidate:
+                                    if candidate.read(4) == b"\x7fELF":
+                                        members.append(p)
                         require(bool(members), "no binary RPM library")
                         member, = [n for n in z.namelist() if n.split("/")[-1].startswith(lib + "-") and ".so." in n]
                         installed = folder / "wheel-library.so"

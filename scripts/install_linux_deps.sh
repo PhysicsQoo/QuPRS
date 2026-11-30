@@ -7,6 +7,58 @@ echo "System information:"
 cat /etc/os-release || true
 uname -a || true
 
+# Network recovery is separate from dpkg configuration. APT's normal
+# signature and package hash checks remain enabled.
+apt_packages_installed() {
+    for package in "$@"; do
+        status=$(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null) || return 1
+        [ "$status" = installed ] || return 1
+    done
+}
+
+install_apt_packages() {
+    [ "$#" -gt 0 ] || { echo "No APT package names supplied" >&2; return 2; }
+    for package in "$@"; do
+        case "$package" in
+            -*|*[!a-z0-9+.-]*|'') echo "Invalid APT package name: $package" >&2; return 2 ;;
+        esac
+    done
+    if apt_packages_installed "$@"; then
+        echo "APT_ALREADY_INSTALLED: no network access needed"
+    else
+        export DEBIAN_FRONTEND=noninteractive
+        attempt=1
+        while :; do
+            if timeout -k 10s 120s apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update -o APT::Update::Error-Mode=any &&
+               timeout -k 10s 120s apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o APT::Keep-Downloaded-Packages=true --download-only install -y "$@"; then
+                break
+            fi
+            if [ "$attempt" -ge 2 ]; then
+                echo "APT_DOWNLOAD_FAILED: retry budget exhausted" >&2
+                return 100
+            fi
+            echo "APT_DOWNLOAD_RETRY: refreshing signed indexes" >&2
+            sleep 5
+            attempt=$((attempt + 1))
+        done
+        # Do not retry maintainer scripts or hide package configuration errors.
+        apt-get --no-download install -y "$@" || return $?
+    fi
+    apt_packages_installed "$@" || {
+        echo "APT_INSTALL_VERIFICATION_FAILED" >&2
+        return 1
+    }
+    dpkg-query -W -f='${Package}\t${Version}\n' "$@"
+}
+
+# Preserve each caller's exact native dependency set.
+if [ "${1:-}" = "--apt-packages" ]; then
+    shift
+    command -v apt-get >/dev/null 2>&1 || { echo "APT unavailable" >&2; exit 2; }
+    install_apt_packages "$@"
+    exit
+fi
+
 # Determine the package manager and install dependencies
 if command -v yum >/dev/null 2>&1; then
     echo "Using yum (RHEL/CentOS/manylinux)..."
@@ -42,8 +94,7 @@ elif command -v apk >/dev/null 2>&1; then
     apk add gmp-dev mpfr-dev zlib-dev openssl-dev cmake pkgconf
 elif command -v apt-get >/dev/null 2>&1; then
     echo "Using apt-get (Debian/Ubuntu)..."
-    apt-get update
-    apt-get install -y libgmp-dev libmpfr-dev zlib1g-dev libssl-dev cmake pkg-config
+    install_apt_packages libgmp-dev libmpfr-dev zlib1g-dev libssl-dev cmake pkg-config
 else
     echo "Error: Could not find a supported package manager (yum, dnf, microdnf, apk, apt-get)."
     exit 1

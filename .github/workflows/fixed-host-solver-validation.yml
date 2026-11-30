@@ -282,46 +282,65 @@ jobs:
 
   external-source-candidate:
     if: github.event_name == 'push' && github.ref_name == 'experiment/v018-external-source'
-    name: Seal immutable v0.18.0 release request candidate (no upload)
+    name: Validate artifact-only Tag publisher and stage one reviewed crate
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 25
     permissions:
       contents: read
       actions: read
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: a9a2cca8c4c4fa4678637ab4f1a3b17f6834aa0f
+          fetch-depth: 0
           persist-credentials: false
-      - name: Retrieve fixed reviewed inputs and verify smoke job identity
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Validate publisher policy and fail-closed approval
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/request-input"
-          cd "$RUNNER_TEMP/request-input"
-          fetch() {
-            gh api "/repos/PhysicsQoo/QuPRS/actions/artifacts/$2/zip" > "$1.zip"
-            echo "$3  $1.zip" | sha256sum -c -
-          }
-          fetch binding 15354292652 16afd1126a63bcd9e8fa75f074260d2f546566bb4658361f5ab899dd9938e1d3
-          fetch source 15355220368 d8a9e15ead218fc51239fd69444b88f10128ab34f5ab56948727bc491f8e79a0
-          fetch relink 15354568205 4599531b8bac0d186b78bc63911080fd271e1a96b1ae4e5c84544e9ce8a20844
-          fetch sdist 15352022217 ff5557cbd70786d3fe3ff5016a8324dd814eccf92d3ef4ca1317a0661765b37f
-          gh api /repos/PhysicsQoo/QuPRS/actions/runs/46374816733/jobs > smoke-jobs.json
-          python - <<'PY'
-          import json
-          j={x["id"]:x for x in json.load(open("smoke-jobs.json"))["jobs"]}
-          for platform,job in [("linux-x64",141699759666),("linux-arm64",141699759495),("macos-intel",141699759624),("macos-arm64",141699759653)]:
-              assert j[job]["name"]==f"Final notice-sealed v0.18.0 wheel smoke ({platform})"
-              assert j[job]["conclusion"]=="success"
-          print("FINAL_SMOKE_JOB_IDENTITY_PASS")
+          node scripts/test_release_ready_policy.js
+          python3 scripts/verify_release_artifact_workflow_parity.py --self-test
+          python3 scripts/verify_release_artifact_workflow_parity.py
+          python3 -m unittest discover -s test -p 'test_pypi_publish_recovery.py'
+          python3 -m py_compile scripts/prepare_admitted_release.py
+          if python3 scripts/prepare_admitted_release.py "$RUNNER_TEMP/forbidden" > "$RUNNER_TEMP/hold.log" 2>&1; then
+            echo "::error::Missing owner approval was admitted"; exit 1
+          fi
+          grep -F 'RAWMOCS_NATIVE_DISTRIBUTION_HOLD' "$RUNNER_TEMP/hold.log"
+          echo ARTIFACT_ONLY_TAG_POLICY_PASS
+      - name: Checkout exact engineering tree for pre-Tag crate
+        uses: actions/checkout@v4
+        with:
+          ref: f7574458cf3f092c9d701171456f8aaef2b2316f
+          path: engineering
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Stage and validate one exact crate before Tag
+        shell: bash
+        env:
+          QUPRS_SOLVER_PROVISION: external
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev
+          test "$(git -C engineering rev-parse 'HEAD^{tree}')" = 751768f295a7f7fae2861eb189cf384c5a1e5551
+          python3 engineering/scripts/stage_rust_crate_candidate.py --output "$RUNNER_TEMP/quprs-crate"
+          cargo publish --manifest-path "$RUNNER_TEMP/quprs-crate/Cargo.toml" --dry-run --locked
+          cargo package --manifest-path "$RUNNER_TEMP/quprs-crate/Cargo.toml" --locked --no-verify
+          mkdir -p "$RUNNER_TEMP/crate-evidence"
+          cp "$RUNNER_TEMP/quprs-crate/target/package/quprs-0.18.0.crate" "$RUNNER_TEMP/crate-evidence/"
+          python3 - "$RUNNER_TEMP/crate-evidence" <<'PY'
+          import hashlib,json,subprocess,sys
+          from pathlib import Path
+          p=Path(sys.argv[1])
+          digest=hashlib.sha256((p/"quprs-0.18.0.crate").read_bytes()).hexdigest()
+          receipt={"status":"CRATE_ADMISSION_PASS","tree":"751768f295a7f7fae2861eb189cf384c5a1e5551","version":"0.18.0","rust_toolchain":subprocess.check_output(["cargo","--version"],text=True).split()[1],"sha256":digest,"distribution_authorized":False}
+          (p/"crate-admission.json").write_text(json.dumps(receipt,sort_keys=True,indent=2)+"\n")
+          print("CRATE_ADMISSION_PASS",digest,receipt["rust_toolchain"])
           PY
-      - name: Stage immutable release request candidate
-        run: python scripts/stage_v018_release_request.py "$RUNNER_TEMP/request-input" "$RUNNER_TEMP/request-evidence"
-      - name: Preserve review-only request
+      - name: Preserve exact reviewed crate
         uses: actions/upload-artifact@v4
         with:
-          name: quprs-v018-release-request-candidate
-          path: ${{ runner.temp }}/request-evidence/
+          name: quprs-v018-crate-admission
+          path: ${{ runner.temp }}/crate-evidence/
           retention-days: 90

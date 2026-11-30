@@ -1,0 +1,57 @@
+{
+  "corresponding_source_review": "PASS",
+  "crate": {
+    "artifact_id": 15358070495,
+    "run_id": 46378477536,
+    "rust_toolchain": "1.100.1",
+    "sha256": "00ab97d47f4e14c69141994c796d85fb0547d10fa0221775a189aab679822ee7",
+    "zip_sha256": "ef2b671192fd45aeec123d6a5ea42f06a3bc860c672d0d3265577a25b6d24607"
+  },
+  "delivery": {
+    "artifact_id": 15366646996,
+    "browser_sha256": "be9c64b014606ab305b52b3278a270eb6d360a28b2551d05003acf28aa093da7",
+    "browser_source_revision": "c40c70ac0f0f5614891adc299dd4b7d1e6884e59",
+    "guide_sha256": "753cbad2233ded027b607a5aa31e2a76754e89f889bb934b9f46c92b6a557966",
+    "run_id": 46396878495,
+    "sha256": "314687616aafa52e1b3ca7ea94844db1d7faa015dfc93abf6221f54c984090ce",
+    "zip_sha256": "47b9e7ab4b3618462779df4ea2769410dc16d738f373815184a25aea49a7847d"
+  },
+  "distribution_authorized": true,
+  "input_runs": {
+    "binding": 46370740340,
+    "relink": 46371684711,
+    "sdist": 46365246538,
+    "source": 46371684711
+  },
+  "license_review": "PASS",
+  "publication_authorized": true,
+  "publisher_files": {
+    ".github/workflows/python-publish.yml": "a38f87b7b611d9010afe5dd3a550e3ad10cc1ba2e9779c56eaa1d2d1c78ca542",
+    ".github/workflows/release-artifact-ci.yml": "f17ecec1431af1ce661f87bb137232601697be3d08bede3d929a4c8143508954",
+    ".github/workflows/website-publish.yml": "b99288e207762e9b1a63ef41e11f9b10707e5c1b8e4946765a26f6f4997d91e0",
+    "releases/README.md": "bd60deb980365a3b538c0ae91b5948cb6eea41b09db6bf86f50524c4a09dcc7f",
+    "scripts/prepare_admitted_release.py": "03f8ac67f25792c1e5a056ac01b4ba7dbe91486eb7ba3cd08927f734ac7dfcfb",
+    "scripts/release_delivery.py": "65925dec5266e704a718a9df40f52c36f9bda9134421f4cfcc3f95e5887d4848",
+    "scripts/test_release_ready_policy.js": "6f2312f60862cff29747c74c8faf4350962344bd3585612e0d8f8e3dc17c5651",
+    "scripts/web/publish-stable-pages.sh": "4fea0f6e9e6bb0503fa8f9aa2917dfeacdddfaadce8b704287471e8767ae839f",
+    "scripts/web/verify_public_browser_assets.py": "385f2f0948b0e71942a87a2d4e4cfb48bbe504c348618d9d4497ced03cb7795a"
+  },
+  "relink_review": "PASS",
+  "request": {
+    "artifact_id": 15357115373,
+    "run_id": 46376501653,
+    "sha256": "e1ff933549422f6bf012f08465e1aa232e844162abd58e611fbcad02009b4fc1",
+    "zip_sha256": "8000d9b74b04ef987bb7db81b57dfd5059425921c4dab2d9480074c7362445d3"
+  },
+  "review_reference": "Owner explicit approval 2026-11-30 (Asia/Taipei), named candidate 15366646996 / publisher 0c7d8ca, accepts documented historical source provenance and representative relink limits; source-only public delivery 46399595345 / release 463206450 PASS; stable publication conditional on all remaining gates.",
+  "source_delivery_url": "https://github.com/PhysicsQoo/QuPRS/releases/download/source-v0.18.0/quprs-v0.18.0-source-only-candidate.tar.gz",
+  "source_guide_url": "https://github.com/PhysicsQoo/QuPRS/releases/download/source-v0.18.0/quprs-v0.18.0-source-delivery.zip",
+  "source_public_delivery": {
+    "artifact_id": 15368978023,
+    "release_id": 463206450,
+    "review_request_sha256": "89d16350c081a6434863317ba83e480bb11414879f05f9dbf2e5c649d1b1f030",
+    "run_id": 46399595345,
+    "zip_sha256": "d03fd59e7d92f0d8ec5e26ebf8cce1d0aa58f38e7518f2143bdddbb8c338551b"
+  },
+  "version": "0.18.0"
+}

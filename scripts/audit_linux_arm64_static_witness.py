@@ -134,45 +134,68 @@ def main():
             dest=out/"notices"/digest
             dest.parent.mkdir(exist_ok=True)
             dest.write_bytes(data)
-        config=work/"snapshot.list"
-        config.write_text("".join(f"deb [arch=arm64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu-ports/{SNAPSHOT}/ {suite} main\n" for suite in ("noble","noble-updates","noble-security")))
-        lists=work/"lists"
-        lists.mkdir()
-        opts=["-o","APT::Architecture=arm64","-o","APT::Architectures=arm64","-o",f"Dir::Etc::sourcelist={config}","-o","Dir::Etc::sourceparts=-","-o",f"Dir::State::lists={lists}",
-              "-o","Acquire::Check-Valid-Until=false","-o","Acquire::Retries=1","-o","APT::Get::AllowUnauthenticated=false"]
-        try:
-            (out/"apt-update.log").write_bytes(run("sudo","apt-get",*opts,"update","-o","APT::Update::Error-Mode=any"))
-            for package,version,lib in [("zlib1g-dev",v,"libz.a") for v in VERSIONS]+[("libc6-dev","2.39-0ubuntu8.9","libc.a")]:
-                folder=work/(package+"-"+version.replace(":","_"))
-                folder.mkdir()
-                try:
-                    (out/(folder.name+".log")).write_bytes(run("apt-get",*opts,"download",package+":arm64="+version,cwd=folder))
-                    deb,=folder.glob("*.deb")
-                    actual=run("dpkg-deb","-f",str(deb),"Version").decode().strip()
-                    require(actual==version,"version mismatch")
-                    require(run("dpkg-deb","-f",str(deb),"Architecture").decode().strip()=="arm64","package architecture mismatch")
-                    unpack=folder/"unpacked"
-                    run("dpkg-deb","-x",str(deb),str(unpack))
-                    archive,=[p for p in unpack.rglob(lib) if p.is_file() and not p.is_symlink()]
-                    rows=witnesses(archive,text,work)
-                    result["packages"].append({"package":package,"version":version,"deb_sha256":sha(deb.read_bytes()),
-                                               "archive_sha256":sha(archive.read_bytes()),"matches":rows})
-                    print("STATIC_WITNESS",package,version,len(rows),flush=True)
-                except Exception as exc:
-                    if isinstance(exc,subprocess.CalledProcessError):
-                        (out/(folder.name+".failure.log")).write_bytes(exc.output or b"")
-                        print((exc.output or b"").decode(errors="replace"),flush=True)
-                    result["errors"].append({"package":package,"version":version,"error":str(exc)})
-                    print("WITNESS_INCOMPLETE",package,version,str(exc),flush=True)
-        except subprocess.CalledProcessError as exc:
-            (out/"apt-failure.log").write_bytes(exc.output or b"")
-            print((exc.output or b"").decode(errors="replace"),flush=True)
-            result["errors"].append({"stage":"apt-update","error":str(exc)})
-        finally:
-            # APT owns partial; keep temporary state out of evidence.
-            for p in lists.glob("*InRelease"):
-                shutil.copyfile(p,out/p.name)
-            subprocess.run(["sudo","rm","-rf",str(lists)],check=True)
+        # Signed archives only: historical primary snapshot and current official ports.
+        # Exact version + architecture required even for a current-index fallback.
+        # Current-index success is not evidence of historical installed package state.
+        routes=[("primary-snapshot",f"https://snapshot.ubuntu.com/ubuntu/{SNAPSHOT}/"),
+                ("official-ports","https://ports.ubuntu.com/ubuntu-ports/")]
+        pending=[("zlib1g-dev",v,"libz.a") for v in VERSIONS]+[("libc6-dev","2.39-0ubuntu8.9","libc.a")]
+        result["routes"]=[]
+        for route,url in routes:
+            if not pending:
+                break
+            config=work/(route+".list")
+            config.write_text("".join(f"deb [arch=arm64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] {url} {suite} main\n" for suite in ("noble","noble-updates","noble-security")))
+            lists=work/(route+"-lists")
+            lists.mkdir()
+            opts=["-o","APT::Architecture=arm64","-o","APT::Architectures=arm64","-o",f"Dir::Etc::sourcelist={config}","-o","Dir::Etc::sourceparts=-","-o",f"Dir::State::lists={lists}",
+                  "-o","Acquire::Check-Valid-Until="+("false" if route=="primary-snapshot" else "true"),"-o","Acquire::Retries=1","-o","Acquire::https::Timeout=30","-o","APT::Get::AllowUnauthenticated=false"]
+            row={"route":route,"url":url,"errors":[],"signed_indices":{}}
+            result["routes"].append(row)
+            try:
+                (out/(route+"-apt-update.log")).write_bytes(run("sudo","apt-get",*opts,"update","-o","APT::Update::Error-Mode=any"))
+                for package,version,lib in pending[:]:
+                    folder=work/(route+"-"+package+"-"+version.replace(":","_"))
+                    folder.mkdir()
+                    try:
+                        spec=package+":arm64="+version
+                        metadata=run("apt-cache",*opts,"show",spec).decode()
+                        (out/(folder.name+".index.txt")).write_text(metadata)
+                        expected={m.group(1) for m in re.finditer(r"^SHA256: ([a-f0-9]{64})$",metadata,re.M)}
+                        require(bool(expected),"exact signed-index package hash absent")
+                        (out/(folder.name+".log")).write_bytes(run("apt-get",*opts,"download",spec,cwd=folder))
+                        deb,=folder.glob("*.deb")
+                        require(sha(deb.read_bytes()) in expected,"signed-index package hash mismatch")
+                        actual=run("dpkg-deb","-f",str(deb),"Version").decode().strip()
+                        require(actual==version,"version mismatch")
+                        require(run("dpkg-deb","-f",str(deb),"Architecture").decode().strip()=="arm64","package architecture mismatch")
+                        unpack=folder/"unpacked"
+                        run("dpkg-deb","-x",str(deb),str(unpack))
+                        archive,=[p for p in unpack.rglob(lib) if p.is_file() and not p.is_symlink()]
+                        rows=witnesses(archive,text,work)
+                        result["packages"].append({"package":package,"version":version,"route":route,
+                                                   "deb_sha256":sha(deb.read_bytes()),
+                                                   "archive_sha256":sha(archive.read_bytes()),"matches":rows})
+                        pending.remove((package,version,lib))
+                        print("STATIC_WITNESS",package,version,len(rows),"route",route,flush=True)
+                    except Exception as exc:
+                        if isinstance(exc,subprocess.CalledProcessError):
+                            (out/(folder.name+".failure.log")).write_bytes(exc.output or b"")
+                            print((exc.output or b"").decode(errors="replace"),flush=True)
+                        row["errors"].append({"package":package,"version":version,"error":str(exc)})
+                        print("ROUTE_PACKAGE_UNAVAILABLE",route,package,version,str(exc),flush=True)
+            except subprocess.CalledProcessError as exc:
+                (out/(route+"-apt-failure.log")).write_bytes(exc.output or b"")
+                print((exc.output or b"").decode(errors="replace"),flush=True)
+                row["errors"].append({"stage":"apt-update","error":str(exc)})
+            finally:
+                for p in lists.glob("*InRelease"):
+                    dest=out/(route+"-"+p.name)
+                    shutil.copyfile(p,dest)
+                    row["signed_indices"][dest.name]=sha(dest.read_bytes())
+                subprocess.run(["sudo","rm","-rf",str(lists)],check=True)
+        for package,version,lib in pending:
+            result["errors"].append({"package":package,"version":version,"error":"exact signed-index package unavailable on both routes"})
     a=[x for x in result["packages"] if x["package"]=="zlib1g-dev"]
     if len(a)==2:
         keys=lambda row:{(x["symbol"],x["text_offset"],x["masked_pattern_sha256"]) for x in row["matches"]}

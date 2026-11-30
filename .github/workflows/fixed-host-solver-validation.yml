@@ -296,34 +296,19 @@ jobs:
 
   external-source-candidate:
     if: github.event_name == 'push' && github.ref_name == 'experiment/v018-external-source'
-    name: Recover reviewed v0.18.0 docs only
-    concurrency:
-      group: quprs-gh-pages-publish
-      cancel-in-progress: false
+    name: Verify permanent docs subtree guard (read-only)
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 5
     permissions:
-      contents: write
-      actions: read
-      pages: write
+      contents: read
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: gh-pages
-          path: pages
-          persist-credentials: true
-          fetch-depth: 1
-      - name: Recover exact reviewed docs and verify deployment
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/recover_v018_docs.py pages "$RUNNER_TEMP" "$RUNNER_TEMP/recovery-receipt"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: quprs-v018-docs-recovery-receipt
-          path: ${{ runner.temp }}/recovery-receipt/
-          if-no-files-found: warn
-          retention-days: 90
+          ref: 99832aeac3f14dd2267a91e515f830e4d7c01490
+          path: candidate
+          persist-credentials: false
+      - name: Test real workflow guard without deployment or build
+        run: python3 scripts/test_docs_subtree_guard.py candidate/.github/workflows/docs-release-publish.yml

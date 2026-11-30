@@ -37,6 +37,7 @@ on:
       - 'scripts/witness_external_relink.py'
       - 'scripts/stage_final_distribution_delivery.py'
       - 'scripts/replay_final_delivery_publisher.py'
+      - 'scripts/augment_browser_emscripten_notices.py'
   workflow_dispatch:
     inputs:
       mode:

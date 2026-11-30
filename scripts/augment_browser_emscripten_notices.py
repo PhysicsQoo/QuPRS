@@ -68,7 +68,7 @@ def main():
     d["inputs"]["prior_final_delivery"]=file_sha(inp)
     receipt.write_bytes(encode(d))
     sums=out/"SHA256SUMS"
-    sums.write_text("\n".join(file_sha(out/n)+"  "+n for n in [Path(d["browser"]["name"]),Path("quprs-v0.18.0-source-delivery.zip")]+[Path("wheels")/r["platform"]/r["filename"] for r in d["wheels"].values()])+"\n")
+    sums.write_text("\n".join(file_sha(out/n)+"  "+str(n) for n in [Path(d["browser"]["name"]),Path("quprs-v0.18.0-source-delivery.zip")]+[Path("wheels")/r["platform"]/r["filename"] for r in d["wheels"].values()])+"\n")
     for r in d["wheels"].values():require(file_sha(out/"wheels"/r["platform"]/r["filename"])==r["sha256"],"wheel changed")
     print("EMSCRIPTEN_NOTICE_ADDENDUM_PASS",len(new),"site_files",len(final),"browser_sha256",file_sha(site),"receipt_sha256",file_sha(receipt),flush=True)
 if __name__=="__main__":main()

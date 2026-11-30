@@ -15,6 +15,7 @@ on:
       - 'scripts/consolidate_external_source_evidence.py'
       - 'scripts/audit_macos_bottle_identity.py'
       - 'scripts/collect_historical_ubuntu_sources.py'
+      - 'scripts/audit_linux_static_witness.py'
   workflow_dispatch:
     inputs:
       mode:
@@ -272,22 +273,40 @@ jobs:
 
   external-source-candidate:
     if: github.event_name == 'push' && github.ref_name == 'experiment/v018-external-source'
-    name: Acquire authenticated historical Ubuntu static source candidates
+    name: Compare historical Linux static archive function witnesses
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 15
     permissions:
       contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Acquire snapshot source packages without compilation
-        run: python scripts/collect_historical_ubuntu_sources.py "$RUNNER_TEMP/ubuntu-source-evidence"
-      - name: Preserve source candidates and signed index receipts
+      - name: Install ELF inspection dependency
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends python3-pyelftools dpkg-dev
+      - name: Download fixed evidence inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/static-input"
+          cd "$RUNNER_TEMP/static-input"
+          fetch() {
+            gh api "/repos/PhysicsQoo/QuPRS/actions/artifacts/$1/zip" > "$3.zip"
+            echo "$2  $3.zip" | sha256sum -c -
+            unzip -q "$3.zip" -d "$3"
+          }
+          fetch 15346130244 26f997c1a20cdd2900a49f1e135cdd167c522a8dfd9b170e2f57598b4044eb99 ubuntu
+          fetch 15339268181 a5686c8f00996e9b9f1712360b79900c3d318b13ce5cc74658cc32bab158ac04 wheel
+      - name: Compare archive function bytes and collect distro notices
+        run: /usr/bin/python3 scripts/audit_linux_static_witness.py "$RUNNER_TEMP/static-input" "$RUNNER_TEMP/static-evidence"
+      - name: Preserve witness candidates
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: quprs-historical-ubuntu-source-candidates
-          path: ${{ runner.temp }}/ubuntu-source-evidence/
+          name: quprs-linux-static-witness
+          path: ${{ runner.temp }}/static-evidence/
           if-no-files-found: warn
           retention-days: 90

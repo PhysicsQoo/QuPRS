@@ -293,7 +293,7 @@ jobs:
               printf '%s\n' "$ImageOS" "$ImageVersion"
               rustc -Vv
               python -c 'import sys,sysconfig; print(sys.version); print(sysconfig.get_config_var("SOABI"))'
-              dpkg-query -W -f='\${Package}\t\${Version}\n' cmake libgmp-dev libmpfr-dev zlib1g-dev
+              dpkg-query -W -f='${Package}\t${Version}\n' cmake libgmp-dev libmpfr-dev zlib1g-dev
               sha256sum src/QuPRS/utils/gpmc-release.txt src/QuPRS/utils/ganak-release.txt
               printf '%s\n' 'maturin-release-default-features-abi3'
             } | sha256sum | cut -d ' ' -f1

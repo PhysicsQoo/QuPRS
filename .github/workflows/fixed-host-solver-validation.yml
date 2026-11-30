@@ -20,6 +20,7 @@ on:
       - 'scripts/audit_macos_static_witness.py'
       - 'scripts/seal_external_source_review.py'
       - 'scripts/audit_source_supplement.py'
+      - 'scripts/stage_external_notice_wheels.py'
   workflow_dispatch:
     inputs:
       mode:
@@ -277,7 +278,7 @@ jobs:
 
   external-source-candidate:
     if: github.event_name == 'push' && github.ref_name == 'experiment/v018-external-source'
-    name: Review original release asset lineage and nested source notices
+    name: Stage candidate external notices into four sealed wheels
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -287,30 +288,34 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Install source archive inspection tools
-        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends rpm2cpio cpio
-      - name: Retrieve previous immutable source inputs
+      - name: Retrieve exact previous notices and wheels
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/supplement-input"
-          cd "$RUNNER_TEMP/supplement-input"
+          mkdir -p "$RUNNER_TEMP/repack-input"
+          cd "$RUNNER_TEMP/repack-input"
           fetch() {
-            gh api "/repos/PhysicsQoo/QuPRS/actions/artifacts/$1/zip" > "$3.zip"
-            echo "$2  $3.zip" | sha256sum -c -
-            unzip -q "$3.zip" -d "$3"
+            gh api "/repos/PhysicsQoo/QuPRS/actions/artifacts/$2/zip" > "$1.zip"
+            echo "$3  $1.zip" | sha256sum -c -
+            unzip -q "$1.zip" -d "$1"
           }
-          fetch 15341209642 96b2d629cc410b79cc5b7822e42ec6f70c301c0e8e591d077d9d6558e90ee34a external
-          fetch 15342990216 c5bab3a4c9c1c9d5a77f6748e077fa9cde5763fa81da7d7d98554d7745b273b9 rpm-gcc
-      - name: Review upstream assets and nested notices
-        run: python scripts/audit_source_supplement.py "$RUNNER_TEMP/supplement-input" "$RUNNER_TEMP/supplement-evidence"
-      - name: Preserve supplement review
+          fetch recipe 15344214932 7fbe4756085666f6f4f2c4220c7338c6f94cf44cf144f6896b69483e1f42102d
+          fetch linux 15346495154 c414af7f75fa47d42d5e6040beeb3200d859edbe8361b0141c7577f5befc278e
+          fetch mac 15347096299 49d27b7bb8172dd11ef920284250b47cc9586b9ffaf718a797c5b2da142b7ad0
+          fetch supplement 15346289913 d1fa3fa31107cadecf6b6541b93699dfb95b90540fd34d1ce1109daafa303f32
+          fetch linux-x64 15339268181 a5686c8f00996e9b9f1712360b79900c3d318b13ce5cc74658cc32bab158ac04
+          fetch linux-arm64 15339413536 c40ac6cb95fc0ba3591653f585881b6abb05b1b7f6bea2efaff5129faaae4877
+          fetch macos-arm64 15339723120 b9c5a92a5103e678d463bc7a8cc95be5780dc2e32c9e85c51fcd882a0871e782
+          fetch macos-intel 15339883652 1d12018651915b3d89d81b62df4a634f9544f48e7e52b397b002f982e1a73c2e
+      - name: Stage notices and verify unchanged native members and RECORD
+        run: python scripts/stage_external_notice_wheels.py "$RUNNER_TEMP/repack-input" "$RUNNER_TEMP/repack-evidence"
+      - name: Preserve review-only staged wheels
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: quprs-v018-source-supplement
-          path: ${{ runner.temp }}/supplement-evidence/
+          name: quprs-external-notice-wheel-review
+          path: ${{ runner.temp }}/repack-evidence/
           if-no-files-found: warn
           retention-days: 90

@@ -7,6 +7,7 @@ export class BrowserJob {
   job(): string;
   constructor(request_json: string);
   finish(stdout: string): string;
+  finish_rawmocs(engine: string, status: number, stdout: string, stderr: string, ack: string): string;
 }
 
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
@@ -15,6 +16,7 @@ export interface InitOutput {
   readonly memory: WebAssembly.Memory;
   readonly __wbg_browserjob_free: (a: number, b: number) => void;
   readonly browserjob_finish: (a: number, b: number, c: number) => [number, number];
+  readonly browserjob_finish_rawmocs: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number];
   readonly browserjob_job: (a: number) => [number, number];
   readonly browserjob_new: (a: number, b: number) => [number, number, number];
   readonly clock_contract_probe: () => [number, number];

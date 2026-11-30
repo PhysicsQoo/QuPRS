@@ -13,7 +13,12 @@ export function validateBuildIdentity(source,meta){
     meta.source_sha===source_sha&&DIGEST.test(meta.core_wasm_sha256)&&
     DIGEST.test(meta.gpmc_wasm_sha256)&&SHA.test(meta.gpmc_revision)&&
     /^v\d+\.\d+\.\d+$/.test(meta.gpmc_version);
-  return {source_sha,build:valid?meta:null};
+  const rawFields=['rawmocs_version','rawmocs_revision','rawmocs_wasm_sha256','phase_wasm_sha256','rawmocs_release_id','rawmocs_distribution_zip_sha256'];
+  const rawPresent=rawFields.some(k=>meta?.[k]!==undefined);
+  const rawValid=!rawPresent||(/^\d+\.\d+\.\d+$/.test(meta.rawmocs_version)&&SHA.test(meta.rawmocs_revision)&&
+    DIGEST.test(meta.rawmocs_wasm_sha256)&&DIGEST.test(meta.phase_wasm_sha256)&&
+    Number.isSafeInteger(meta.rawmocs_release_id)&&meta.rawmocs_release_id>0&&DIGEST.test(meta.rawmocs_distribution_zip_sha256));
+  return {source_sha,build:valid&&rawValid?meta:null};
 }
 
 export async function readBuildIdentity(baseUrl){
@@ -52,5 +57,11 @@ export async function reportProvenance(request,identityPromise){
     gpmc_wasm_sha256:build?.gpmc_wasm_sha256??null,
     gpmc_revision:build?.gpmc_revision??null,
     gpmc_version:build?.gpmc_version??null,
+    rawmocs_version:build?.rawmocs_version??null,
+    rawmocs_revision:build?.rawmocs_revision??null,
+    rawmocs_wasm_sha256:build?.rawmocs_wasm_sha256??null,
+    phase_wasm_sha256:build?.phase_wasm_sha256??null,
+    rawmocs_release_id:build?.rawmocs_release_id??null,
+    rawmocs_distribution_zip_sha256:build?.rawmocs_distribution_zip_sha256??null,
   };
 }

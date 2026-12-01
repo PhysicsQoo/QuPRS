@@ -92,7 +92,8 @@ jobs:
       actions: read
       pull-requests: read
     outputs:
-      run_heavy: ${{ steps.source_scope.outputs.run_source == 'true' && steps.resolve.outputs.run_heavy == 'true' }}
+      run_heavy: ${{ steps.source_scope.outputs.run_source == 'true' && (steps.source_scope.outputs.run_fairness == 'true' || steps.resolve.outputs.run_heavy == 'true') }}
+      run_fairness: ${{ steps.source_scope.outputs.run_fairness }}
       reused_run_id: ${{ steps.resolve.outputs.reused_run_id }}
       measured_head_sha: ${{ steps.resolve.outputs.measured_head_sha }}
     steps:
@@ -105,6 +106,8 @@ jobs:
         run: exit 1
       - name: CodSpeed-specific source-impact negative contracts
         run: node .github/scripts/test-codspeed-pr-impact.cjs
+      - name: Offline three-solver fairness receipt contracts
+        run: python -m unittest discover -s scripts -p test_check_codspeed_fairness.py
       - id: source_scope
         name: Require performance-bearing source changes before recurring measurement
         uses: actions/github-script@v7
@@ -112,6 +115,7 @@ jobs:
           script: |
             const { isPerformanceBearingPath, isRustDocOnlyChange, assessPushSourceImpact } = require('./.github/scripts/codspeed-pr-impact.cjs');
             const { VERSION_PATHS, isVersionOnlyChange } = require('./.github/scripts/codspeed-metadata-only.cjs');
+            core.setOutput('run_fairness', 'false');
             if (context.eventName === 'push') {
               const verdict = await assessPushSourceImpact({github, context});
               core.setOutput('run_source', String(verdict.run));
@@ -119,6 +123,8 @@ jobs:
               return;
             }
             if (context.eventName !== 'pull_request') {
+              const requested = context.payload.inputs?.include_solver_fairness;
+              core.setOutput('run_fairness', String(requested === 'true' || requested === true));
               core.setOutput('run_source', 'true');
               return;
             }
@@ -130,6 +136,13 @@ jobs:
                 pull_number: pull.number, per_page: 100
               });
               if (files.length !== pull.changed_files) throw new Error('Incomplete PR changed-files listing');
+              const fairnessPaths = new Set(['benchmarks/codspeed/test_rawmocs_matrix.py', 'benchmarks/codspeed/native_solver_matrix.py', 'scripts/check_codspeed_fairness.py', 'scripts/test_check_codspeed_fairness.py']);
+              if (files.some(f => fairnessPaths.has(f.filename) || fairnessPaths.has(f.previous_filename))) {
+                core.setOutput('run_fairness', 'true');
+                core.setOutput('run_source', 'true');
+                core.info('Three-solver fairness source changed: require bounded pilot on exact HEAD.');
+                return;
+              }
               // GitHub partial diff hunks cannot certify Cargo.lock contents.
               // Fetch the complete source at exact PR base/HEAD SHA; missing
               // evidence, unexpected file types and API failures mean RUN.
@@ -178,7 +191,7 @@ jobs:
               core.setOutput('run_source', 'true');
             }
       - id: resolve
-        if: ${{ steps.source_scope.outputs.run_source == 'true' }}
+        if: ${{ steps.source_scope.outputs.run_source == 'true' && steps.source_scope.outputs.run_fairness != 'true' }}
         name: Validate source and successful previous CI evidence
         uses: actions/github-script@v7
         with:
@@ -638,13 +651,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        cohort: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.include_solver_fairness && (inputs.include_solver_cpu && '["rust","python","legacy","python-fair","rust-api"]' || '["rust","python-fair","rust-api"]') || github.event_name == 'workflow_dispatch' && inputs.include_solver_cpu && '["rust","python","legacy"]' || '["rust"]') }}
+        cohort: ${{ fromJSON(needs.ci-impact.outputs.run_fairness == 'true' && '["rust","python-fair","rust-api"]' || github.event_name == 'workflow_dispatch' && inputs.include_solver_cpu && '["rust","python","legacy"]' || '["rust"]') }}
     env:
       HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       QUPRS_CODSPEED_EXPORT: ${{ github.workspace }}/solver-cpu.json
       QUPRS_RAWMOCS_MATRIX_BACKEND: ${{ matrix.cohort }}
       QUPRS_RAWMOCS_MATRIX_EXTENDED: ${{ github.event_name == 'workflow_dispatch' && inputs.include_solver_cpu && '1' || '0' }}
-      QUPRS_CODSPEED_FAIRNESS_PILOT: ${{ (matrix.cohort == 'python-fair' || matrix.cohort == 'rust-api' || (matrix.cohort == 'rust' && github.event_name == 'workflow_dispatch' && inputs.include_solver_fairness)) && '1' || '0' }}
+      QUPRS_CODSPEED_FAIRNESS_PILOT: ${{ needs.ci-impact.outputs.run_fairness == 'true' && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -806,7 +819,7 @@ jobs:
       # Base SHA is an explicit manual WallTime request, never an implicit PR base.
       BASE_SHA: ${{ github.event_name == 'workflow_dispatch' && inputs.base_sha || '' }}
       SOLVER_CPU: ${{ github.event_name == 'workflow_dispatch' && inputs.include_solver_cpu }}
-      SOLVER_FAIRNESS: ${{ github.event_name == 'workflow_dispatch' && inputs.include_solver_fairness }}
+      SOLVER_FAIRNESS: ${{ needs.ci-impact.outputs.run_fairness }}
       RUST_MEMORY: ${{ github.event_name == 'workflow_dispatch' && inputs.include_rust_memory }}
       CROSS_METHOD: ${{ github.event_name == 'workflow_dispatch' && inputs.include_cross_method }}
       PYTHON_CORE: ${{ github.event_name == 'workflow_dispatch' && inputs.include_python_core }}

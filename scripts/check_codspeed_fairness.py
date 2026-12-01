@@ -26,6 +26,11 @@ def verify_api(folder, sha, backend):
     assert manifest["family"] == "solver-cpu" and manifest["instrument"] == "simulation"
     assert manifest["measurement_status"] == "uploaded_by_codspeed_action"
     assert manifest["measurement_sha256"] == hashlib.sha256(raw.read_bytes()).hexdigest()
+    measurements = json.loads(raw.read_text())["benchmarks"]
+    prefix = "benchmarks/codspeed/test_rawmocs_matrix.py::test_rawmocs_solver_inclusive_matrix"
+    expected_uris = {f"{prefix}[{c}-{s}-{backend}-fair-v1]" for c in CASES for s in SOLVERS}
+    assert len(measurements) == len(expected_uris)
+    assert {r["uri"] for r in measurements} == expected_uris
     rows = [json.loads(x) for x in one(folder, "**/rawmocs-matrix.jsonl").read_text().splitlines()]
     index = {(r["case_id"], r["solver"]): r for r in rows}
     expected = {(c, s) for c in CASES for s in SOLVERS}

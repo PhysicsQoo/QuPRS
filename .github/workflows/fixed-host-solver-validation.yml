@@ -221,7 +221,7 @@ jobs:
       - name: Deliver exactly approved source assets
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python scripts/deliver_release_source.py "$RUNNER_TEMP/source-delivery" --review releases/source-delivery-review-candidate.json --publish --approval releases/source-v0.18.1-approval.json
+        run: python scripts/deliver_release_source.py "$RUNNER_TEMP/source-delivery" --review releases/source-delivery-review-candidate.json --publish --approval releases/source-v0.18.1-approval.json --existing-release-id 464097065
       - uses: actions/upload-artifact@v4
         with:
           name: quprs-v0181-source-public-delivery

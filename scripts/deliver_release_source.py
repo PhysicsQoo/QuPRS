@@ -147,7 +147,7 @@ def read_public(p):
 
 def main():
     ap=argparse.ArgumentParser()
-    ap.add_argument("out",type=Path);ap.add_argument("--review",type=Path,required=True);ap.add_argument("--publish",action="store_true");ap.add_argument("--approval",type=Path)
+    ap.add_argument("out",type=Path);ap.add_argument("--review",type=Path,required=True);ap.add_argument("--publish",action="store_true");ap.add_argument("--approval",type=Path);ap.add_argument("--existing-release-id",type=int)
     args=ap.parse_args()
     configure(args.review)
     if args.publish:owner_approval(args.approval)
@@ -156,7 +156,9 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         root=Path(tmp)
         paths=[download_artifact(pin,root,key) for key,pin in PINS.items()]
-        release=find_release()
+        release=api("releases/"+str(args.existing_release_id)) if args.existing_release_id is not None else find_release()
+        if args.existing_release_id is not None:
+            require(release["id"]==args.existing_release_id,"recovery release identity")
         tag=optional_api("git/ref/tags/"+TAG)
         if tag is not None:
             require(tag["object"]["type"]=="commit" and tag["object"]["sha"]==TARGET,"existing source tag mismatch")
@@ -165,18 +167,36 @@ def main():
         if args.publish:
             if release is None:
                 require(tag is None,"unowned existing source tag")
-                gh("release","create",TAG,"--repo",REPO,"--target",TARGET,"--draft","--prerelease","--latest=false","--title",f"QuPRS v{VERSION} corresponding source","--notes","Source-only delivery of the fixed source archive and rebuild/relink guide. This is not a binary release or the stable version tag.")
-                release=find_release()
-                require(release is not None,"created draft not found")
+                release=json.loads(gh("api","--method","POST",f"/repos/{REPO}/releases",
+                    "-f","tag_name="+TAG,"-f","target_commitish="+TARGET,
+                    "-F","draft=true","-F","prerelease=true","-F","make_latest=false",
+                    "-f","name=QuPRS v"+VERSION+" corresponding source",
+                    "-f","body=Source-only delivery of fixed source archive and rebuild/relink guide; not a binary release or stable version tag."))
+                check_release(release,paths,False)
             if release["draft"]:
                 names=check_release(release,paths,False)
+                release_id=release["id"]
+                upload=f"https://uploads.github.com/repos/{REPO}/releases/{release_id}/assets"
+                require(release["upload_url"]==upload+"{?name,label}","release upload endpoint identity")
                 for p in paths:
-                    if p.name not in names:gh("release","upload",TAG,str(p),"--repo",REPO)
-                release=api("releases/"+str(release["id"]));check_release(release,paths,True)
+                    if p.name not in names:
+                        from urllib.parse import quote
+                        uploaded=json.loads(gh("api","--method","POST",upload+"?name="+quote(p.name,safe=""),
+                            "-H","Content-Type: application/octet-stream","--input",str(p)))
+                        require(uploaded["name"]==p.name and uploaded["digest"]=="sha256:"+digest(p)
+                            and uploaded["size"]==p.stat().st_size,"uploaded asset identity")
+                release=api("releases/"+str(release_id));check_release(release,paths,True)
                 verified=root/"draft-readback";verified.mkdir()
-                gh("release","download",TAG,"--repo",REPO,"--dir",str(verified),"--pattern",f"quprs-v{VERSION}-*")
-                for p in paths:require(digest(verified/p.name)==digest(p),"draft asset readback "+p.name)
-                gh("release","edit",TAG,"--repo",REPO,"--draft=false","--prerelease","--latest=false")
+                for p in paths:
+                    asset,=[a for a in release["assets"] if a["name"]==p.name]
+                    with (verified/p.name).open("wb") as f:
+                        subprocess.run(["gh","api","-H","Accept: application/octet-stream",
+                            f"/repos/{REPO}/releases/assets/{asset['id']}"],stdout=f,check=True,timeout=180)
+                    require(digest(verified/p.name)==digest(p),"draft asset readback "+p.name)
+                release=json.loads(gh("api","--method","PATCH",f"/repos/{REPO}/releases/{release_id}",
+                    "-F","draft=false","-F","prerelease=true","-f","make_latest=false"))
+                check_release(release,paths,True)
+                require(not release["draft"],"source release remains draft")
             release=api("releases/tags/"+TAG);check_release(release,paths,True)
             require(not release["draft"],"source release still draft")
             tag=api("git/ref/tags/"+TAG)

@@ -190,7 +190,7 @@ def verify_release_ready_replay(folder, request, trusted_request_sha):
                 slots[f'{python}|{os_name}'] = dict(facts, artifact_id=row['id'], job_id=row['job_id'], attempt=row['producer_attempt'])
     return dict(schema=1,status='RELEASE_READY_REPLAY_VERIFIED_ONLY',tree=current_tree,revision=request['revision'],
                 run_id=request['run_id'],run_attempt=request['run_attempt'],acquisition_sha256=request['acquisition_sha256'],
-                source=slots,native_chain_sha256=sha(canonical(native)),distribution_authorized=False,publication_authorized=False)
+                source=slots,native_chain=native,native_chain_sha256=sha(canonical(native)),distribution_authorized=False,publication_authorized=False)
 
 
 def main():

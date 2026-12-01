@@ -154,6 +154,13 @@ def verify_staged_delivery(receipt, pin, repository, revision, tree, version, ou
             and receipt["tree_sha"] == tree and receipt["policy_sha256"] == pin["policy_sha256"]
             and receipt["distribution_authorized"] is False and receipt["publication_authorized"] is False,
             "seal source or policy identity")
+    count = verify_staged_assets(receipt, version, out, wheel_names)
+    return {"status": "SEALED_DELIVERY_VERIFIED_ONLY", "seal_sha256": pin["sha256"], "assets": count,
+            "distribution_authorized": False, "publication_authorized": False}
+
+
+def verify_staged_assets(receipt, version, out, wheel_names):
+    """Compare staged delivery bytes without manufacturing an artifact pin."""
     require(isinstance(wheel_names, (list, tuple, set)) and len(wheel_names) == 4
             and len(set(wheel_names)) == 4 and all(safe(n) and "/" not in n and n.endswith(".whl") for n in wheel_names),
             "sealed wheel inventory")
@@ -180,8 +187,7 @@ def verify_staged_delivery(receipt, pin, repository, revision, tree, version, ou
                     "sealed asset size: " + name)
             with p.open("rb") as stream:
                 require(hashlib.file_digest(stream, "sha256").hexdigest() == row["sha256"], "sealed asset digest: " + name)
-    return {"status": "SEALED_DELIVERY_VERIFIED_ONLY", "seal_sha256": pin["sha256"], "assets": len(expected),
-            "distribution_authorized": False, "publication_authorized": False}
+    return len(expected)
 
 
 def verify_publisher_partition(receipt, pin, repository, version, directory, partition):

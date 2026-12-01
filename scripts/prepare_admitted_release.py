@@ -145,9 +145,9 @@ def check_source_scope(a,r,head):
         require(hex_digest(h) and Path(p).is_file() and sha(Path(p).read_bytes())==h,"publisher file digest "+p)
 
 
-def read_request(a,root,return_raw=False):
+def read_request(a,root,return_raw=False,archive_reader=archive):
     successful_run(a["request"]["run_id"])
-    with archive(a["request"],root,"request") as z:
+    with archive_reader(a["request"],root,"request") as z:
         data=read(z,f"v{a['version']}-release-request-candidate.json")
         require(sha(data)==a["request"]["sha256"],"reviewed request digest")
         r=json.loads(data)
@@ -156,7 +156,7 @@ def read_request(a,root,return_raw=False):
     return (r, data) if return_raw else r
 
 
-def collect_inputs(a,r,out,root):
+def collect_inputs(a,r,out,root,archive_reader=archive):
     """Verify and stage bytes only; this does not confer publication authority."""
     successful_run(r["producer_run"],r["revision"])
     successful_run(r["final_smoke_run"])
@@ -170,7 +170,7 @@ def collect_inputs(a,r,out,root):
     dist=out/"python";native=out/"native";source=out/"source"
     for p in (dist,native,source):
         p.mkdir(parents=True)
-    with archive(pins["binding"],root,"binding") as z:
+    with archive_reader(pins["binding"],root,"binding") as z:
         b=read_json(z,"versioned-binding.json")
         require(b["tree"]==r["engineering_tree"] and not b["errors"],"binding tree")
         require({x["platform"] for x in r["wheels"].values()}==PLATFORMS and len(r["wheels"])==4,"wheel inventory")
@@ -179,23 +179,23 @@ def collect_inputs(a,r,out,root):
             data=read(z,row["platform"]+"/"+name)
             require(sha(data)==row["sha256"],"wheel SHA256 "+name)
             (dist/name).write_bytes(data)
-    with archive(pins["sdist"],root,"sdist") as z:
+    with archive_reader(pins["sdist"],root,"sdist") as z:
         name=r["sdist"]["name"]
         require(name==f"quprs-{a['version']}.tar.gz","sdist filename")
         data=read(z,name)
         require(sha(data)==r["sdist"]["sha256"],"sdist digest")
         (dist/name).write_bytes(data)
-    with archive(pins["source"],root,"source") as z:
+    with archive_reader(pins["source"],root,"source") as z:
         name=r["source_archive"]["name"]
         require(name==f"quprs-v{a['version']}-source-only-candidate.tar.gz","source name")
         data=read(z,name)
         require(sha(data)==r["source_archive"]["sha256"],"source archive digest")
         (source/name).write_bytes(data)
-    with archive(pins["relink"],root,"relink") as z:
+    with archive_reader(pins["relink"],root,"relink") as z:
         receipt=read_json(z,"relink-witness.json")
         require(receipt["tree"]==r["engineering_tree"] and receipt["status"]=="QUPRS_MODIFIED_MPFR_RELINK_WITNESS_PASS" and receipt["modified_wheel_distributed"] is False,"relink witness")
     successful_run(a["crate"]["run_id"])
-    with archive(a["crate"],root,"crate") as z:
+    with archive_reader(a["crate"],root,"crate") as z:
         receipt=read_json(z,"crate-admission.json")
         name=f"quprs-{a['version']}.crate"
         require(receipt["status"]=="CRATE_ADMISSION_PASS" and receipt["tree"]==r["engineering_tree"]

@@ -112,28 +112,44 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.match(text, /\n  artifact_install:\n[\s\S]*?    needs: build_wheels\n/);
     assert.match(text, /name: all-builds-dist-wheels-\$\{\{ inputs\.os \}\}/);
     assert.doesNotMatch(text, /pattern: all-builds-dist-wheels-\*/);
+    assert.match(text, /artifact-ids: \$\{\{ needs\.build_wheels\.outputs\.wheel_artifact_id \}\}/);
+    assert.match(text, /merge-multiple: true/);
+    assert.match(text, /release_package_receipt\.py before/);
+    assert.match(text, /release_package_receipt\.py finish/);
     assert.match(text, /CIBW_ARCHS: \$\{\{ inputs\.arch \}\}/);
     assert.match(text, /CIBW_BUILD: 'cp311-\*'/);
     assert.doesNotMatch(text, /CIBW_TEST_(?:COMMAND|EXTRAS)/,
       "The source correctness matrix owns full pytest; the builder must not repeat it");
     assert.match(text, /QUPRS_SINGLE_ABI3_WHEEL_PASS/);
-    assert.match(text, /name: quprs-registry-notice-payload/);
+    assert.match(text, /artifact-ids: \$\{\{ inputs\.notice_artifact_id \}\}/);
+    assert.match(text, /NOTICE_ARTIFACT_ID" =~ \^\[1-9\]\[0-9\]\*\$/);
+    assert.match(text, /if: \$\{\{ !inputs\.qualification_notice \}\}/);
+    assert.match(text, /GITHUB_WORKFLOW" == "Ubuntu 26 ARM64 qualification"/);
+    assert.match(text, /name: quprs-wheel-linkage-\$\{\{ inputs\.os \}\}-attempt-\$\{\{ github\.run_attempt \}\}/);
     assert.match(text, /seal_native_wheel_notices\.py repack[\s\S]*?Inventory exact candidate wheel native linkage[\s\S]*?Upload wheel artifacts/);
     assert.match(text, /--require-rawmocs-native/);
     assert.match(text, /RAWMOCS_RELEASE_WHEEL_CONSUMER_PASS/);
     assert.match(text, /python-version: \["3\.11", "3\.12", "3\.13", "3\.14"\]/);
   };
   check(common);
-  for (const text of [candidate, publisher]) {
+  assert.match(publisher, /uses: \.\/\.github\/workflows\/release-artifact-ci\.yml/);
+  assert.doesNotMatch(publisher, /uses: \.\/\.github\/workflows\/platform-wheel-ci\.yml/);
+  for (const text of [candidate]) {
     assert.match(text, /uses: \.\/\.github\/workflows\/platform-wheel-ci\.yml/);
     assert.match(text, /platform_wheels:\n[\s\S]*?needs: \[verify_release_ref, build_sdist\]/);
     assert.match(text, /seal_native_wheel_notices\.py prepare/);
+    assert.match(text, /notice_artifact_id: \$\{\{ needs\.build_sdist\.outputs\.notice_artifact_id \}\}/);
+    assert.match(text, /notice_artifact_id: \$\{\{ steps\.notice_upload\.outputs\.artifact-id \}\}/);
+    assert.match(text, /name: quprs-registry-notice-payload-attempt-\$\{\{ github\.run_attempt \}\}/);
     assert.doesNotMatch(text, /needs: \[verify_release_ref, build_wheels\]/);
   }
   for (const [name, mutate] of [
     ["duplicate builder test suite", x => x.replace("CIBW_BUILD: 'cp311-*'", "CIBW_BUILD: 'cp311-*'\n          CIBW_TEST_COMMAND: pytest")],
     ["lost single ABI3 build", x => x.replace("CIBW_BUILD: 'cp311-*'", "CIBW_BUILD: 'cp3*'")],
     ["lost local build dependency", x => x.replace("needs: build_wheels", "needs: build_sdist")],
+    ["missing immutable wheel ID", x => x.replace("artifact-ids: ${{ needs.build_wheels.outputs.wheel_artifact_id }}", "name: untrusted-wheel")],
+    ["missing immutable notice ID", x => x.replace("artifact-ids: ${{ inputs.notice_artifact_id }}", "name: untrusted-notices")],
+    ["notice fallback outside qualification", x => x.replace('GITHUB_WORKFLOW" == "Ubuntu 26 ARM64 qualification"', 'GITHUB_WORKFLOW" != "Ubuntu 26 ARM64 qualification"')],
     ["cross-platform wheel download", x => x.replace("name: all-builds-dist-wheels-${{ inputs.os }}", "pattern: all-builds-dist-wheels-*")],
   ]) {
     const changed = mutate(common);
@@ -151,7 +167,8 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.equal(sections.length, 2, "Expected one release job: " + name);
     return sections[1].split(/^  [a-z][a-z0-9_]*:\s*$/m)[0];
   };
-  function checkDualReleasePolicy(yaml) {
+  const candidateYaml = fs.readFileSync(".github/workflows/release-artifact-ci.yml", "utf8");
+  function checkDualReleasePolicy(yaml, candidate = candidateYaml) {
     const preflight = getJob(yaml, "rust_preflight");
     const python = getJob(yaml, "publish");
     const rust = getJob(yaml, "publish_crates_io");
@@ -174,11 +191,18 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.match(preflight, /CRATES_IO_PUBLISH_ENABLED" != "true"/);
     assert.match(preflight, /scripts\/prepare_admitted_release\.py/);
     assert.doesNotMatch(preflight, /cargo (?:package|publish)|maturin|cibuildwheel/);
+    const gate = getJob(yaml, "verify_release_ref");
+    assert.match(gate, /uses: \.\/\.github\/workflows\/release-artifact-ci\.yml/);
+    assert.match(gate, /!inputs\.recover_tag/);
+    assert.doesNotMatch(gate, /(?:runs-on|steps|secrets):/);
     for (const name of ["platform_wheels", "build_sdist", "sdist_install"]) {
-      assert.match(getJob(yaml, name), /!\(github\.event_name == 'push' && github\.ref_type == 'tag'\)/);
+      assert.doesNotMatch(yaml, new RegExp("^  " + name + ":$", "m"));
+      assert.match(getJob(candidate, name), /!\(github\.event_name == 'push' && github\.ref_type == 'tag'\)/);
     }
-    assert.match(getJob(yaml, "verify_release_ref"), /RAWMOCS_NATIVE_DISTRIBUTION_HOLD/);
-    assert.match(getJob(yaml, "verify_release_ref"), /Verify reproducible locked native crate archives without uploading\n        if: github\.event_name != 'push' \|\| github\.ref_type != 'tag'/);
+    assert.match(getJob(candidate, "verify_release_ref"), /RAWMOCS_NATIVE_DISTRIBUTION_HOLD/);
+    assert.match(getJob(candidate, "verify_release_ref"), /Verify reproducible locked native crate archives without publishing\n        if: github\.event_name != 'push' \|\| github\.ref_type != 'tag'/);
+    assert.match(getJob(candidate, "verify_release_ref"), /Retain the verified original crate archive\n        if: github\.event_name != 'push' \|\| github\.ref_type != 'tag'/);
+    assert.match(getJob(candidate, "verify_release_ref"), /name: quprs-crate-admission/);
     assert.match(preflight, /actions\/upload-artifact@v4/);
     const uploads = preflight.split(/(?=^      - uses: actions\/upload-artifact@v4$)/m)
       .filter(block => block.startsWith("      - uses: actions/upload-artifact@v4"));
@@ -279,6 +303,15 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.match(release, /https:\/\/crates\.io\/crates\/quprs\//);
   }
   checkDualReleasePolicy(publishYaml);
+  for (const jobName of ["platform_wheels", "build_sdist", "sdist_install"]) {
+    const job = getJob(candidateYaml, jobName);
+    const changedJob = job.replace("!(github.event_name == 'push' && github.ref_type == 'tag')", "true");
+    assert.notEqual(changedJob, job, "Mutation must change candidate job: " + jobName);
+    const changed = candidateYaml.replace(job, changedJob);
+    assert.notEqual(changed, candidateYaml);
+    assert.throws(() => checkDualReleasePolicy(publishYaml, changed), undefined,
+      "Candidate permits Tag build: " + jobName);
+  }
   for (const [name, mutation] of [
     ["preflight accidentally dispatched", x => x.replace(
       /(  rust_preflight:[\s\S]*?github\.event_name == )'push'/,
@@ -291,8 +324,6 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
       /(name: release-source-admitted[\s\S]*?retention-days: )90/, (_match, prefix) => prefix + "7")],
     ["preflight skips exact artifact admission", x => x.replace(
       "scripts/prepare_admitted_release.py", "scripts/unchecked.py")],
-    ["preflight permits Tag wheel build", x => x.replace(
-      "!(github.event_name == 'push' && github.ref_type == 'tag')", "true")],
     ["Rust publish recompiles admitted crate", x => x.replace(
       'cargo publish --manifest-path "$RUNNER_TEMP/quprs-crate/Cargo.toml" --registry crates-io --locked --no-verify',
       'cargo publish --manifest-path "$RUNNER_TEMP/quprs-crate/Cargo.toml" --registry crates-io --locked')],

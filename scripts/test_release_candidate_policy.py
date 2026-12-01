@@ -1,0 +1,135 @@
+import copy
+import io
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+from release_candidate_policy import (REPOSITORY, REPOSITORY_ID, WORKFLOW, acquire_candidate,
+                                      artifact_pages, compile_policy, required_inventory, transport_name)
+from release_evidence import canonical, sha
+
+
+class API:
+    def __init__(self):
+        self.request = dict(schema=1, run_id=11, run_attempt=1, workflow_id=3,
+                            head_sha="a"*40, event="pull_request")
+        r = dict(id=REPOSITORY_ID, full_name=REPOSITORY)
+        self.run = dict(id=11, run_attempt=1, workflow_id=3, event="pull_request", head_sha="a"*40,
+                        path=WORKFLOW, repository=r, head_repository=copy.deepcopy(r),
+                        status="completed", conclusion="success")
+        names, artifacts = required_inventory()
+        self.jobs = [dict(id=i+1, name=n, run_id=11, run_attempt=1, head_sha="a"*40,
+                          started_at="2026-01-01T00:00:00Z", completed_at="2026-01-01T00:01:00Z",
+                          status="completed", conclusion="success", steps=[]) for i,n in enumerate(names)]
+        by_name = {j["name"]: j for j in self.jobs}
+        self.artifacts, self.zips, self.logs = [], {}, {}
+        for i,(n,(job,step)) in enumerate(artifacts.items(), 100):
+            n = transport_name(n, 1)
+            b = io.BytesIO()
+            with zipfile.ZipFile(b, "w") as z: z.writestr("payload", n.encode())
+            data = b.getvalue(); digest = sha(data)
+            self.zips[i] = data
+            j = by_name[job]; j["steps"].append(dict(name=step, status="completed", conclusion="success"))
+            self.logs[j["id"]] = self.logs.get(j["id"], b"") + (
+                f"SHA256 digest of uploaded artifact zip is {digest}\nArtifact {n}.zip successfully finalized. Artifact ID {i}\n").encode()
+            self.artifacts.append(dict(id=i, name=n, expired=False, digest="sha256:"+digest,
+                                       created_at="2026-01-01T00:00:30Z", workflow_run=dict(id=11, head_sha="a"*40,
+                                       repository_id=REPOSITORY_ID, head_repository_id=REPOSITORY_ID)))
+
+    def json(self, endpoint):
+        if "/jobs?" in endpoint: return dict(total_count=len(self.jobs), jobs=self.jobs)
+        if "/artifacts?" in endpoint: return dict(total_count=len(self.artifacts), artifacts=self.artifacts)
+        if endpoint.endswith("/runs/11") or endpoint.endswith("/attempts/1"): return self.run
+        if "/artifacts/" in endpoint:
+            return next(a for a in self.artifacts if a["id"] == int(endpoint.rsplit("/",1)[1]))
+        raise AssertionError(endpoint)
+
+    def get(self, endpoint, output=None):
+        kind, id, action = endpoint.rsplit("/",3)[1:]
+        if kind == "jobs" and action == "logs": return self.logs[int(id)]
+        if kind == "artifacts" and action == "zip": output.write_bytes(self.zips[int(id)]); return None
+        raise AssertionError(endpoint)
+
+    def compile(self): return compile_policy(self, self.request, sha(canonical(self.request)))
+
+
+class PolicyTests(unittest.TestCase):
+    def test_inventory_and_acquisition(self):
+        api = API(); p = api.compile()
+        self.assertEqual(len(p["required_jobs"]), 44)
+        self.assertEqual(len(p["artifacts"]), 46)
+        with tempfile.TemporaryDirectory() as tmp:
+            r = acquire_candidate(api, api.request, sha(canonical(api.request)), Path(tmp)/"out")
+            self.assertEqual(len(r["artifacts"]), 46)
+            self.assertFalse(r["publication_authorized"] or r["distribution_authorized"])
+
+    def test_wrong_attempt_suffix_rejected(self):
+        _, inventory = required_inventory()
+        for logical in inventory:
+            with self.subTest(logical=logical):
+                api = API()
+                artifact = next(a for a in api.artifacts if a["name"] == transport_name(logical, 1))
+                artifact["name"] = transport_name(logical, 2)
+                with self.assertRaisesRegex(ValueError, "missing or ambiguous current artifact"):
+                    api.compile()
+
+    def test_every_required_slot_is_attempt_scoped(self):
+        _, inventory = required_inventory()
+        self.assertEqual(len(inventory), 46)
+        first = {transport_name(name, 1) for name in inventory}
+        second = {transport_name(name, 2) for name in inventory}
+        self.assertEqual(len(first), 46)
+        self.assertTrue(first.isdisjoint(second))
+        for invalid in (0, -1, True, "2"):
+            with self.assertRaises(ValueError): transport_name("quprs-crate-admission", invalid)
+
+    def test_request_tamper_and_shrunk_inventory(self):
+        api = API(); pin = sha(canonical(api.request)); api.request["run_id"] = 12
+        with self.assertRaisesRegex(ValueError, "untrusted run request"): compile_policy(api, api.request, pin)
+        api = API(); api.request["required_jobs"] = []
+        with self.assertRaisesRegex(ValueError, "run request schema"): api.compile()
+
+    def test_missing_or_failed_matrix_job(self):
+        for kind in ("missing", "failed", "skipped", "duplicate", "wrong_source"):
+            with self.subTest(kind=kind):
+                api = API(); job = next(j for j in api.jobs if j["name"].endswith("py3.14)"))
+                if kind == "missing": api.jobs.remove(job)
+                if kind in ("failed", "skipped"): job["conclusion"] = kind
+                if kind == "duplicate": api.jobs.append(dict(job, id=999))
+                if kind == "wrong_source": job["head_sha"] = "b"*40
+                with self.assertRaises(ValueError): api.compile()
+
+    def test_artifact_metadata_rejected(self):
+        for kind in ("missing", "expired", "foreign", "ambiguous", "wrong_digest", "stale"):
+            with self.subTest(kind=kind):
+                api = API(); a = api.artifacts[0]
+                if kind == "missing": api.artifacts.remove(a)
+                if kind == "expired": a["expired"] = True
+                if kind == "foreign": a["workflow_run"]["head_repository_id"] = 1
+                if kind == "ambiguous": api.artifacts.append(dict(a, id=999))
+                if kind == "wrong_digest": a["digest"] = "none"
+                if kind == "stale": a["created_at"] = "2025-12-31T23:59:30Z"
+                with self.assertRaises(ValueError): api.compile()
+
+    def test_ignore_stale_artifact_not_current(self):
+        api = API(); p = api.compile()
+        api.artifacts.append(dict(api.artifacts[0], id=999, created_at="2025-12-31T23:59:30Z"))
+        self.assertEqual(api.compile(), p)
+
+    def test_wrong_workflow_event_or_repo(self):
+        for key, value in [("path", "wrong.yml"), ("workflow_id", 4), ("event", "push"), ("head_repository", {"id":1,"full_name":"fork/repo"})]:
+            api = API(); api.run[key] = value
+            with self.assertRaises(ValueError): api.compile()
+
+    def test_pagination(self):
+        class Pages:
+            def json(self, endpoint):
+                page = int(endpoint.rsplit("=",1)[1])
+                return dict(total_count=101, artifacts=[dict(id=i) for i in (range(1,101) if page==1 else [101])])
+        self.assertEqual(len(artifact_pages(Pages(), "run")), 101)
+        api = API(); api.artifacts.append(api.artifacts[0])
+        with self.assertRaises(ValueError): api.compile()
+
+
+if __name__ == "__main__": unittest.main()

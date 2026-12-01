@@ -1,12 +1,6 @@
 name: Opt-in TACAS Artifact Python Fidelity
 
 on:
-  push:
-    branches:
-      - research/paper-python-v091-parity-20261023
-    paths:
-      - '.diagnostics/paper_python_parity/**'
-      - '.github/workflows/paper-python-fidelity.yml'
   workflow_dispatch:
 
 permissions:

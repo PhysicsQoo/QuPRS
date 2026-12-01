@@ -23,6 +23,7 @@ on:
       - '.github/scripts/codspeed-metadata-only.cjs'
       - '.github/scripts/test-ci-impact-reuse.cjs'
       - 'scripts/check_codspeed_shards.py'
+      - 'scripts/install_linux_deps.sh'
       - 'scripts/check_codspeed_walltime_handoff.py'
       - 'scripts/report_codspeed_cross_instrument.py'
       - 'test/test_codspeed_qasm261_simulation_additive.py'
@@ -227,6 +228,7 @@ jobs:
     if: ${{ needs.ci-impact.outputs.run_heavy == 'true' && github.event.action != 'edited' && !(github.event_name == 'workflow_dispatch' && inputs.pilot_only) }}
     name: Run benchmarks
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -235,6 +237,8 @@ jobs:
         num_shards: [5]
     env:
       BINARY_DIR: src/QuPRS/utils
+      QUPRS_SOLVER_INCLUSIVE_SIMULATION: '1'
+      QUPRS_CODSPEED_CI_ELAPSED: '1'
       HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       QUPRS_CODSPEED_EXPORT: ${{ github.workspace }}/simulation-${{ matrix.shard_id }}.json
     steps:
@@ -253,8 +257,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y cmake libgmp-dev libmpfr-dev zlib1g-dev
+          sudo sh scripts/install_linux_deps.sh --apt-packages cmake libgmp-dev libmpfr-dev zlib1g-dev
 
       - name: Cache Compiled Binaries (GPMC/Ganak)
         id: cache-wmc-tools 
@@ -276,18 +279,51 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Identify native dependency cache cohort
+        id: native-cache-cohort
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Do not share compiled dependency objects across runner images,
+          # toolchains, Python ABIs or native library package versions.
+          cohort="$(
+            {
+              printf '%s\n' "$ImageOS" "$ImageVersion"
+              rustc -Vv
+              python -c 'import sys,sysconfig; print(sys.version); print(sysconfig.get_config_var("SOABI"))'
+              dpkg-query -W -f='${Package}\t${Version}\n' cmake libgmp-dev libmpfr-dev zlib1g-dev
+              sha256sum src/QuPRS/utils/gpmc-release.txt src/QuPRS/utils/ganak-release.txt
+              printf '%s\n' 'maturin-release-default-features-abi3'
+            } | sha256sum | cut -d ' ' -f1
+          )"
+          echo "key=$cohort" >> "$GITHUB_OUTPUT"
+      - name: Restore shared Rust dependency cache (not QuPRS binaries)
+        id: python-rust-cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust -> target
+          shared-key: codspeed-python-release-dependencies-v1-${{ steps.native-cache-cohort.outputs.key }}
+          cache-workspace-crates: 'false'
+          cache-all-crates: 'false'
+          cache-bin: 'false'
+          cache-on-failure: 'false'
+          # Only one protected dev shard may seed this shared cache.
+          # PR caches cannot populate the protected dev baseline.
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && matrix.shard_id == 0 }}
+
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           pip install maturin
           export VIRTUAL_ENV=$(dirname $(dirname $(which python)))
-          maturin develop --release -E dev
+          maturin develop --locked --release -E dev
           pip install pytest-shard
 
       - name: Verify all five benchmark shards and paper input integrity (shard 0)
         if: matrix.shard_id == 0
         run: |
-          python scripts/check_codspeed_shards.py
+          python -m pytest -q test/test_codspeed_suite_compatibility.py test/test_codspeed_cross_instrument.py
+          python scripts/check_codspeed_shards.py --cost-aware
           python scripts/paper_corpus_audit.py --json "$RUNNER_TEMP/paper_corpus_sha256.json"
 
       - name: HEAD-only semantic handoff of all ten paired WallTime cases
@@ -310,19 +346,20 @@ jobs:
         env:
           # Only this upstream action receives bounded curl retries.
           CURL_HOME: ${{ github.workspace }}/.github/codspeed-download
+          QUPRS_CODSPEED_COST_SHARD: ${{ matrix.shard_id }}
         with:
           mode: simulation
           # v5 estimates CPU cycles rather than the pre-v5 simulation metric.
           # Do not compare v5 reports against pre-v5 measurements.
           cycle-estimation: 'true'
           exclude-allocations: 'false'
-          # Evaluate solver subprocess instrumentation independently.
-          simulation-track-subprocess: 'false'
-          run: pytest test/test_Feynman.py test/test_MQT.py benchmarks/codspeed/test_mqt_qasm261_simulation.py --codspeed --shard-id ${{ matrix.shard_id }} --num-shards ${{ matrix.num_shards }}
+          # Full verification CPU, including actual external solver children.
+          simulation-track-subprocess: 'true'
+          run: pytest test/test_Feynman.py test/test_MQT.py benchmarks/codspeed/test_mqt_qasm261_simulation.py --codspeed
 
       - name: Save original Simulation measurement and SHA
         run: |
-          python scripts/write_codspeed_sha_manifest.py --sha "$HEAD_SHA" --family simulation-shard --instrument simulation --shard ${{ matrix.shard_id }} --measurement "$QUPRS_CODSPEED_EXPORT" --output "$RUNNER_TEMP/manifest.json"
+          python scripts/write_codspeed_sha_manifest.py --sha "$HEAD_SHA" --family simulation-shard --instrument simulation --suite-id quprs-solver-inclusive-simulation-44-v1 --num-shards 5 --shard ${{ matrix.shard_id }} --measurement "$QUPRS_CODSPEED_EXPORT" --output "$RUNNER_TEMP/manifest.json"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -383,8 +420,7 @@ jobs:
 
       - name: Install native build dependencies
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev
+          sudo sh scripts/install_linux_deps.sh --apt-packages-no-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -511,8 +547,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$HEAD_SHA"
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev
+          sudo sh scripts/install_linux_deps.sh --apt-packages-no-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev
           cargo install --locked --version 6.0.0 cargo-codspeed
           cd benchmarks/rust_core
           cargo metadata --locked --no-deps --format-version 1 >/dev/null
@@ -557,8 +592,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$HEAD_SHA"
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev
+          sudo sh scripts/install_linux_deps.sh --apt-packages-no-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev
           cargo install --locked --version 6.0.0 cargo-codspeed
           cd benchmarks/rust_core
           cargo metadata --locked --no-deps --format-version 1 >/dev/null
@@ -634,8 +668,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$HEAD_SHA"
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev m4 make gcc g++
+          sudo sh scripts/install_linux_deps.sh --apt-packages-no-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev m4 make gcc g++
           python scripts/web/rawmocs-release.py check
           python scripts/install_gpmc_release.py --dest "$RUNNER_TEMP/gpmc" > "$RUNNER_TEMP/gpmc-provenance.json"
           echo "QUPRS_GPMC_PATH=$RUNNER_TEMP/gpmc" >> "$GITHUB_ENV"
@@ -658,8 +691,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$HEAD_SHA"
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev m4 make gcc g++
+          sudo sh scripts/install_linux_deps.sh --apt-packages-no-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev m4 make gcc g++
           python -m pip install --disable-pip-version-check maturin pytest-codspeed==5.0.3
           export VIRTUAL_ENV="$(dirname "$(dirname "$(command -v python)")")"
           if [[ "$QUPRS_RAWMOCS_MATRIX_BACKEND" == legacy ]]; then
@@ -820,7 +852,7 @@ jobs:
           if [[ "$PYTHON_CORE" == true ]]; then flags+=(--require-python-core); fi
           python scripts/report_codspeed_cross_instrument.py \
             --artifacts cross-evidence --head-sha "$HEAD_SHA" \
-            --base-sha "$BASE_SHA" --output cross-instrument-report.json \
+            --base-sha "$BASE_SHA" --require-solver-inclusive --require-ci-elapsed --require-cost-partition --output cross-instrument-report.json \
             --summary "$GITHUB_STEP_SUMMARY" "${flags[@]}"
       - name: Preserve complete cross-instrument audit
         if: always()
@@ -869,8 +901,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$HEAD_SHA"
           test "$(git -C cross-method-base rev-parse HEAD)" = "$BASE_SHA"
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev
+          sudo sh scripts/install_linux_deps.sh --apt-packages-no-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev
           for variant in base head; do
             if [[ "$variant" == base ]]; then source="$GITHUB_WORKSPACE/cross-method-base"; else source="$GITHUB_WORKSPACE"; fi
             venv="$RUNNER_TEMP/cross-method-$variant"
@@ -937,8 +968,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$HEAD_SHA"
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev
+          sudo sh scripts/install_linux_deps.sh --apt-packages-no-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev
           python -m pip install --disable-pip-version-check maturin pytest-codspeed==5.0.4
           export VIRTUAL_ENV="$(dirname "$(dirname "$(command -v python)")")"
           maturin develop --release -E dev
@@ -1000,8 +1030,7 @@ jobs:
       - name: Install source-pinned Python core
         run: |
           test "$(git rev-parse HEAD)" = "$HEAD_SHA"
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev
+          sudo sh scripts/install_linux_deps.sh --apt-packages-no-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev
           python -m pip install --disable-pip-version-check maturin pytest-codspeed==5.0.4
           export VIRTUAL_ENV="$(dirname "$(dirname "$(command -v python)")")"
           maturin develop --release -E dev
@@ -1063,8 +1092,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$HEAD_SHA"
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev
+          sudo sh scripts/install_linux_deps.sh --apt-packages-no-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev
           python -m pip install --disable-pip-version-check maturin
           export VIRTUAL_ENV="$(dirname "$(dirname "$(command -v python)")")"
           maturin develop --release -E dev
@@ -1111,8 +1139,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$HEAD_SHA"
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev
+          sudo sh scripts/install_linux_deps.sh --apt-packages-no-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev
           python -m pip install --disable-pip-version-check maturin
           export VIRTUAL_ENV="$(dirname "$(dirname "$(command -v python)")")"
           maturin develop --release -E dev
@@ -1160,8 +1187,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$HEAD_SHA"
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev
+          sudo sh scripts/install_linux_deps.sh --apt-packages-no-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev
           python -m pip install --disable-pip-version-check maturin pytest-codspeed==5.0.4
           export VIRTUAL_ENV="$(dirname "$(dirname "$(command -v python)")")"
           maturin develop --release -E dev
@@ -1229,8 +1255,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$HEAD_SHA"
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev
+          sudo sh scripts/install_linux_deps.sh --apt-packages-no-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev
           python -m pip install --disable-pip-version-check maturin pytest-codspeed==5.0.4
           export VIRTUAL_ENV="$(dirname "$(dirname "$(command -v python)")")"
           maturin develop --release -E dev
@@ -1309,8 +1334,7 @@ jobs:
 
       - name: Install native build dependencies
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev
+          sudo sh scripts/install_linux_deps.sh --apt-packages-no-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -1511,3 +1535,5 @@ jobs:
             ${{ runner.temp }}/qoo170-real-abba-head-freeze.txt
           if-no-files-found: warn
           retention-days: 14
+
+

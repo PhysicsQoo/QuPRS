@@ -376,6 +376,12 @@ jobs:
             echo 'Symlinks are not supported in the preview tree' >&2
             exit 1
           fi
+      - name: Check out publication tooling for same-repository preview
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          path: policy
+          persist-credentials: false
       - name: Check out isolated preview branch
         uses: actions/checkout@v5
         with:
@@ -389,6 +395,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          reviewed_base="$(git -C preview-branch rev-parse HEAD)"
           destination="preview-branch/pr-preview/pr-${{ github.event.number }}"
           mkdir -p "$(dirname "$destination")"
           rm -rf "$destination"
@@ -402,8 +409,11 @@ jobs:
             git -C preview-branch -c user.name='github-actions[bot]' \
                 -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
                 commit -m 'docs: refresh isolated pull-request preview'
-            git -C preview-branch push origin HEAD:gh-pages
           fi
+          published="$(python3 policy/scripts/web/publish_owned_paths.py --repo preview-branch \
+            --base "$reviewed_base" --reviewed "$(git -C preview-branch rev-parse HEAD)" \
+            --path 'pr-preview/pr-${{ github.event.number }}')"
+          git -C preview-branch reset --hard "$published"
       # The gh-pages tree is the source artifact; its remote provenance is a
       # correctness gate. Public Pages propagation is asynchronous and cannot
       # establish whether the source build itself is correct.
@@ -415,6 +425,7 @@ jobs:
           destination="pr-preview/pr-${{ github.event.number }}"
           git -C preview-branch fetch --no-tags --depth=1 origin gh-pages
           remote="$(git -C preview-branch rev-parse FETCH_HEAD)"
+          test "$(git -C preview-branch rev-parse "$remote:$destination")" = "$(git -C preview-branch rev-parse "HEAD:$destination")"
           actual="$(git -C preview-branch show "$remote:$destination/source-sha.txt" | tr -d '\r\n')"
           if [[ "$actual" != "$EXPECTED_SHA" ]]; then
             echo "::error::Remote preview source is not the reviewed PR HEAD: $actual"
@@ -528,12 +539,10 @@ jobs:
         run: |
           set -euo pipefail
           expected="$(cat "$RUNNER_TEMP/pages-base.txt")"
-          actual="$(git ls-remote origin refs/heads/gh-pages | cut -f1)"
-          if [[ "$expected" != "$actual" ]]; then
-            echo 'gh-pages changed since validation; stop without overwriting it' >&2
-            exit 1
-          fi
-          git push origin gh-pages:gh-pages
+          test "$(git ls-remote origin refs/heads/dev | cut -f1)" = "$GITHUB_SHA"
+          published="$(python3 scripts/web/publish_owned_paths.py --repo . \
+            --base "$expected" --reviewed "$(git rev-parse gh-pages)" --path docs)"
+          echo "$published" > "$RUNNER_TEMP/pages-published.txt"
       # The exact pushed gh-pages subtree is the release artifact for dev
       # documentation. GitHub Pages deployment and CDN propagation run later
       # and cannot be the required source-provenance gate.
@@ -545,6 +554,7 @@ jobs:
           set -euo pipefail
           git fetch --no-tags origin +refs/heads/gh-pages:refs/remotes/origin/gh-pages
           remote=refs/remotes/origin/gh-pages
+          test "$(git rev-parse "$remote:docs")" = "$(git rev-parse gh-pages:docs)"
           observed="$(git show "$remote:docs/dev/source-sha.txt" | tr -d '\r\n')"
           if [[ "$observed" != "$EXPECTED_SHA" ]]; then
             echo "::error::Remote dev documentation source differs from the reviewed SHA: $observed"

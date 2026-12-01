@@ -6,6 +6,9 @@ import importlib.util
 from fnmatch import fnmatchcase
 from pathlib import Path
 import re
+import subprocess
+import tempfile
+import os
 import unittest
 
 source = Path(__file__).with_name("website-impact.py")
@@ -53,6 +56,10 @@ class WebsiteImpactTests(unittest.TestCase):
             selected("scripts/web/stage-pages.py"),
             {"homepage", "browser", "docs_version"},
         )
+        for path in ("scripts/web/publish_owned_paths.py",
+                     "scripts/web/test-publish-owned-paths.py",
+                     "scripts/web/publish-stable-pages.sh"):
+            self.assertEqual(selected(path), {"homepage", "browser", "docs_version"})
 
     def test_mixed_pr_unions_routing_without_duplicate_jobs(self) -> None:
         self.assertEqual(
@@ -119,12 +126,15 @@ class WebsiteImpactTests(unittest.TestCase):
                         if marker:
                             self.assertIn(marker, block)
 
+        self.assertIn("--dev-publication", dev)
+        self.assertNotIn("--dev-publication", ci)
         ci_paths = event_paths(ci, "pull_request")
         dev_paths = event_paths(dev, "push")
         cases = (
             ("homepage HTML", "website/index.html", {"homepage"}, {"homepage"}, {"homepage"}),
-            ("homepage validation", "scripts/site/test_homepage.py", {"homepage"}, {"homepage"}, {"homepage"}),
+            ("homepage validation", "scripts/site/test_homepage.py", {"homepage"}, {"homepage"}, set()),
             ("Playground frontend", "web/worker.js", {"browser"}, {"browser"}, {"playground"}),
+            ("Shared Linux build dependencies", "scripts/install_linux_deps.sh", {"browser"}, {"browser"}, {"playground"}),
             ("Playground Rust adapter", "rust/web/src/lib.rs", {"browser"}, {"browser"}, {"playground"}),
             ("Docs content", "docs/site/index.md",
              {"docs_reference", "docs_version"}, {"docs-reference", "docs-version"}, {"docs-dev"}),
@@ -138,6 +148,7 @@ class WebsiteImpactTests(unittest.TestCase):
                 self.assertTrue(any(fnmatchcase(path, p) for p in dev_paths),
                                 f"dev-push trigger misses {path}")
                 routes = selected(path)
+                dev_routes = {key for key, value in routing.classify_dev([path]).items() if value}
                 self.assertEqual(routes, expected_routes)
                 self.assertEqual(
                     {job for route, (job, _) in ci_lanes.items() if route in routes},
@@ -145,10 +156,64 @@ class WebsiteImpactTests(unittest.TestCase):
                     f"Unexpected CI suite for independent {label} edit",
                 )
                 self.assertEqual(
-                    {job for route, (job, _, _) in dev_lanes.items() if route in routes},
+                    {job for route, (job, _, _) in dev_lanes.items() if route in dev_routes},
                     expected_publishers,
                     f"Unexpected dev publisher for independent {label} edit",
                 )
+
+    def test_dev_validation_only_allowlist_keeps_pr_gate(self) -> None:
+        for path in routing.DEV_VALIDATION_ONLY:
+            with self.subTest(path=path):
+                self.assertTrue(selected(path))
+                self.assertFalse(any(routing.classify_dev([path]).values()))
+        self.assertFalse(any(routing.classify_dev(list(routing.DEV_VALIDATION_ONLY)).values()))
+
+    def test_dev_mixed_changes_and_shared_policy_cannot_be_filtered(self) -> None:
+        for path in ("website/index.html", "web/worker.js",
+                     "rust/quprs/src/lib.rs", "docs/site/index.md",
+                     "scripts/web/publish_owned_paths.py",
+                     "scripts/web/pages-deployment-status.py",
+                     "scripts/web/verify_public_browser_assets.py",
+                     ".github/workflows/website-publish.yml",
+                     "scripts/site/website-impact.py",
+                     "scripts/site/test_website_impact.py",
+                     "scripts/web/test-unreviewed-new.py"):
+            with self.subTest(path=path):
+                expected = routing.classify([path])
+                self.assertTrue(any(expected.values()))
+                self.assertEqual(routing.classify_dev(
+                    [path, *sorted(routing.DEV_VALIDATION_ONLY)]), expected)
+        for paths in ([], ["../docs/site/index.md"],
+                      ["scripts/site/website-impact.py", "/absolute"]):
+            with self.subTest(paths=paths), self.assertRaises(ValueError):
+                routing.classify_dev(paths)
+
+    def test_rename_from_product_path_cannot_be_hidden_by_allowlist(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            def git(*args):
+                return subprocess.check_output(["git", "-C", directory, *args],
+                                               text=True, stderr=subprocess.STDOUT).strip()
+            git("init")
+            git("config", "user.email", "fixture@example.invalid")
+            git("config", "user.name", "Fixture")
+            root = Path(directory)
+            (root / "web").mkdir()
+            (root / "web/worker.js").write_text("product bytes", encoding="utf-8")
+            git("add", ".")
+            git("commit", "-m", "base")
+            base = git("rev-parse", "HEAD")
+            (root / "scripts/web").mkdir(parents=True)
+            git("mv", "web/worker.js", "scripts/web/test-publish-owned-paths.py")
+            git("commit", "-m", "rename into validation-only path")
+            head = git("rev-parse", "HEAD")
+            cwd = os.getcwd()
+            try:
+                os.chdir(directory)
+                paths = routing.git_changed(base, head)
+            finally:
+                os.chdir(cwd)
+            self.assertEqual(set(paths), {"web/worker.js", "scripts/web/test-publish-owned-paths.py"})
+            self.assertTrue(routing.classify_dev(paths)["browser"])
 
     def test_ci_own_changes_force_full_gate(self) -> None:
         self.assertEqual(selected(".github/workflows/website-ci.yml"), set(routing.ROUTES))
@@ -181,7 +246,30 @@ class WebsiteImpactTests(unittest.TestCase):
         self.assertIn("target: playground", adapter)
         self.assertIn("target: homepage", adapter)
         self.assertIn("group: quprs-gh-pages-publish", workflow)
-        self.assertIn("git -C pages push origin HEAD:gh-pages", workflow)
+        self.assertIn("policy/scripts/web/publish_owned_paths.py --repo pages", workflow)
+        self.assertIn('--path "$owned_path"', workflow)
+        self.assertIn("owned_path=playground/dev", workflow)
+        self.assertIn("owned_path=index.html", workflow)
+        self.assertNotIn("git -C pages push origin HEAD:gh-pages", workflow)
+        self.assertIn("bash policy/scripts/web/publish-stable-pages.sh", workflow)
+        stable = (root / "scripts/web/publish-stable-pages.sh").read_text(encoding="utf-8")
+        self.assertIn('--base "$base" --reviewed "$reviewed" --path playground', stable)
+        self.assertIn('--base "$promotion_reviewed"', stable)
+        self.assertIn('--reviewed "$before_alias" --path playground', stable)
+        self.assertNotIn("push origin HEAD:gh-pages", stable)
+        docs = (root / ".github/workflows/docs-release-publish.yml").read_text(encoding="utf-8")
+        reference = (root / ".github/workflows/rust-api-docs.yml").read_text(encoding="utf-8")
+        self.assertIn("policy/scripts/web/publish_owned_paths.py --repo pages", docs)
+        self.assertIn("policy/scripts/web/publish_owned_paths.py --repo preview-branch", reference)
+        self.assertIn("scripts/web/publish_owned_paths.py --repo .", reference)
+        self.assertNotIn("git push origin gh-pages:gh-pages", reference)
+        for source in (workflow, docs, reference):
+            self.assertIn("group: quprs-gh-pages-publish", source)
+            self.assertIn("cancel-in-progress: false", source)
+        core = (root / "scripts/web/publish_owned_paths.py").read_text(encoding="utf-8")
+        self.assertIn('candidate + ":refs/heads/gh-pages", check=False', core)
+        self.assertNotIn('"--force"', core)
+        self.assertNotIn('"--force-with-lease"', core)
         self.assertIn('gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds"', workflow)
         self.assertIn("source-sha.txt", workflow)
         self.assertIn("sha256sum", workflow)

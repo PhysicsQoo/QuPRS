@@ -11,7 +11,7 @@ import urllib.request
 
 def sha(p):
     with p.open("rb") as f:return hashlib.file_digest(f,"sha256").hexdigest()
-def verify(site,base,revision):
+def verify(site,base,revision,label='browser'):
     if not base.startswith("https://"):raise ValueError("HTTPS required")
     files={}
     for p in site.rglob("*"):
@@ -42,8 +42,14 @@ def verify(site,base,revision):
             try:f.result()
             except Exception as exc:raise ValueError("public asset "+futures[f]) from exc
     remote("source-sha.txt",files["source-sha.txt"])
-    print("PUBLIC_STABLE_BROWSER_ALL_BYTES_PASS",len(files),flush=True)
+    print(f"PUBLIC_STABLE_{label.upper()}_ALL_BYTES_PASS",len(files),flush=True)
 
 if __name__=="__main__":
-    if len(sys.argv)!=4:raise SystemExit("usage: verify_public_browser_assets.py SITE HTTPS_URL REVISION")
-    verify(Path(sys.argv[1]).resolve(),sys.argv[2],sys.argv[3])
+    import argparse
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("site",type=Path)
+    parser.add_argument("url")
+    parser.add_argument("revision")
+    parser.add_argument("--label",choices=["browser","docs"],default="browser")
+    args=parser.parse_args()
+    verify(args.site.resolve(),args.url,args.revision,args.label)

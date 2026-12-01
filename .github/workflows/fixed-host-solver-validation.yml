@@ -1,12 +1,6 @@
 name: Opt-in Native Solver Lifecycle and Fixed-host Evidence
 
 on:
-  push:
-    branches:
-      - research/fixed-host-resources-20261022
-    paths:
-      - '.github/workflows/fixed-host-solver-validation.yml'
-      - 'scripts/validate_native_solver_actions.py'
   workflow_dispatch:
     inputs:
       mode:
@@ -27,7 +21,7 @@ concurrency:
 
 jobs:
   native-lifecycle:
-    if: github.event_name == 'push' || inputs.mode == 'hosted'
+    if: inputs.mode == 'hosted'
     name: Hosted / Native Solver Lifecycle (non-performance)
     runs-on: ubuntu-24.04
     timeout-minutes: 35

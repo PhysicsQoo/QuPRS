@@ -554,3 +554,49 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
   assert.match(offline,/\.diagnostics\/cost_model_lofo\/validate\.py/);
   assert.doesNotMatch(offline,/rust-toolchain|maturin|cargo test/);
 }
+
+
+// Historical research branches no longer exist. Retain the scientific
+// manual entrypoints and the live cross-backend PR gate, not dead pushes.
+{
+  for (const name of [
+    'fixed-host-solver-validation', 'wmc-interval-reference',
+    'solver-cross-backend-conformance', 'paper-python-fidelity'
+  ]) {
+    const source = fs.readFileSync('.github/workflows/'+name+'.yml', 'utf8');
+    assert.match(source, /^  workflow_dispatch:/m, 'missing research replay '+name);
+    assert.doesNotMatch(source, /^  push:/m, 'retired branch trigger returned '+name);
+    if (name === 'solver-cross-backend-conformance') {
+      assert.match(source, /^  pull_request:\n    branches: \[dev\]/m);
+    } else {
+      assert.doesNotMatch(source, /^  pull_request:/m);
+    }
+  }
+  const fixed = fs.readFileSync('.github/workflows/fixed-host-solver-validation.yml','utf8');
+  assert.match(fixed, /if: inputs\.mode == 'hosted'/);
+  assert.match(fixed, /inputs\.mode == 'fixed-host'/);
+  const browser = fs.readFileSync('.github/workflows/browser-workbench.yml','utf8');
+}
+
+
+// Common Linux APT policy must remain wired to the recurring CI lanes.
+{
+  const deps=fs.readFileSync('scripts/install_linux_deps.sh','utf8');
+  for(const marker of ['APT_ALREADY_INSTALLED','APT_DOWNLOAD_FAILED',
+                        '--download-only install','--no-download install',
+                        'APT::Update::Error-Mode=any','APT_INSTALL_VERIFICATION_FAILED']) {
+    assert.ok(deps.includes(marker), 'missing shared APT policy '+marker);
+  }
+  const browser=fs.readFileSync('.github/workflows/browser-workbench.yml','utf8');
+  assert.equal((browser.match(/sudo sh scripts\/install_linux_deps\.sh --apt-packages libgmp-dev libmpfr-dev zlib1g-dev/g)||[]).length,2);
+  assert.equal((browser.match(/test "\$LEGACY_RELEASE_SOURCE" = true/g)||[]).length,2);
+  for(const name of ['codspeed','dev-fast','pytest']) {
+    const workflow=fs.readFileSync('.github/workflows/'+name+'.yml','utf8');
+    assert.match(workflow,/sudo sh scripts\/install_linux_deps\.sh --apt-packages cmake libgmp-dev libmpfr-dev zlib1g-dev/);
+  }
+  const fast=fs.readFileSync('.github/workflows/dev-fast.yml','utf8');
+  assert.ok(fast.includes('python3 scripts/test_install_linux_deps.py'));
+}
+
+// Historical relink delta is tested by the existing release policy owner.
+require("node:child_process").execFileSync("python3", ["scripts/test_release_relink_delta.py"], {stdio:"inherit"});

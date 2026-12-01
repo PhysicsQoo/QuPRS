@@ -2,12 +2,6 @@ name: Opt-in Small Weighted-CNF Interval Reference
 
 # Source-scoped research reference; not a required native solver correctness gate.
 on:
-  push:
-    branches:
-      - research/wmc-interval-reference-20261023
-    paths:
-      - '.diagnostics/wmc_interval_reference/**'
-      - '.github/workflows/wmc-interval-reference.yml'
   workflow_dispatch:
 
 permissions:

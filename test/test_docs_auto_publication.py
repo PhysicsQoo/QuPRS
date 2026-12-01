@@ -59,13 +59,30 @@ class StableDocumentationAutomationTests(unittest.TestCase):
         self.assertIn('group: quprs-docs-stable-release', src)
         self.assertIn("cancel-in-progress: false", src)
 
+    def test_explicit_replay_has_no_build_fallback(self):
+        src = self.source
+        self.assertIn("replay_artifact_id:", src)
+        self.assertIn("steps.replay.outputs.reviewed_docs_tree || steps.pages.outputs.reviewed_docs_tree", src)
+        for name in ("Resolve and admit immutable release source",
+                     "Generate Rustdoc from the same release SHA",
+                     "Stage versioned docs without publishing"):
+            self.assertIn("      - name: " + name + "\n        if: ${{ inputs.replay_artifact_id == '' }}", src)
+        self.assertIn("reviewed_docs_artifact.py replay", src)
+        self.assertIn("reviewed_docs_artifact.py unpack", src)
+        self.assertIn("--label docs", src)
+        self.assertIn("inputs.publish && inputs.replay_artifact_id == ''", src)
+
     def test_negative_mutations_are_rejected(self):
         source = self.source
         def safe(s):
             return (
                 "github.event.workflow_run.conclusion == 'success'" in s
                 and 'test "$tag_type" = tag' in s
-                and ".verification.verified" in s
+                and "--jq '.verification.verified' | grep -qx true" in s.split("\n  publish:\n", 1)[0]
+                and '--jq .verification.verified)" = true' in s.split("\n  publish:\n", 1)[1]
+                and 'test "$(sha256sum reviewed/docs.tar.gz | cut -d \' \' -f1)" = "$ARCHIVE_SHA256"' in s
+                and 'test "$(git -C pages rev-parse "$staged_tree:docs")" = "$REVIEWED_DOCS_TREE"' in s
+                and '--path docs)' in s
                 and 'test "$existing_sha" = "$tag_sha"' in s
                 and "needs: [admission, build]" in s
                 and "(github.event_name != 'workflow_dispatch' || inputs.publish == true)" in s
@@ -75,6 +92,10 @@ class StableDocumentationAutomationTests(unittest.TestCase):
             ("github.event.workflow_run.conclusion == 'success'", "true"),
             ('test "$tag_type" = tag', 'echo unverified-tag'),
             ('.verification.verified', '.message'),
+            ('--jq .verification.verified)', '--jq .message)'),
+            ('= "$ARCHIVE_SHA256"', '= "$SOURCE_SHA"'),
+            ('"$staged_tree:docs"', '"HEAD:docs"'),
+            ('--path docs)', '--path playground)'),
             ('test "$existing_sha" = "$tag_sha"', 'echo ignore-existing-source'),
             ("needs: [admission, build]", "needs: build"),
             ("(github.event_name != 'workflow_dispatch' || inputs.publish == true)", "true"),

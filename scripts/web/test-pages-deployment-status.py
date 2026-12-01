@@ -81,6 +81,54 @@ class PagesDeploymentTests(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0)
         self.assertIn("Invalid Pages Actions response", failed.stderr)
 
+    def wait_fixture(self, heads, payloads, trees, *, timeout=40, fallback_delay=0):
+        tick = [0]
+        requests = []
+        heads = iter(heads)
+        payloads = iter(payloads)
+        def sleep(seconds):
+            tick[0] += seconds
+        def latest():
+            return next(heads)
+        def get_runs():
+            return {"workflow_runs": next(payloads)}
+        def request():
+            requests.append(True)
+        def invoke():
+            return module.wait_for_deployment(
+                SHA, trees.__getitem__, latest, get_runs, request,
+                clock=lambda: tick[0], sleep=sleep,
+                timeout=timeout, fallback_delay=fallback_delay)
+        return invoke, requests
+
+    def test_wait_accepts_sibling_revision_only_with_same_tree(self):
+        invoke, requests = self.wait_fixture(
+            [OTHER, OTHER], [[run(sha=OTHER)]], {SHA: "tree", OTHER: "tree"})
+        self.assertEqual(invoke(), OTHER)
+        self.assertEqual(requests, [])
+
+    def test_wait_refuses_owned_tree_drift_even_after_success(self):
+        invoke, _ = self.wait_fixture(
+            [SHA, OTHER], [[run()]], {SHA: "tree", OTHER: "changed"})
+        with self.assertRaisesRegex(RuntimeError, "changed"):
+            invoke()
+
+    def test_wait_requests_at_most_one_fallback(self):
+        invoke, requests = self.wait_fixture(
+            [SHA, SHA, SHA, SHA], [[], [run(conclusion="cancelled")], [run()]],
+            {SHA: "tree"})
+        self.assertEqual(invoke(), SHA)
+        self.assertEqual(len(requests), 1)
+
+    def test_wait_rejects_failure_and_timeout(self):
+        invoke, _ = self.wait_fixture([SHA], [[run(conclusion="failure")]], {SHA: "tree"})
+        with self.assertRaisesRegex(RuntimeError, "failed"):
+            invoke()
+        invoke, requests = self.wait_fixture([SHA, SHA], [[], []], {SHA: "tree"}, timeout=20)
+        with self.assertRaisesRegex(RuntimeError, "deadline"):
+            invoke()
+        self.assertEqual(len(requests), 1)
+
     def test_dev_publisher_has_one_explicit_build_and_sha_readback(self):
         source = (ROOT / ".github/workflows/website-publish.yml").read_text()
         self.assertEqual(
@@ -120,9 +168,10 @@ class PagesDeploymentTests(unittest.TestCase):
     def test_publication_script_keeps_fail_closed_guards(self):
         source = (ROOT / "scripts/web/publish-stable-pages.sh").read_text()
         self.assertIn('wait_for_pages "$(git -C "$pages" rev-parse HEAD)"', source)
-        self.assertIn('python3 source/scripts/web/pages-deployment-status.py', source)
-        self.assertIn('fallback_after=$((SECONDS + 75))', source)
-        self.assertIn('fallback_requested=true', source)
+        self.assertIn('python3 "$deployment_policy" --sha "$1"', source)
+        self.assertIn('trap \'rollback "$?"\' EXIT', source)
+        self.assertNotIn("trap rollback ERR", source)
+        self.assertIn('shopt -s inherit_errexit', source)
         self.assertNotIn("build_url=", source)
         self.assertIn("rollback()", source)
         self.assertIn('test "$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_object" --jq .verification.verified)" = true', source)

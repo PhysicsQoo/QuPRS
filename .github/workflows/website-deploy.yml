@@ -47,6 +47,7 @@ on:
       - 'scripts/site/website-impact.py'
       - 'scripts/stage_rust_crate_candidate.py'
       - 'scripts/web/**'
+      - 'scripts/install_linux_deps.sh'
       - 'src/QuPRS/__init__.py'
       - 'src/QuPRS/interface/load_qiskit.py'
       - 'src/QuPRS/pathsum/__init__.py'
@@ -94,7 +95,7 @@ jobs:
         run: |
           set -euo pipefail
           python scripts/site/website-impact.py \
-            --base "$BASE_SHA" --head "$HEAD_SHA" \
+            --base "$BASE_SHA" --head "$HEAD_SHA" --dev-publication \
             --github-output "$GITHUB_OUTPUT"
       - name: Summarize exactly selected dev publication lanes
         env:

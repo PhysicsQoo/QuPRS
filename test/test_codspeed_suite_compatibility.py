@@ -40,7 +40,7 @@ def test_suite_catalog_has_minimum_three_successor_minor_versions():
     assert policy["earliest_legacy_retirement"] == "0.18.0"
     assert policy["successor_minor_releases_min"] >= 3
     assert policy["coexistence_days_min"] >= 90
-    legacy, proposed = catalog["suites"]
+    legacy, proposed = catalog["suites"][:2]
     assert (legacy["case_count"], legacy["shard_count"]) == (32, 5)
     assert legacy["identity_sha256"] == (
         "7eb82617bf092c81c6a6bde6e8cd05cec9bab71879f17b2bf315c9c420c7c8ed")
@@ -194,3 +194,69 @@ def test_legacy_source_sha_contract_is_still_reported_to_existing_callers():
         with pytest.raises(ValueError, match="wrong SHA"):
             reporter.load_provenance(Path(path), "simulation-shard",
                                      expected_sha=SHA)
+
+
+def test_solver_inclusive_scope_cannot_reuse_legacy():
+    from benchmarks.codspeed.solver_inclusive_scope import SUITE_ID, canonical_uri
+    suite = next(s for s in load_catalog()["suites"] if s["suite_id"] == SUITE_ID)
+    doc = dict(new_manifest(), suite_id=SUITE_ID, suite_version=1,
+               suite_spec_sha256=suite_spec_digest(suite),
+               measurement_scope=suite["measurement_scope"], simulation_track_subprocess=True)
+    assert normalize_manifest(doc)["simulation_track_subprocess"] is True
+    assert not measurement_comparability(old_manifest(), doc)[0]
+    with pytest.raises(ValueError):
+        normalize_manifest(dict(doc, simulation_track_subprocess=False))
+    assert canonical_uri("test/test_MQT.py::test_all_benchmarks_solver_inclusive_v1[case]") == "test/test_MQT.py::test_all_benchmarks[case]"
+    with pytest.raises(ValueError):
+        canonical_uri("test/test_MQT.py::test_all_benchmarks[case]")
+
+
+def test_ci_shard_cost_receipt_is_exact_and_not_cpu_measurement():
+    from benchmarks.codspeed.ci_shard_plan import SCHEMA, duration_us, validate_receipt
+    receipt = {"schema": SCHEMA, "cases": {"case": {"setup": 1, "call": 10, "teardown": 2}}}
+    assert validate_receipt(receipt, ["case"]) == {"case": 13}
+    assert duration_us(0.001) == 1000
+    for bad in (float("nan"), float("inf"), -1, True):
+        with pytest.raises(ValueError):
+            duration_us(bad)
+    for bad in ({}, {"schema": SCHEMA, "cases": {}},
+                {"schema": SCHEMA, "cases": {"case": {"call": 10}}},
+                {"schema": SCHEMA, "cases": {"case": {"setup": 1, "call": -1, "teardown": 2}}}):
+        with pytest.raises(ValueError):
+            validate_receipt(bad, ["case"])
+
+
+def test_ci_shard_plan_deterministic_preserves_44_identities():
+    from benchmarks.codspeed.ci_shard_plan import plan_shards
+    # Artificial skew is a planner unit test, not a measured speedup.
+    shards = {i: {f"case-{n:02d}": (100 if i == 0 else 1)
+                 for n in range(i, 44, 5)} for i in range(5)}
+    expected = {uri for entries in shards.values() for uri in entries}
+    report = plan_shards(shards, expected=expected)
+    assert report["status"] == "ADVISORY_ONLY"
+    assert report["case_count"] == 44
+    assert set(report["candidate_assignment"]) == expected
+    assert set(report["candidate_assignment"].values()) == set(range(5))
+    assert max(report["candidate_shard_cost_us"]) < max(report["baseline_shard_cost_us"])
+    assert report == plan_shards(dict(reversed(list(shards.items()))), expected=expected)
+    with pytest.raises(ValueError):
+        plan_shards({**shards, 1: {**shards[1], "case-00": 1}}, expected=expected)
+    with pytest.raises(ValueError):
+        plan_shards(shards, expected=expected - {"case-00"})
+
+
+def test_pinned_cost_partition_is_full_and_matches_reviewed_assignment():
+    from benchmarks.codspeed.ci_shard_plan import load_assignment, select_shard
+    selected = load_assignment()
+    assert len(selected) == 44
+    assert set(selected.values()) == set(range(5))
+    subsets = [select_shard(list(selected), i) for i in range(5)]
+    assert set.union(*subsets) == set(selected)
+    assert sum(map(len, subsets)) == 44
+    assert len(subsets[1]) == 1
+    with pytest.raises(ValueError):
+        select_shard(list(selected)[:-1], 0)
+    with pytest.raises(ValueError):
+        select_shard(list(selected) + [next(iter(selected))], 0)
+    with pytest.raises(ValueError):
+        select_shard(list(selected), 5)

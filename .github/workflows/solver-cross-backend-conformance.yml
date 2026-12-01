@@ -19,22 +19,6 @@ on:
       - '.github/workflows/solver-cross-backend-conformance.yml'
       - '.github/scripts/ci-impact-reuse.cjs'
       - '.github/scripts/test-ci-impact-reuse.cjs'
-  push:
-    branches:
-      - test/solver-cross-backend-conformance-20261024
-    paths:
-      - 'scripts/run_solver_cross_backend.py'
-      - 'scripts/run_python_source_conformance.py'
-      - 'scripts/run_source_interval_bridge.py'
-      - '.diagnostics/wmc_interval_reference/**'
-      - 'rust/quprs/examples/solver_conformance.rs'
-      - '.github/workflows/solver-cross-backend-conformance.yml'
-      - '.github/scripts/ci-impact-reuse.cjs'
-      - '.github/scripts/test-ci-impact-reuse.cjs'
-      - 'rust/quprs/src/wmc.rs'
-      - 'rust/quprs/src/solver_adapter.rs'
-      - 'rust/quprs/src/solver_result.rs'
-      - 'src/QuPRS/utils/solver_adapter.py'
   workflow_dispatch:
 
 permissions:

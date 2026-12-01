@@ -11,12 +11,39 @@ from pathlib import Path
 import pytest
 
 _EXECUTED = []
+_VERIFICATION = {}
+_CI_PHASES = {}
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_collection_modifyitems(session, config, items):
+    shard = os.environ.get("QUPRS_CODSPEED_COST_SHARD")
+    if shard is None:
+        return
+    if not config.getoption("--codspeed", default=False):
+        raise pytest.UsageError("Cost-aware partition requires CodSpeed")
+    from benchmarks.codspeed.ci_shard_plan import select_shard
+    selected = select_shard([item.nodeid for item in items], int(shard))
+    deselected = [item for item in items if item.nodeid not in selected]
+    items[:] = [item for item in items if item.nodeid in selected]
+    config.hook.pytest_deselected(items=deselected)
 
 
 @pytest.hookimpl
 def pytest_runtest_logreport(report):
+    if os.environ.get("QUPRS_CODSPEED_CI_ELAPSED") == "1" and report.passed:
+        from benchmarks.codspeed.ci_shard_plan import duration_us
+        phases = _CI_PHASES.setdefault(report.nodeid, {})
+        if report.when in phases:
+            raise RuntimeError("Duplicate CI elapsed phase")
+        phases[report.when] = duration_us(report.duration)
     if report.when == "call" and report.passed:
         _EXECUTED.append(report.nodeid)
+        props = dict(report.user_properties)
+        if "quprs_solver_invoked" in props:
+            _VERIFICATION[report.nodeid] = {key: props[key] for key in (
+                "quprs_solver_invoked", "quprs_requested_solver", "quprs_verdict")}
+
 
 
 @pytest.hookimpl(trylast=True)
@@ -40,6 +67,14 @@ def pytest_sessionfinish(session, exitstatus):
             for uri in _EXECUTED
         ]
         result["evidence_kind"] = "identity_only_no_local_cpu_metrics"
+    if os.environ.get("QUPRS_SOLVER_INCLUSIVE_SIMULATION") == "1":
+        result["quprs_verification"] = _VERIFICATION
+    if os.environ.get("QUPRS_CODSPEED_CI_ELAPSED") == "1":
+        from benchmarks.codspeed.ci_shard_plan import SCHEMA, validate_receipt
+        receipt = {"schema": SCHEMA, "cases": _CI_PHASES}
+        if exitstatus == 0:
+            validate_receipt(receipt, _EXECUTED)
+        result["quprs_ci_elapsed"] = receipt
     path = Path(destination)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n",

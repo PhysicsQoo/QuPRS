@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 
 CASES = {"t1_neq": "not_equivalent", "hh1_eq": "equivalent",
-         "vqe4": "positive", "grover4": "positive"}
+         "vqe4": "positive", "grover2": "equivalent"}
 SOLVERS = ("gpmc", "ganak", "rawmocs")
 CONTROLS = ["hh1_eq", "t1_neq"]
 PAIRS = {(case, solver) for case in CASES for solver in SOLVERS
@@ -59,7 +59,8 @@ def audit(folder, sha):
     native = json.loads(one(folder / "quprs-sha-rawmocs-cpu-rust", "**/evidence.json").read_text())
     assert native["sha"] == sha and native["status"] == "NATIVE_SIMULATION_OUTPUT_PARITY_PASS"
     assert native["simulation_track_subprocess"] is True
-    assert native["ganak_timed_controls"] == CONTROLS and native["completed_output_count"] == 16
+    assert native["ganak_timed_controls"] == CONTROLS and native["completed_output_count"] == 18
+    assert native["fairness_api_extra_cases"] == ["grover2"]
     assert native["ganak_e2e_measurement"] == "UNTIMED_SEMANTIC_ONLY"
     for case in CASES:
         for solver in (s for s in SOLVERS if (case, s) in PAIRS):
@@ -76,8 +77,11 @@ def audit(folder, sha):
             assert n["ganak_e2e_scope"] == "TIMED_CONTROL_PILOT"
             assert n["ganak_resolution"] == "PASS"
             assert all(n["verdicts"][s] == CASES[case] for s in SOLVERS)
-        else:
+        elif case == "vqe4":
             assert native["cases"][case]["ganak_e2e_scope"] == "UNTIMED_SEMANTIC_ONLY"
+        else:
+            assert "ganak" not in native["cases"][case]["verdicts"]
+            assert "ganak_e2e_scope" not in native["cases"][case]
     return {"sha": sha, "status": "BOUNDED_FAIRNESS_PILOT_EVIDENCE_COMPLETE",
             "api_case_count": len(python) + len(rust),
             "native_ganak_timed_controls": CONTROLS,

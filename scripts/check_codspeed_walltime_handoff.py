@@ -119,7 +119,14 @@ def audit(sha, artifacts, walltime_base_sha="", output=None, summary=None):
     assert native["sha"] == sha and native["status"] == "NATIVE_SIMULATION_OUTPUT_PARITY_PASS"
     controls = native.get("ganak_timed_controls", [])
     assert controls in ([], ["hh1_eq", "t1_neq"])
-    assert native["completed_output_count"] in {14 + len(controls), 22 + len(controls)}
+    extra = native.get("fairness_api_extra_cases", [])
+    assert extra in ([], ["grover2"])
+    if extra:
+        assert controls == ["hh1_eq", "t1_neq"]
+        assert native["cases"]["grover2"]["method"] == "wmc_only"
+        assert native["cases"]["grover2"]["verdicts"] == {"gpmc": "equivalent", "rawmocs": "equivalent"}
+    extra_count = 2 * len(extra)
+    assert native["completed_output_count"] in {14 + len(controls) + extra_count, 22 + len(controls) + extra_count}
     for case in controls:
         row = native["cases"][case]
         assert row["ganak_e2e_scope"] == "TIMED_CONTROL_PILOT"

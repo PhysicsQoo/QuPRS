@@ -26,13 +26,17 @@ PIN = json.loads((ROOT / "scripts/web/rawmocs-release.json").read_text())
 QASM = 'OPENQASM 2.0;\ninclude "qelib1.inc";\nqreg q[1];\n'
 ARMS = ("gpmc", "rawmocs")
 sys.path.insert(0, str(ROOT))
-from benchmarks.codspeed.case_registry import RAWMOCS_MATRIX_SHORT, RAWMOCS_MATRIX_LONG
+from benchmarks.codspeed.case_registry import (
+    RAWMOCS_MATRIX_SHORT, RAWMOCS_MATRIX_LONG, RAWMOCS_GROVER2_CASE, RAWMOCS_GROVER2_INPUTS,
+)
 from benchmarks.codspeed.printed_count_contract import compare_print_intervals
 
 CASES = RAWMOCS_MATRIX_SHORT + RAWMOCS_MATRIX_LONG if EXTENDED else RAWMOCS_MATRIX_SHORT
 # Start with the two historically admitted source/precision-limit cases.
 GANAK_CASES = {"vqe4", "grover4"}
 FAIRNESS = os.environ.get("QUPRS_CODSPEED_FAIRNESS_PILOT") == "1"
+if FAIRNESS:
+    CASES += (RAWMOCS_GROVER2_CASE,)
 GANAK_TIMED_CONTROLS = {"t1_neq", "hh1_eq"} if FAIRNESS else set()
 GANAK = Path(os.environ["QUPRS_GANAK_PATH"]).resolve()
 
@@ -56,8 +60,13 @@ def fixture(case):
     name, filename, _, reverse, _, _ = case
     if filename is None:
         left, right = OUT / f"{name}-lhs.qasm", OUT / f"{name}-rhs.qasm"
-        left.write_text(QASM + ("t q[0];\n" if name == "t1_neq" else "h q[0];\nh q[0];\n"))
-        right.write_text(QASM)
+        if name == "grover2":
+            lhs, rhs = RAWMOCS_GROVER2_INPUTS
+            left.write_text(lhs)
+            right.write_text(rhs)
+        else:
+            left.write_text(QASM + ("t q[0];\n" if name == "t1_neq" else "h q[0];\nh q[0];\n"))
+            right.write_text(QASM)
     else:
         root = ROOT / "benchmarks/MQTBench"
         left, right = root / filename, root / "h,ry,rz,cx" / filename
@@ -141,6 +150,7 @@ def prepare():
               "ganak_printed_count_contract":"componentwise_print_interval_overlap_v1",
               "ganak_e2e_measurement":"UNTIMED_SEMANTIC_ONLY",
               "ganak_timed_controls":sorted(GANAK_TIMED_CONTROLS),
+              "fairness_api_extra_cases":["grover2"] if FAIRNESS else [],
               "ganak_e2e_exclusion_reason":"instrumented_cold_verifier_timeout_46267918126",
               "requested_digits":30, "rawmocs_working_bits":100,
               "simulation_track_subprocess":True,
@@ -268,7 +278,8 @@ def audit():
             assert compare_print_intervals(row["gpmc_printed_count"],printed) == row["ganak_print_diagnostic"]
             count+=1
     assert report["ganak_timed_controls"] == sorted(GANAK_TIMED_CONTROLS)
-    assert count == (22 if EXTENDED else 14) + len(GANAK_TIMED_CONTROLS), count
+    assert report["fairness_api_extra_cases"] == (["grover2"] if FAIRNESS else [])
+    assert count == (22 if EXTENDED else 14) + len(GANAK_TIMED_CONTROLS) + (2 if FAIRNESS else 0), count
     report.update(status="NATIVE_SIMULATION_OUTPUT_PARITY_PASS",
                   completed_output_count=count,
                   codspeed_run_id=os.environ.get("CODSPEED_RUN_ID") or None)

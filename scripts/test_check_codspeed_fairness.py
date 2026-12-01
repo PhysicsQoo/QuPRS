@@ -70,7 +70,7 @@ class FairnessEvidenceTest(unittest.TestCase):
             verify_api(self.path,SHA,"python")
 
     def test_unrequested_ganak_hybrid_rejected(self):
-        row = dict(next(r for r in self.rows if r["case_id"]=="grover4" and r["solver"]=="gpmc"))
+        row = dict(next(r for r in self.rows if r["case_id"]=="grover2" and r["solver"]=="gpmc"))
         row["solver"] = "ganak"
         self.rows.append(row)
         self.write()

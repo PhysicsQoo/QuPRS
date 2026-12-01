@@ -33,8 +33,11 @@ QASM = 'OPENQASM 2.0;\ninclude "qelib1.inc";\nqreg q[1];\n'
 # Positive MQT cases are a first candidate for bounded recurring admission.
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-from benchmarks.codspeed.case_registry import RAWMOCS_MATRIX_SHORT as SHORT, RAWMOCS_MATRIX_LONG as LONG
-CASES = SHORT if FAIRNESS else (SHORT + LONG if EXTENDED else SHORT)
+from benchmarks.codspeed.case_registry import (
+    RAWMOCS_MATRIX_SHORT as SHORT, RAWMOCS_MATRIX_LONG as LONG,
+    RAWMOCS_MATRIX_FAIR, RAWMOCS_GROVER2_INPUTS,
+)
+CASES = RAWMOCS_MATRIX_FAIR if FAIRNESS else (SHORT + LONG if EXTENDED else SHORT)
 def arms(case):
     return FAIR_ARMS if FAIRNESS and case[0] in FAIR_CONTROLS else ARMS
 
@@ -45,6 +48,9 @@ def sha(data: bytes) -> str:
 
 def inputs(case):
     name, filename, _, reverse, _, _ = case
+    if name == "grover2":
+        left, right = RAWMOCS_GROVER2_INPUTS
+        return left, right, [sha(left.encode()), sha(right.encode())]
     if filename is None:
         left = QASM + ("t q[0];\n" if name == "t1_neq" else "h q[0];\nh q[0];\n")
         right = QASM

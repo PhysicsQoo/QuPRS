@@ -1,0 +1,41 @@
+name: Prepare pinned CodSpeed runner and instrument
+description: Verify upstream archive and install the selected official instrument before compilation
+inputs:
+  mode:
+    required: true
+    description: CodSpeed mode
+  prefetched:
+    required: false
+    default: 'false'
+    description: Restore the archive from this run's shared prefetch job
+runs:
+  using: composite
+  steps:
+    - name: Restore this-run verified CLI archive
+      if: inputs.prefetched == 'true'
+      uses: actions/download-artifact@v4
+      with:
+        name: quprs-codspeed-cli-5-8-0-linux-x64
+        path: ${{ runner.temp }}/quprs-codspeed-archive
+    - name: Restore exact-cohort official instrument cache
+      id: cohort
+      shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+      run: |
+        set -euo pipefail
+        echo "key=$(python3 scripts/bootstrap_codspeed.py cohort --mode "$MODE")" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7
+      with:
+        path: ~/.cache/codspeed-action
+        key: ${{ steps.cohort.outputs.key }}
+    - name: Verify pinned CLI and preflight official instrument
+      shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+      run: |
+        set -euo pipefail
+        python3 scripts/bootstrap_codspeed.py prepare --mode "$MODE" \
+          --cache "$RUNNER_TEMP/quprs-codspeed-archive" \
+          --bin-dir "$RUNNER_TEMP/quprs-codspeed-bin" \
+          --instruments "$HOME/.cache/codspeed-action"

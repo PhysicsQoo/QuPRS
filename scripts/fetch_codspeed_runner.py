@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+from http.client import IncompleteRead
 import json
 import os
 from pathlib import Path
@@ -91,7 +92,7 @@ def acquire(name, cache, *, pin=None, opener=None, sleep=time.sleep, nonce=time.
             if error.code not in RETRYABLE:
                 raise InfrastructureFailure(f"non-retryable HTTP {error.code}") from None
             reason = f"HTTP {error.code}"
-        except (URLError, TimeoutError, ConnectionError) as error:
+        except (URLError, TimeoutError, ConnectionError, IncompleteRead) as error:
             reason = type(error).__name__
         finally:
             if tmp is not None:

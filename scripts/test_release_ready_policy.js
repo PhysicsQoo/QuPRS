@@ -208,7 +208,7 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
       .filter(block => block.startsWith("      - uses: actions/upload-artifact@v4"));
     assert.equal(uploads.length, 3, "Exactly three admitted artifact handoffs");
     for (const name of ["pypi-release-admitted", "release-native-${{ github.sha }}", "release-source-admitted"]) {
-      const blocks = uploads.filter(block => block.includes("          name: " + name + "\n"));
+      const blocks = uploads.filter(block => block.includes("          name: " + name + "-attempt-${{ github.run_attempt }}\n"));
       assert.equal(blocks.length, 1, "Missing or duplicate admitted artifact " + name);
       assert.match(blocks[0], /^          retention-days: 90$/m, "Retention must independently cover " + name);
       assert.match(blocks[0], /^          if-no-files-found: error$/m);
@@ -289,12 +289,17 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.match(rust, /scripts\/reconcile_crate\.py verify/);
     assert.match(rust, /steps\.crate_plan\.outputs\.publish_required == 'true'/);
     assert.match(release, /overwrite_files: false/);
-    assert.match(release, /release-source-admitted/);
+    for (const [block, partition] of [[python,"python"],[rust,"native"],[release,"python"],[release,"native"],[release,"source"]]) {
+      assert.ok(block.includes("artifact-ids: ${{ needs.rust_preflight.outputs."+partition+"_artifact_id }}"),"Missing exact handoff ID: "+partition);
+      assert.ok(block.includes("scripts/prepare_admitted_release.py --verify-handoff "+partition+" "), "Missing seal handoff verification: "+partition);
+      assert.doesNotMatch(block, /pattern: pypi-release-\*/);
+    }
+    for (const partition of ["python","native","source"]) {
+      assert.ok(preflight.includes(partition+"_artifact_id: ${{ steps.admitted_"+partition+".outputs.artifact-id }}"));
+    }
     assert.match(release, /needs: \[verify_release_ref, rust_preflight, publish, publish_crates_io\]/,
       "GitHub Release must wait for successful publication to both registries");
     assert.match(release, /softprops\/action-gh-release@v2/);
-    assert.match(release, /pattern: pypi-release-\*/);
-    assert.match(release, /release-native-/);
     assert.match(release, /sha256sum -c SHA256SUMS/,
       "GitHub release must attach the checked immutable crate");
     assert.match(release, /cp "\$RUNNER_TEMP\/rust-dist\/\$crate" "\$RUNNER_TEMP\/release-assets\/\$crate"/);
@@ -320,7 +325,7 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
       /(  rust_preflight:[\s\S]*?github\.event_name == )'push'/,
       "$1'workflow_dispatch'")],
     ["shorten original Rust archive retention", x => x.replace(
-      /(name: release-native-\$\{\{ github\.sha \}\}[\s\S]*?retention-days: )90/, (_match, prefix) => prefix + "7")],
+      /(name: release-native-\$\{\{ github\.sha \}\}-attempt-\$\{\{ github\.run_attempt \}\}[\s\S]*?retention-days: )90/, (_match, prefix) => prefix + "7")],
     ["shorten admitted Python retention", x => x.replace(
       /(name: pypi-release-admitted[\s\S]*?retention-days: )90/, (_match, prefix) => prefix + "7")],
     ["shorten admitted source retention", x => x.replace(
@@ -352,6 +357,8 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     ["Rust waits for PyPI instead of publishing independently", x => x.replace(
       "needs: [verify_release_ref, rust_preflight]",
       "needs: [verify_release_ref, rust_preflight, publish]")],
+    ["Python downloads mutable artifact names", x => x.replace("artifact-ids: ${{ needs.rust_preflight.outputs.python_artifact_id }}", "pattern: pypi-release-*")],
+    ["Python skips seal handoff", x => x.replace("--verify-handoff python dist", "--unchecked python dist")],
     ["Rust registry plan bypassed", x => x.replace("scripts/reconcile_crate.py plan", "scripts/unchecked.py plan")],
     ["Rust registry verification bypassed", x => x.replace("scripts/reconcile_crate.py verify", "scripts/unchecked.py verify")],
     ["GitHub Release permits overwrite", x => x.replace("overwrite_files: false", "overwrite_files: true")],

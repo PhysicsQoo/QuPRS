@@ -87,6 +87,10 @@ jobs:
     permissions:
       contents: read
       actions: read
+    outputs:
+      python_artifact_id: ${{ steps.admitted_python.outputs.artifact-id }}
+      native_artifact_id: ${{ steps.admitted_native.outputs.artifact-id }}
+      source_artifact_id: ${{ steps.admitted_source.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -102,20 +106,23 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/prepare_admitted_release.py "$RUNNER_TEMP/admitted"
       - uses: actions/upload-artifact@v4
+        id: admitted_python
         with:
-          name: pypi-release-admitted
+          name: pypi-release-admitted-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/admitted/python/
           if-no-files-found: error
           retention-days: 90
       - uses: actions/upload-artifact@v4
+        id: admitted_native
         with:
-          name: release-native-${{ github.sha }}
+          name: release-native-${{ github.sha }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/admitted/native/
           if-no-files-found: error
           retention-days: 90
       - uses: actions/upload-artifact@v4
+        id: admitted_source
         with:
-          name: release-source-admitted
+          name: release-source-admitted-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/admitted/source/
           if-no-files-found: error
           retention-days: 90
@@ -131,6 +138,7 @@ jobs:
     permissions:
       id-token: write
       contents: read
+      actions: read
     steps:
       - name: Check out immutable source for PyPI artifact reconciliation
         uses: actions/checkout@v4
@@ -140,9 +148,14 @@ jobs:
       - name: Download verified Python distributions
         uses: actions/download-artifact@v4
         with:
-          pattern: pypi-release-*
+          artifact-ids: ${{ needs.rust_preflight.outputs.python_artifact_id }}
           path: dist
           merge-multiple: true
+
+      - name: Verify sealed Python handoff
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/prepare_admitted_release.py --verify-handoff python dist
 
       - name: Verify distribution inventory
         shell: bash
@@ -230,6 +243,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
+      actions: read
     steps:
       - name: Checkout immutable release ref
         uses: actions/checkout@v4
@@ -263,8 +277,14 @@ jobs:
       - name: Download exact admitted crate and toolchain
         uses: actions/download-artifact@v4
         with:
-          name: release-native-${{ github.sha }}
+          artifact-ids: ${{ needs.rust_preflight.outputs.native_artifact_id }}
+          merge-multiple: true
           path: ${{ runner.temp }}/quprs-native-assets
+
+      - name: Verify sealed Rust handoff
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/prepare_admitted_release.py --verify-handoff native "$RUNNER_TEMP/quprs-native-assets"
 
       - name: Reconcile exact crate before any registry upload
         id: crate_plan
@@ -336,25 +356,40 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Download verified Python release distributions
         uses: actions/download-artifact@v4
         with:
-          pattern: pypi-release-*
+          artifact-ids: ${{ needs.rust_preflight.outputs.python_artifact_id }}
           path: ${{ runner.temp }}/python-dist
           merge-multiple: true
 
       - name: Download verified native Rust archive
         uses: actions/download-artifact@v4
         with:
-          name: release-native-${{ github.sha }}
+          artifact-ids: ${{ needs.rust_preflight.outputs.native_artifact_id }}
+          merge-multiple: true
           path: ${{ runner.temp }}/rust-dist
 
       - name: Download admitted corresponding source
         uses: actions/download-artifact@v4
         with:
-          name: release-source-admitted
+          artifact-ids: ${{ needs.rust_preflight.outputs.source_artifact_id }}
+          merge-multiple: true
           path: ${{ runner.temp }}/source-dist
+
+      - name: Verify all sealed release handoffs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 scripts/prepare_admitted_release.py --verify-handoff python "$RUNNER_TEMP/python-dist"
+          python3 scripts/prepare_admitted_release.py --verify-handoff native "$RUNNER_TEMP/rust-dist"
+          python3 scripts/prepare_admitted_release.py --verify-handoff source "$RUNNER_TEMP/source-dist"
 
       - name: Verify staged release archives and prepare attachments
         id: prepare

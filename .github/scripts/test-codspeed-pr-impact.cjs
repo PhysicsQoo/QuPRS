@@ -299,3 +299,22 @@ assert.equal((candidateJob.match(/uses: \.\/\.github\/actions\/run-codspeed/g)||
 assert.match(candidateJob,/for backend in python rust/);
 assert.match(candidateJob,/audit_codspeed_curated_e2e\.py/);
 assert.match(candidateJob,/steps\.candidate_measurement\.outputs\.run-id/);
+
+// Current recurring evidence has no mandatory WallTime lane. All selected
+// manual jobs must wait for successful shared admission.
+const reuseInventory = JSON.parse(workflow.match(/requiredJobs: (\[[^\n]+\])/)[1]);
+assert.ok(reuseInventory.some(x=>x.name==='Same SHA RaWMoCS / GPMC CPU (rust)'));
+assert.ok(!reuseInventory.some(x=>x.name==='Paired Solver-inclusive CodSpeed WallTime'));
+assert.match(workflow,/Require explicit base for cross-method comparison/);
+for (const job of ['native-memory','cross-method','python-core']) {
+  const section = workflow.split('  '+job+':\n')[1].split(/\n  [a-z-]+:\n/)[0];
+  assert.match(section,/needs: \[ci-impact\]/);
+}
+const fairnessSource=dedented.match(/const fairnessPaths = new Set\(\[([\s\S]*?)\]\);/)[1];
+for (const path of ['benchmarks/codspeed/reference_outcomes.py',
+  'benchmarks/codspeed/native_measurement_scope.py',
+  'rust/quprs/examples/codspeed_solver_native.rs',
+  'scripts/check_codspeed_walltime_handoff.py',
+  '.github/scripts/codspeed-artifact-selection.cjs','.github/workflows/codspeed.yml'])
+  assert.ok(fairnessSource.includes("'"+path+"'"),'must trigger fairness: '+path);
+assert.match(candidateJob,/name: quprs-codspeed-v3-candidate-pilot-run-\$\{\{ github.run_id \}\}-attempt-\$\{\{ github.run_attempt \}\}/);

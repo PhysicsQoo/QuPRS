@@ -112,6 +112,9 @@ jobs:
       - name: Require explicit pilot-only for curated candidate selection
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.pilot_group == 'curated_e2e' && !inputs.pilot_only }}
         run: exit 1
+      - name: Require explicit base for cross-method comparison
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.include_cross_method && inputs.base_sha == '' }}
+        run: exit 1
       - name: Reject conflicting pilot-only selections
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.pilot_only && (inputs.include_solver_cpu || inputs.include_rust_memory || inputs.include_cross_method || inputs.include_python_core || inputs.base_sha != '') }}
         run: exit 1
@@ -151,7 +154,20 @@ jobs:
                 pull_number: pull.number, per_page: 100
               });
               if (files.length !== pull.changed_files) throw new Error('Incomplete PR changed-files listing');
-              const fairnessPaths = new Set(['benchmarks/codspeed/test_rawmocs_matrix.py', 'benchmarks/codspeed/native_solver_matrix.py', 'scripts/check_codspeed_fairness.py', 'scripts/test_check_codspeed_fairness.py']);
+              const fairnessPaths = new Set([
+                'benchmarks/codspeed/test_rawmocs_matrix.py',
+                'benchmarks/codspeed/native_solver_matrix.py',
+                'benchmarks/codspeed/reference_outcomes.py',
+                'benchmarks/codspeed/native_measurement_scope.py',
+                'rust/quprs/examples/codspeed_solver_native.rs',
+                'scripts/check_codspeed_fairness.py',
+                'scripts/check_codspeed_walltime_handoff.py',
+                'scripts/test_check_codspeed_fairness.py',
+                'scripts/test_codspeed_reference_outcomes.py',
+                'scripts/test_codspeed_native_measurement_scope.py',
+                '.github/scripts/codspeed-artifact-selection.cjs',
+                '.github/workflows/codspeed.yml'
+              ]);
               if (files.some(f => fairnessPaths.has(f.filename) || fairnessPaths.has(f.previous_filename))) {
                 core.setOutput('run_fairness', 'true');
                 core.setOutput('run_source', 'true');
@@ -215,7 +231,7 @@ jobs:
             await resolve({
               github, context, core,
               workflowFile: 'codspeed.yml',
-              requiredJobs: [{"prefix":"Run benchmarks (3.12, ","count":5},{"name":"Same SHA native Rust CPU","count":1},{"name":"Paired Solver-inclusive CodSpeed WallTime","count":1},{"name":"Per-SHA CodSpeed cross-instrument evidence","count":1}]
+              requiredJobs: [{"prefix":"Run benchmarks (3.12, ","count":5},{"name":"Same SHA native Rust CPU","count":1},{"name":"Same SHA RaWMoCS / GPMC CPU (rust)","count":1},{"name":"Per-SHA CodSpeed cross-instrument evidence","count":1}]
             });
 
   ganak-prefetch:
@@ -659,6 +675,7 @@ jobs:
 
   native-memory:
     name: Same SHA native Rust Memory (manual)
+    needs: [ci-impact]
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.include_rust_memory && !inputs.pilot_only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -1018,6 +1035,7 @@ jobs:
 
   cross-method:
     name: Same SHA expanded cross-method ${{ matrix.mode }} (manual)
+    needs: [ci-impact]
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.include_cross_method && inputs.base_sha != '' && !inputs.pilot_only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -1227,7 +1245,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: env.QUPRS_CURATED_PILOT != 'true'
         with:
-          name: quprs-codspeed-v3-candidate-pilot
+          name: quprs-codspeed-v3-candidate-pilot-run-${{ github.run_id }}-attempt-${{ github.run_attempt }}
           path: |
             ${{ env.QUPRS_CODSPEED_EXPORT }}
             ${{ runner.temp }}/candidate-pilot-science.jsonl
@@ -1237,6 +1255,7 @@ jobs:
 
   python-core:
     name: SAME-SHA Python native-code CPU (opt-in)
+    needs: [ci-impact]
     if: ${{ (github.event_name == 'workflow_dispatch' && inputs.include_python_core && !inputs.pilot_only) || (github.event_name == 'pull_request' && github.event.action == 'edited' && contains(github.event.pull_request.body, '<!-- quprs-codspeed-v3-python-core -->')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30

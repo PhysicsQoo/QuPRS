@@ -58,7 +58,7 @@ def candidate_source_hashes(suite: dict, root: Path) -> dict:
                 if not path.is_relative_to(root / "benchmarks") or not path.is_file():
                     raise SuiteCompatibilityError("Missing or escaped source fixture")
                 data = path.read_bytes()
-                blob = hashlib.sha1(f"blob {len(data)}\\0".encode() + data).hexdigest()
+                blob = hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest()
                 if blob != pin:
                     raise SuiteCompatibilityError(f"Source fixture identity mismatch: {case_id}")
                 hashes.append(hashlib.sha256(data).hexdigest())

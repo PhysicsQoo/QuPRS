@@ -1,6 +1,10 @@
 name: Opt-in Native Solver Lifecycle and Fixed-host Evidence
 
 on:
+  push:
+    branches: [experiment/v0181-pretag-replay]
+    paths:
+      - '.github/workflows/fixed-host-solver-validation.yml'
   workflow_dispatch:
     inputs:
       mode:
@@ -16,12 +20,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: native-solver-research-validation
+  group: release-v0181-pretag-replay
   cancel-in-progress: false
 
 jobs:
   native-lifecycle:
-    if: inputs.mode == 'hosted'
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'hosted'
     name: Hosted / Native Solver Lifecycle (non-performance)
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -195,3 +199,56 @@ jobs:
           path: fixed-host-evidence/
           retention-days: 90
           if-no-files-found: error
+
+  pretag-replay:
+    if: github.event_name == 'push' && github.ref_name == 'experiment/v0181-pretag-replay'
+    name: Replay actual admitted artifacts against reviewed main merge tree (read-only)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '59d5c83bcb8822c49f6bc00d2d13cc46bc411422'
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Replay exact approved publisher before signed tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '59d5c83bcb8822c49f6bc00d2d13cc46bc411422'
+          test "$(git rev-parse 'HEAD^{tree}')" = 'ecb09b7a5ebacfc74aa9f4578980a4e7d042928a'
+          PYTHONPATH=scripts python - <<'PY'
+          import hashlib,json,os,tempfile
+          from pathlib import Path
+          from prepare_admitted_release import approval,REQUEST_PATH,read_request,check_source_scope,collect_inputs,successful_run,archive,source_delivery,require,sha
+          from release_delivery import stage_delivery
+          a=approval(REQUEST_PATH)
+          require(sha(REQUEST_PATH.read_bytes())=='646c378f0abef2abd3ecfb81031d5fbae6d046bfb3a0071f4272da81f07aad96','approved request drift')
+          with tempfile.TemporaryDirectory() as tmp:
+              root=Path(tmp);out=root/'admitted'
+              r=read_request(a,root)
+              check_source_scope(a,r,'59d5c83bcb8822c49f6bc00d2d13cc46bc411422')
+              collect_inputs(a,r,out,root)
+              successful_run(a['delivery']['run_id'])
+              with archive(a['delivery'],root,'final-delivery') as z:
+                  d=stage_delivery(a,r,z,out)
+              source_delivery(a['source_delivery_url'],r['source_archive']['sha256'])
+              source_delivery(a['source_guide_url'],a['delivery']['guide_sha256'])
+              require(sha((out/'source'/'release-request.json').read_bytes())==a['request']['sha256'],'serialized release request digest')
+              receipt={'status':'PRETAG_EXACT_ARTIFACT_REPLAY_PASS','source_revision':'59d5c83bcb8822c49f6bc00d2d13cc46bc411422','publisher_tree':'ecb09b7a5ebacfc74aa9f4578980a4e7d042928a','engineering_tree':r['engineering_tree'],'approved_request_sha256':sha(REQUEST_PATH.read_bytes()),'files':{p.relative_to(out).as_posix():sha(p.read_bytes()) for p in sorted(out.rglob('*')) if p.is_file()},'publication_performed':False,'signed_tag_gate':'NOT_RUN','main_gate':'SEPARATE'}
+              dst=Path(os.environ['RUNNER_TEMP'])/'pretag-replay';dst.mkdir();(dst/'receipt.json').write_text(json.dumps(receipt,sort_keys=True,indent=2)+'\n')
+              print(receipt['status'],json.dumps(receipt,sort_keys=True),flush=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quprs-v0181-pretag-replay-receipt
+          path: ${{ runner.temp }}/pretag-replay/
+          if-no-files-found: error
+          retention-days: 90

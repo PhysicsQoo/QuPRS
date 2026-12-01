@@ -1,7 +1,8 @@
 """Production solver-inclusive Simulation, additive stable case IDs.
 
 The same fixture/strategy/method/backend is used for every solver arm.
-The fairness pilot keeps precision-limited Ganak verdicts distinct from EQ.
+The bounded reference pilot records Timeout/unknown as non-comparable.
+The raw CodSpeed export may contain failed-work cost; it is not a solver speed result.
 GPMC subprocess tracking is mandatory; RaWMoCS runs through its actual API.
 This is end-to-end verifier CPU, not an isolated same-CNF solver speedup.
 """
@@ -9,7 +10,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import os
 from pathlib import Path
 import sys
@@ -26,7 +26,6 @@ BACKEND = {"rust-api": "rust", "python-fair": "python"}.get(COHORT, COHORT)
 EXTENDED = os.environ.get("QUPRS_RAWMOCS_MATRIX_EXTENDED") == "1"
 ARMS = ("gpmc", "rawmocs")
 FAIRNESS = os.environ.get("QUPRS_CODSPEED_FAIRNESS_PILOT") == "1"
-GANAK_CONTROLS = frozenset({"t1_neq", "hh1_eq"})
 QASM = 'OPENQASM 2.0;\ninclude "qelib1.inc";\nqreg q[1];\n'
 
 # The small WMC-only controls are already covered by the production API gate.
@@ -34,6 +33,7 @@ QASM = 'OPENQASM 2.0;\ninclude "qelib1.inc";\nqreg q[1];\n'
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from benchmarks.codspeed.case_registry import RAWMOCS_MATRIX_SHORT as SHORT, RAWMOCS_MATRIX_LONG as LONG
+from benchmarks.codspeed.reference_outcomes import GANAK_CONTROLS, classify, validate_row
 CASES = SHORT if FAIRNESS else (SHORT + LONG if EXTENDED else SHORT)
 
 
@@ -63,7 +63,7 @@ def evidence_path():
 
 
 @pytest.mark.parametrize("case,solver", [
-    pytest.param(case, solver, id=f"{case[0]}-{solver}-{BACKEND}" + ("-fair-v2" if FAIRNESS else ""))
+    pytest.param(case, solver, id=f"{case[0]}-{solver}-{BACKEND}" + ("-fair-v3" if FAIRNESS else ""))
     for case in CASES for solver in arms_for(case)
 ])
 def test_rawmocs_solver_inclusive_matrix(codspeed_benchmark, case, solver):
@@ -82,15 +82,10 @@ def test_rawmocs_solver_inclusive_matrix(codspeed_benchmark, case, solver):
     )
     verdict = str(result.equivalent)
     assert result.tool_name == solver and result.wmc_solver_invoked, (name, solver, verdict)
-    precision_limited = (
-        FAIRNESS and solver == "ganak" and expected == "positive"
-        and verdict == "not_equivalent"
-        and getattr(result, "wmc_printed_verdict", None) == "unknown"
-        and result.wmc_precision_reason == "ganak_point_estimate_resolution_limited"
-        and (distance := getattr(result, "wmc_print_resolution_distance", None)) is not None
-        and math.isfinite(distance) and distance > 1e-8
+    classification, comparable = classify(
+        name, solver, expected, verdict, result.wmc_solver_invoked,
+        reference_scope=FAIRNESS,
     )
-    assert precision_limited or verdict in ({"equivalent", "equivalent*"} if expected == "positive" else {expected})
     row = {
         "case_id": name, "solver": solver, "backend": BACKEND,
         "method": method, "strategy": strategy, "reverse": reverse,
@@ -101,7 +96,8 @@ def test_rawmocs_solver_inclusive_matrix(codspeed_benchmark, case, solver):
         "requested_phase_tolerance": 1e-8,
         "precision_reason": str(result.wmc_precision_reason),
         "scope": "solver_inclusive_end_to_end_simulation",
-        "classification": "EXTERNAL_GANAK_PRINT_LIMITATION" if precision_limited else "EXPECTED_VERDICT",
+        "classification": classification,
+        "performance_comparable": comparable,
         "fairness_pilot": FAIRNESS,
         "printed_verdict": getattr(result, "wmc_printed_verdict", None),
         "print_resolution_distance": getattr(result, "wmc_print_resolution_distance", None),
@@ -128,16 +124,11 @@ def audit():
                         "timeout_seconds", "fairness_pilot"):
                 assert g[key] == r[key], (case[0], key, g[key], r[key])
             assert r["solver_invoked"] and r["backend"] == BACKEND
-            if r["classification"] == "EXTERNAL_GANAK_PRINT_LIMITATION":
-                assert FAIRNESS and solver == "ganak" and case[-1] == "positive"
-                assert r["verdict"] == "not_equivalent"
-                assert r["precision_reason"] == "ganak_point_estimate_resolution_limited"
-                assert r["printed_verdict"] == "unknown"
-                d = r["print_resolution_distance"]
-                assert d is not None and math.isfinite(d) and d > r["requested_distance_tolerance"]
-            else:
-                assert r["classification"] == "EXPECTED_VERDICT"
+            comparable = validate_row(r, case[-1], reference_scope=FAIRNESS)
+            if comparable:
                 assert g["verdict"] == r["verdict"], (case[0], solver, g["verdict"], r["verdict"])
+            else:
+                print("REFERENCE_CENSORED", BACKEND, case[0], r["classification"])
     print(f"RAWMOCS_MATRIX_PAIRED_PASS {BACKEND} {len(rows)}")
 
 

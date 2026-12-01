@@ -4,8 +4,12 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import math
 from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from benchmarks.codspeed.reference_outcomes import validate_row
 
 CASES = {"t1_neq": "not_equivalent", "hh1_eq": "equivalent",
          "vqe4": "positive", "grover4": "positive"}
@@ -32,7 +36,7 @@ def verify_api(folder, sha, backend):
     assert manifest["measurement_sha256"] == hashlib.sha256(raw.read_bytes()).hexdigest()
     measurements = json.loads(raw.read_text())["benchmarks"]
     prefix = "benchmarks/codspeed/test_rawmocs_matrix.py::test_rawmocs_solver_inclusive_matrix"
-    expected_uris = {f"{prefix}[{c}-{s}-{backend}-fair-v2]" for c in CASES for s in solvers_for(c)}
+    expected_uris = {f"{prefix}[{c}-{s}-{backend}-fair-v3]" for c in CASES for s in solvers_for(c)}
     assert len(measurements) == len(expected_uris)
     assert {r["uri"] for r in measurements} == expected_uris
     rows = [json.loads(x) for x in one(folder, "**/rawmocs-matrix.jsonl").read_text().splitlines()]
@@ -51,15 +55,7 @@ def verify_api(folder, sha, backend):
             assert row[key] == index[(case, "gpmc")][key]
         assert len(row["source_sha256"]) == 2 and all(
             len(h) == 64 and all(c in "0123456789abcdef" for c in h) for h in row["source_sha256"])
-        wanted = {"equivalent", "equivalent*"} if CASES[case] == "positive" else {CASES[case]}
-        if row["classification"] == "EXTERNAL_GANAK_PRINT_LIMITATION":
-            d = row["print_resolution_distance"]
-            assert solver == "ganak" and CASES[case] == "positive"
-            assert row["verdict"] == "not_equivalent" and row["printed_verdict"] == "unknown"
-            assert row["precision_reason"] == "ganak_point_estimate_resolution_limited"
-            assert isinstance(d, (int, float)) and math.isfinite(d) and d > 1e-8
-        else:
-            assert row["classification"] == "EXPECTED_VERDICT" and row["verdict"] in wanted
+        validate_row(row, CASES[case], reference_scope=True)
     return index, manifest
 
 
@@ -88,7 +84,18 @@ def audit(folder, sha):
             assert all(n["verdicts"][s] == CASES[case] for s in SOLVERS)
         else:
             assert native["cases"][case]["ganak_e2e_scope"] == "UNTIMED_SEMANTIC_ONLY"
+    # The raw export is retained, never treated as a comparable measurement
+    # for a censored reference. This receipt is the comparison allowlist.
+    api_rows = [row for index in (python, rust) for row in index.values()]
+    comparable = [dict(case_id=r["case_id"], solver=r["solver"], backend=r["backend"])
+                  for r in api_rows if r["performance_comparable"]]
+    censored = [dict(case_id=r["case_id"], solver=r["solver"], backend=r["backend"],
+                     verdict=r["verdict"], classification=r["classification"])
+                for r in api_rows if not r["performance_comparable"]]
     return {"sha": sha, "status": "BOUNDED_FAIRNESS_PILOT_EVIDENCE_COMPLETE",
+            "api_comparable": comparable, "api_censored_references": censored,
+            "api_comparable_count": len(comparable),
+            "api_censored_reference_count": len(censored),
             "api_case_count": len(python) + len(rust),
             "native_ganak_timed_controls": CONTROLS,
             "native_ganak_hybrid_e2e": "EXCLUDED_REFERENCE_SCOPE",

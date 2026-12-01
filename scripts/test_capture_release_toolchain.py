@@ -1,0 +1,62 @@
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+from capture_release_toolchain import bind, canonical, sha, write
+
+
+class CaptureTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.ctx = {'revision': 'a'*40, 'tree': 'b'*40}
+        self.row = dict(schema=1, status='PRODUCER_ENVIRONMENT_CAPTURED_ONLY', kind='sdist', **self.ctx,
+                        tools={n: {'version': 'v1'} for n in ('python', 'maturin', 'build')}, details={}, input_sha256={})
+        (self.root/'quprs-0.18.2.tar.gz').write_bytes(b'package')
+
+    def check(self, component='sdist'):
+        with patch('capture_release_toolchain.identity', return_value=self.ctx):
+            return bind(canonical(self.row), self.root, 'sdist', component, self.root)
+
+    def test_binding(self):
+        row = self.check()
+        self.assertEqual(row['binary_sha256'], {'quprs-0.18.2.tar.gz': sha(b'package')})
+        self.assertEqual(row['tools']['producer-environment'], sha(canonical(self.row)))
+
+    def test_checkout_mismatch(self):
+        self.row['tree'] = 'c'*40
+        with self.assertRaisesRegex(ValueError, 'checkout identity'): self.check()
+
+    def test_missing_tool(self):
+        del self.row['tools']['maturin']
+        with self.assertRaisesRegex(ValueError, 'tool inventory'): self.check()
+
+    def test_extra_package(self):
+        (self.root/'extra.tar.gz').write_bytes(b'extra')
+        with self.assertRaisesRegex(ValueError, 'package inventory'): self.check()
+
+    def test_wrong_component(self):
+        with self.assertRaisesRegex(ValueError, 'capture component'): self.check('wheel-ubuntu-latest')
+
+    def test_wheel_target_and_compilers(self):
+        self.row['kind']='wheel'
+        self.row['tools'].update({n: {'version':'v1'} for n in ('rustc','cargo','cc','ar','pkg-config','cmake','CMAKE_C_COMPILER','CMAKE_CXX_COMPILER')})
+        self.row['details']={'target':'x86_64-unknown-linux-gnu','gpmc_route':'local-pinned-source'}
+        self.row['input_sha256']={n:sha(n.encode()) for n in ('gpmc','ganak','gpmc-pin','ganak-pin')}
+        (self.root/'quprs-0.18.2.whl').write_bytes(b'wheel')
+        with patch('capture_release_toolchain.identity', return_value=self.ctx):
+            def check(component): return bind(canonical(self.row),self.root,'wheel',component,self.root)
+            self.assertEqual(check('wheel-ubuntu-latest')['binary_sha256'],{'quprs-0.18.2.whl':sha(b'wheel')})
+            with self.assertRaisesRegex(ValueError,'target mismatch'): check('wheel-macos-15')
+            del self.row['tools']['CMAKE_CXX_COMPILER']
+            with self.assertRaisesRegex(ValueError,'CMake tool inventory'): check('wheel-ubuntu-latest')
+
+    def test_exclusive_write(self):
+        path = self.root/'capture.json'; write(path, self.row)
+        self.assertEqual(json.loads(path.read_bytes()), self.row)
+        with self.assertRaises(FileExistsError): write(path, self.row)
+
+
+if __name__ == '__main__':
+    unittest.main()

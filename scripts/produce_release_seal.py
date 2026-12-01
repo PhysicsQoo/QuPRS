@@ -21,7 +21,9 @@ CHECKS = {'source-matrix', 'installed-matrix', 'native-chain', 'final-delivery',
           'toolchain', 'license', 'corresponding-source', 'relink', 'policy'}
 RECIPE = {'.github/workflows/release-ready-main.yml', '.github/workflows/release-artifact-ci.yml',
           '.github/workflows/platform-wheel-ci.yml', '.github/workflows/pytest.yml',
-          'pyproject.toml', 'uv.lock', 'rust/Cargo.lock', 'rust/Cargo.toml'}
+          'pyproject.toml', 'uv.lock', 'rust/Cargo.lock', 'rust/Cargo.toml',
+          'rust/quprs/build.rs', 'scripts/capture_release_toolchain.py', 'scripts/fetch_gpmc_wheel_source.sh',
+          'scripts/install_gpmc_release.py', 'src/QuPRS/utils/gpmc-release.txt', 'src/QuPRS/utils/ganak-release.txt'}
 
 
 def validate_review(request, pin):
@@ -48,6 +50,7 @@ def validate_review(request, pin):
     require({'sdist', 'native-source', 'registry-notices', 'corresponding-source', 'relink-witness'} <= set(closure['source']), 'source closure incomplete')
     require(RECIPE <= set(closure['recipe']), 'recipe closure incomplete')
     toolchain = {f'wheel-{os}' for os in PLATFORMS} | {f'source-{os}-{py}' for os in PLATFORMS for py in PYTHONS} | {'sdist', 'crate', 'browser', 'gpmc', 'ganak'}
+    toolchain |= {f'wheel-{os}-environment' for os in PLATFORMS} | {'sdist-environment'}
     require(toolchain <= set(closure['toolchain']), 'toolchain closure incomplete')
     checks = {'reviewed-policy', 'release-request', 'final-delivery', 'license-review', 'source-review', 'relink-review'}
     checks |= {f'junit-{os}-{py}' for os in PLATFORMS for py in PYTHONS}
@@ -86,6 +89,9 @@ def ready_bindings(policy, receipt):
     require(closure['source']['native-source'] == ref('quprs-native-rust-source-candidate', 'quprs-native-rust-source-candidate.tar.gz')
             and closure['source']['registry-notices'] == ref('quprs-registry-notice-payload', 'notices.zip')
             and closure['toolchain']['crate'] == ref('quprs-crate-admission', 'crate-admission.json'), 'native source/toolchain closure mismatch')
+    for component, logical in [('sdist', 'quprs-native-rust-source-candidate')] + [(f'wheel-{os}', f'quprs-wheel-linkage-{os}') for os in PLATFORMS]:
+        require(closure['toolchain'][component] == ref(logical, 'toolchain-receipt.json')
+                and closure['toolchain'][component+'-environment'] == ref(logical, 'toolchain-environment.json'), 'toolchain producer closure mismatch')
     for logical, name in [('all-builds-dist-sdist', 'sdist'), ('quprs-crate-admission', 'crate')]:
         suffix = '.tar.gz' if name == 'sdist' else '.crate'
         assets = [n for n in policy['assets'] if n.startswith('quprs-') and not n.startswith('quprs-v') and n.endswith(suffix)]
@@ -147,6 +153,7 @@ def produce(request, pin, folder, output):
         r = read_request(a, root, archive_reader=local_archive)
         require(r['revision'] == revision and r['engineering_tree'] == tree and r['producer_run'] == ready['run_id'], 'delivery request/ready identity')
         native = facts['native_chain']
+        require(native['source']['toolchain_capture'] and all(row['toolchain_capture'] for row in native['wheels'].values()), 'fresh build toolchain capture required')
         require({n: row['sha256'] for n,row in r['wheels'].items()} == {row['wheel']:row['sha256'] for row in native['wheels'].values()}
                 and a['crate']['sha256'] == native['crate']['sha256'], 'delivery does not use admitted native bytes')
         closure = p['components']['release']['closure']

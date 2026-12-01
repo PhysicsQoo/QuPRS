@@ -97,7 +97,8 @@ jobs:
             test_release_evidence test_release_collect test_release_acquire \
             test_release_seal test_release_candidate_policy test_release_package_receipt \
             test_release_package_matrix test_release_native_chain test_release_source_members \
-            test_reconcile_crate test_reconcile_github_release test_produce_release_seal
+            test_reconcile_crate test_reconcile_github_release test_produce_release_seal \
+            test_capture_release_toolchain
           echo QUPRS_RELEASE_EVIDENCE_CONTRACT_PASS
 
       - name: Check platform support statements against deployment policy
@@ -216,13 +217,17 @@ jobs:
           fetch-depth: 0
 
       - name: Install build tool
-        run: pip install build maturin
+        run: python -m pip install build 'maturin>=1.5,<2.0'
 
       - name: Clean up existing dist directory
         run: rm -rf dist/
 
-      - name: Build sdist with build module
-        run: python -m build --sdist
+      - name: Capture sdist backend and build in that same environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          python scripts/capture_release_toolchain.py snapshot --kind sdist --output "$RUNNER_TEMP/sdist-toolchain-environment.json"
+          python -m build --sdist --no-isolation
 
       - name: Seal and verify extracted sdist Cargo lock
         run: |
@@ -231,6 +236,14 @@ jobs:
 
       - name: Prepare shared native Rust source candidate (no compilation)
         run: python scripts/stage_native_wheel_source.py --dist-dir dist --out "$RUNNER_TEMP/quprs-native-source"
+
+      - name: Bind sdist toolchain to sealed source bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp "$RUNNER_TEMP/sdist-toolchain-environment.json" "$RUNNER_TEMP/quprs-native-source/toolchain-environment.json"
+          python scripts/capture_release_toolchain.py bind --kind sdist --component sdist --folder dist \
+            --snapshot "$RUNNER_TEMP/quprs-native-source/toolchain-environment.json" --output "$RUNNER_TEMP/quprs-native-source/toolchain-receipt.json"
 
       - name: Upload shared native Rust source candidate
         uses: actions/upload-artifact@v4

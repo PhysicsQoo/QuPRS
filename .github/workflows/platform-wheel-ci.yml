@@ -79,10 +79,15 @@ jobs:
           # system headers via pkg-config; CMake has its own scoped prefix.
           echo "CIBW_ENVIRONMENT_MACOS=MACOSX_DEPLOYMENT_TARGET=15.0 CFLAGS=\"\" CPPFLAGS=\"\" LDFLAGS=\"\" PKG_CONFIG_PATH=\"$GMP/lib/pkgconfig:$MPFR/lib/pkgconfig\" CMAKE_PREFIX_PATH=\"$GMP;$MPFR\" GMP_MPFR_SYS_CACHE=_" >> "$GITHUB_ENV"
 
+      - name: Prepare isolated toolchain capture directory
+        run: mkdir "$RUNNER_TEMP/quprs-toolchain-capture"
+
       - name: Build wheels
         uses: pypa/cibuildwheel@v3.3.1
         env:
           CIBW_ARCHS: ${{ inputs.arch }}
+          QUPRS_BUILD_CAPTURE_DIR: ${{ runner.temp }}/quprs-toolchain-capture
+          CIBW_ENVIRONMENT_PASS_LINUX: QUPRS_BUILD_CAPTURE_DIR
           # Release artifacts explicitly carry native RaWMoCS; routine source
           # builds and the standalone Rust crate retain opt-in features.
           CIBW_CONFIG_SETTINGS: 'build-args="--locked --features rawmocs-native"'
@@ -118,6 +123,14 @@ jobs:
           assert len(wheels) == 1 and "-cp311-abi3-" in wheels[0].name, wheels
           print("QUPRS_SINGLE_ABI3_WHEEL_PASS", wheels[0].name)
           PY
+
+      - name: Bind in-build toolchain capture to repaired wheel bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp "$RUNNER_TEMP/quprs-toolchain-capture/toolchain-environment.json" "$RUNNER_TEMP/quprs-wheel-linkage/"
+          python scripts/capture_release_toolchain.py bind --kind wheel --component "wheel-${{ inputs.os }}" --folder wheelhouse \
+            --snapshot "$RUNNER_TEMP/quprs-wheel-linkage/toolchain-environment.json" --output "$RUNNER_TEMP/quprs-wheel-linkage/toolchain-receipt.json"
 
       - name: Upload exact wheel linkage evidence
         uses: actions/upload-artifact@v4

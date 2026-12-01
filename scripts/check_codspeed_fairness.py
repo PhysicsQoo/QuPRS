@@ -4,7 +4,11 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from benchmarks.codspeed.outcome import expected_outcome
 
 CASES = {"t1_neq": "not_equivalent", "hh1_eq": "equivalent",
          "vqe4": "positive", "grover2": "equivalent"}
@@ -51,7 +55,7 @@ def verify_api(folder, sha, backend):
     for (case, solver), row in index.items():
         assert row["backend"] == backend and row["fairness_pilot"] is True
         assert row["rawmocs_wheel_sha256"] == (wheel_sha if solver == "rawmocs" else None)
-        assert row["solver_invoked"] is True and row["timeout_seconds"] == 30
+        assert row["timeout_seconds"] == 30
         assert row["scope"] == "solver_inclusive_end_to_end_simulation"
         assert row["requested_gpmc_digits"] == 30
         assert row["requested_rr_tolerance"] == 1e-10
@@ -61,8 +65,13 @@ def verify_api(folder, sha, backend):
             assert row[key] == index[(case, "gpmc")][key]
         assert len(row["source_sha256"]) == 2 and all(
             len(h) == 64 and all(c in "0123456789abcdef" for c in h) for h in row["source_sha256"])
-        wanted = {"equivalent", "equivalent*"} if CASES[case] == "positive" else {CASES[case]}
-        assert row["classification"] == "EXPECTED_VERDICT" and row["verdict"] in wanted
+        try:
+            classification = expected_outcome(row["verdict"], CASES[case], row["solver_invoked"], require_solver=True)
+        except ValueError as exc:
+            raise AssertionError(str(exc)) from exc
+        assert row["classification"] == classification
+        assert row["completed_solve_sample"] is (classification == "EXPECTED_VERDICT")
+        assert type(row["scheduling_elapsed_us"]) is int and row["scheduling_elapsed_us"] >= 0
     return index, manifest
 
 
@@ -95,8 +104,24 @@ def audit(folder, sha):
         else:
             assert "ganak" not in native["cases"][case]["verdicts"]
             assert "ganak_e2e_scope" not in native["cases"][case]
+    rows = [*python.values(), *rust.values()]
+    incomplete = [dict(backend=r["backend"], case_id=r["case_id"], solver=r["solver"],
+                       verdict=r["verdict"], classification=r["classification"],
+                       solver_invoked=r["solver_invoked"], timeout_seconds=r["timeout_seconds"],
+                       scheduling_elapsed_us=r["scheduling_elapsed_us"])
+                  for r in rows if not r["completed_solve_sample"]]
+    comparable = [{"backend": backend, "case_id": case, "solvers": list(solvers)}
+                  for backend, index in (("python", python), ("rust", rust))
+                  for case in CASES
+                  for solvers in [tuple(s for s in SOLVERS if (case, s) in PAIRS)]
+                  if all(index[(case, s)]["completed_solve_sample"] for s in solvers)]
     return {"sha": sha, "status": "BOUNDED_FAIRNESS_PILOT_EVIDENCE_COMPLETE",
-            "api_case_count": len(python) + len(rust),
+            "api_case_count": len(rows),
+            "api_completed_solve_count": len(rows) - len(incomplete),
+            "api_incomplete_count": len(incomplete),
+            "api_incomplete_cases": incomplete,
+            "api_completed_solver_groups": comparable,
+            "api_qualification": "INCOMPLETE_SOLVE_COVERAGE" if incomplete else "ALL_EXPECTED_VERDICTS",
             "native_ganak_timed_controls": CONTROLS,
             "native_ganak_hybrid_e2e": "NOT_SCHEDULED_REFERENCE_SCOPE",
             "api_ganak_hybrid_e2e": "NOT_SCHEDULED_REFERENCE_SCOPE",

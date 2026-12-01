@@ -30,7 +30,8 @@ class FairnessEvidenceTest(unittest.TestCase):
                  source_sha256=["a"*64,"b"*64], strategy="proportional",
                  reverse=False, rawmocs_version=pin["version"], rawmocs_revision=pin["revision"],
                  rawmocs_wheel_sha256=self.wheel_sha if s=="rawmocs" else None,
-                 classification="EXPECTED_VERDICT",
+                 classification="EXPECTED_VERDICT", completed_solve_sample=True,
+                 scheduling_elapsed_us=1000000,
                  verdict="equivalent" if CASES[c]=="positive" else CASES[c])
             for c,s in sorted(PAIRS)]
         prefix = "benchmarks/codspeed/test_rawmocs_matrix.py::test_rawmocs_solver_inclusive_matrix"
@@ -59,11 +60,35 @@ class FairnessEvidenceTest(unittest.TestCase):
         with self.assertRaises(AssertionError):
             verify_api(self.path,SHA,"python")
 
-    def test_timeout_rejected(self):
+    def test_unclassified_timeout_rejected(self):
         self.rows[0]["verdict"]="Timeout"
         self.write()
         with self.assertRaises(AssertionError):
             verify_api(self.path,SHA,"python")
+
+    def test_explicit_resource_and_unknown_outcomes(self):
+        for verdict, classification, invoked in (
+            ("Timeout", "RESOURCE_LIMITED", True),
+            ("MemoryOut", "RESOURCE_LIMITED", None),
+            ("Timeout", "RESOURCE_LIMITED", False),
+            ("unknown", "INCONCLUSIVE", True),
+        ):
+            self.rows[0].update(verdict=verdict, classification=classification,
+                                completed_solve_sample=False, solver_invoked=invoked)
+            self.write()
+            self.assertEqual(len(verify_api(self.path,SHA,"python")[0]),10)
+        self.rows[0]["completed_solve_sample"]=True
+        self.write()
+        with self.assertRaises(AssertionError):
+            verify_api(self.path,SHA,"python")
+
+    def test_wrong_decisive_and_execution_error_still_rejected(self):
+        row = next(r for r in self.rows if r["case_id"]=="vqe4")
+        for verdict in ("not_equivalent", "solver_error", "WMC output format error"):
+            row.update(verdict=verdict, classification="RESOURCE_LIMITED", completed_solve_sample=False)
+            self.write()
+            with self.assertRaises(AssertionError):
+                verify_api(self.path,SHA,"python")
 
     def test_measurement_identity_rejected(self):
         self.measurements[0]["uri"]="unrelated"

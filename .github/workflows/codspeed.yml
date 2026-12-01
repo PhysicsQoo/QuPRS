@@ -112,7 +112,7 @@ jobs:
       - name: CodSpeed-specific source-impact negative contracts
         run: node .github/scripts/test-codspeed-pr-impact.cjs
       - name: Offline bounded fairness receipt contracts
-        run: python -m unittest scripts.test_check_codspeed_fairness scripts.test_codspeed_reference_outcomes scripts.test_codspeed_curated_source_identity scripts.test_codspeed_curated_qualification scripts.test_codspeed_curated_plan
+        run: python -m unittest scripts.test_check_codspeed_fairness scripts.test_codspeed_reference_outcomes scripts.test_codspeed_curated_source_identity scripts.test_codspeed_curated_qualification scripts.test_codspeed_curated_plan scripts.test_codspeed_native_measurement_scope
       - name: Cross-attempt measurement selection contracts
         run: node .github/scripts/test-codspeed-artifact-selection.cjs
       - name: Network-free CodSpeed bootstrap contracts
@@ -770,7 +770,7 @@ jobs:
           "$RUNNER_TEMP/ganak" --version | grep -F b4ca02f78301aadeb7fa9acb5ed1524dc3fa0281
           echo "QUPRS_GANAK_PATH=$RUNNER_TEMP/ganak" >> "$GITHUB_ENV"
           cargo build --locked --release --manifest-path rust/Cargo.toml -p quprs --features rawmocs-native --example codspeed_solver_native
-      - name: Capture exact CNF and qualify native pairs outside Simulation
+      - name: Qualify native E2E pairs (direct counts only on explicit extended request)
         if: matrix.cohort == 'rust'
         run: |
           python -m pip install --disable-pip-version-check pytest
@@ -973,9 +973,12 @@ jobs:
       - name: Require exact-SHA native Simulation and ten-case semantic handoff
         run: |
           set -euo pipefail
+          scope=(--current-native-scope)
+          if [[ "$SOLVER_CPU" == true ]]; then scope+=(--extended-native); fi
+          if [[ "$SOLVER_FAIRNESS" == true ]]; then scope+=(--fairness-native); fi
           python scripts/check_codspeed_walltime_handoff.py audit --sha "$HEAD_SHA" --artifacts cross-evidence \
             --walltime-base-sha "$BASE_SHA" --summary "$GITHUB_STEP_SUMMARY" \
-            --output simulation-first-receipt.json
+            --output simulation-first-receipt.json "${scope[@]}"
       - name: Check requested bounded fairness pilot evidence
         if: ${{ env.SOLVER_FAIRNESS == 'true' }}
         run: |

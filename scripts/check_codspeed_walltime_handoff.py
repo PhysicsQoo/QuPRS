@@ -22,6 +22,7 @@ from benchmarks.codspeed.case_registry import (
 )
 
 from benchmarks.codspeed.reference_outcomes import validate_row
+from benchmarks.codspeed.native_measurement_scope import validate_inventory
 
 EQ = {"equivalent", "equivalent*"}
 PREFIX = "QUPRS_WALLTIME_RESULT "
@@ -113,7 +114,8 @@ def one(folder, pattern):
     return json.loads(found[0].read_text())
 
 
-def audit(sha, artifacts, walltime_base_sha="", output=None, summary=None):
+def audit(sha, artifacts, walltime_base_sha="", output=None, summary=None,
+          *, current_scope=False, extended=False, fairness=False):
     handoff = one(artifacts, "quprs-sha-walltime-handoff/**/walltime-handoff.json")
     assert handoff["sha"] == sha and handoff["status"] == "HEAD_SEMANTIC_HANDOFF_PASS"
     assert handoff["cases"].keys() == ALL_WALLTIME_CASE_IDS
@@ -121,7 +123,11 @@ def audit(sha, artifacts, walltime_base_sha="", output=None, summary=None):
     assert native["sha"] == sha and native["status"] == "NATIVE_SIMULATION_OUTPUT_PARITY_PASS"
     controls = native.get("ganak_timed_controls", [])
     assert controls in ([], ["hh1_eq", "t1_neq"])
-    assert native["completed_output_count"] in {14 + len(controls), 22 + len(controls)}
+    if current_scope:
+        validate_inventory(native, extended=extended, fairness=fairness)
+    else:
+        # Historical receipt reader only. Current CI supplies explicit scope.
+        assert native["completed_output_count"] in {14 + len(controls), 22 + len(controls)}
     for case in controls:
         row = native["cases"][case]
         expected = "equivalent" if case == "hh1_eq" else "not_equivalent"
@@ -139,8 +145,9 @@ def audit(sha, artifacts, walltime_base_sha="", output=None, summary=None):
     assert native["simulation_track_subprocess"] is True
     assert native["ganak_version"] == "2.8.0"
     assert native["ganak_printed_count_contract"] == "componentwise_print_interval_overlap_v1"
-    assert native["ganak_e2e_measurement"] == "UNTIMED_SEMANTIC_ONLY"
-    for case in ("vqe4", "grover4"):
+    if not current_scope or extended:
+        assert native["ganak_e2e_measurement"] == "UNTIMED_SEMANTIC_ONLY"
+    for case in (("vqe4", "grover4") if not current_scope or extended else ()):
         measured = native["cases"][case]
         semantic = handoff["cases"][f"{case}_ganak"]
         assert measured["source_sha256"] == semantic["source_sha256"]
@@ -172,6 +179,7 @@ def audit(sha, artifacts, walltime_base_sha="", output=None, summary=None):
         "sha": sha,
         "status": "NATIVE_SIMULATION_AND_HEAD_HANDOFF_PASS",
         "native_simulation_completed_output_count": native["completed_output_count"],
+        "native_measurement_scope": native.get("measurement_scope", "HISTORICAL"),
         "ganak_e2e_measurement": native["ganak_e2e_measurement"],
         "ganak_timed_controls": controls,
         "ganak_censored_controls": [native["cases"][c]["ganak_reference_measured"] for c in controls
@@ -207,8 +215,13 @@ if __name__ == "__main__":
     p.add_argument("--artifacts", type=Path)
     p.add_argument("--walltime-base-sha", default="")
     p.add_argument("--summary", type=Path)
+    p.add_argument("--current-native-scope", action="store_true")
+    p.add_argument("--extended-native", action="store_true")
+    p.add_argument("--fairness-native", action="store_true")
     a = p.parse_args()
     if a.stage == "prepare":
         prepare(a.sha, a.output)
     else:
-        audit(a.sha, a.artifacts, a.walltime_base_sha, a.output, a.summary)
+        audit(a.sha, a.artifacts, a.walltime_base_sha, a.output, a.summary,
+              current_scope=a.current_native_scope, extended=a.extended_native,
+              fairness=a.fairness_native)

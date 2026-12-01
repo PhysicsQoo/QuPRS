@@ -10,6 +10,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from benchmarks.codspeed.reference_outcomes import validate_row
+from benchmarks.codspeed.native_measurement_scope import validate_inventory
 
 CASES = {"t1_neq": "not_equivalent", "hh1_eq": "equivalent",
          "vqe4": "positive", "grover4": "positive"}
@@ -65,8 +66,8 @@ def audit(folder, sha):
     native = json.loads(one(folder / "quprs-sha-rawmocs-cpu-rust", "**/evidence.json").read_text())
     assert native["sha"] == sha and native["status"] == "NATIVE_SIMULATION_OUTPUT_PARITY_PASS"
     assert native["simulation_track_subprocess"] is True
-    assert native["ganak_timed_controls"] == CONTROLS and native["completed_output_count"] == 16
-    assert native["ganak_e2e_measurement"] == "UNTIMED_SEMANTIC_ONLY"
+    validate_inventory(native, extended=False, fairness=True)
+    assert native["ganak_timed_controls"] == CONTROLS
     for case in CASES:
         for solver in solvers_for(case):
             p, r = python[(case, solver)], rust[(case, solver)]
@@ -86,7 +87,7 @@ def audit(folder, sha):
             assert all(n["verdicts"][s] == CASES[case] for s in ("gpmc", "rawmocs"))
             validate_row(reference, CASES[case], reference_scope=True)
         else:
-            assert native["cases"][case]["ganak_e2e_scope"] == "UNTIMED_SEMANTIC_ONLY"
+            assert "ganak" not in native["cases"][case]["verdicts"]
     # The raw export is retained, never treated as a comparable measurement
     # for a censored reference. This receipt is the comparison allowlist.
     api_rows = [row for index in (python, rust) for row in index.values()]

@@ -5,7 +5,7 @@ identities. GPMC and RaWMoCS read identical CNF bytes. Ganak reads a syntax-only
 translation, preserving literal weights exactly but not claiming matched
 working/print precision. Ganak production E2E is an untimed semantic witness:
 the instrumented cold verifier exceeded its bounded timeout (run 46267918126).
-Measure the direct counter separately, without changing production deadlines.
+Direct-counter and duplicate hybrid diagnostics are explicit extended-mode only.
 CPU attribution still requires CodSpeed process/flamegraph readback.
 """
 import hashlib
@@ -31,8 +31,11 @@ from benchmarks.codspeed.printed_count_contract import compare_print_intervals
 from benchmarks.codspeed.reference_outcomes import GANAK_CONTROLS, classify, validate_row
 
 CASES = RAWMOCS_MATRIX_SHORT + RAWMOCS_MATRIX_LONG if EXTENDED else RAWMOCS_MATRIX_SHORT
-# Start with the two historically admitted source/precision-limit cases.
-GANAK_CASES = {"vqe4", "grover4"}
+from benchmarks.codspeed.native_measurement_scope import (
+    E2E_SCOPE, DIAGNOSTIC_SCOPE, labels, validate_inventory,
+)
+# Historic direct-count and hybrid diagnostics run only on explicit extended request.
+GANAK_CASES = {"vqe4", "grover4"} if EXTENDED else set()
 FAIRNESS = os.environ.get("QUPRS_CODSPEED_FAIRNESS_PILOT") == "1"
 GANAK_TIMED_CONTROLS = GANAK_CONTROLS if FAIRNESS else set()
 GANAK = Path(os.environ["QUPRS_GANAK_PATH"]).resolve()
@@ -149,11 +152,13 @@ def prepare():
               "rawmocs_version":PIN["version"], "rawmocs_revision":PIN["revision"],
               "gpmc_sha256":digest(GPMC), "native_binary_sha256":digest(BIN),
               "ganak_sha256":digest(GANAK), "ganak_version":"2.8.0",
-              "ganak_solver_only_scope":"same_exact_decimal_weights_distinct_dialect_and_precision",
+              "measurement_scope": DIAGNOSTIC_SCOPE if EXTENDED else E2E_SCOPE,
+              "measurement_labels": labels(extended=EXTENDED, fairness=FAIRNESS),
+              "ganak_solver_only_scope":"same_exact_decimal_weights_distinct_dialect_and_precision" if EXTENDED else "NOT_REQUESTED",
               "ganak_printed_count_contract":"componentwise_print_interval_overlap_v1",
-              "ganak_e2e_measurement":"UNTIMED_SEMANTIC_ONLY",
+              "ganak_e2e_measurement":"UNTIMED_SEMANTIC_ONLY" if EXTENDED else "EXCLUDED_REFERENCE_SCOPE",
               "ganak_timed_controls":sorted(GANAK_TIMED_CONTROLS),
-              "ganak_e2e_exclusion_reason":"instrumented_cold_verifier_timeout_46267918126",
+              "ganak_e2e_exclusion_reason":"instrumented_cold_verifier_timeout_46267918126" if EXTENDED else "bounded_reference_controls_only",
               "requested_digits":30, "rawmocs_working_bits":100,
               "simulation_track_subprocess":True,
               "child_cpu_attribution":"PENDING_CODSPEED_PROCESS_READBACK",
@@ -169,23 +174,25 @@ def prepare():
         capture = OUT / f"{name}.capture.sh"
         # Untimed capture of the exact production GPMC input. No capture wrapper
         # is present in either measured E2E arm or in either solver-only arm.
-        executable(capture, 'test ! -e '+shlex.quote(str(cnf))+
-                   '\ncp -- "${@: -1}" '+shlex.quote(str(cnf))+
-                   '\nexec '+shlex.quote(str(GPMC))+' "$@"')
+        if EXTENDED:
+            executable(capture, 'test ! -e '+shlex.quote(str(cnf))+
+                       '\ncp -- "${@: -1}" '+shlex.quote(str(cnf))+
+                       '\nexec '+shlex.quote(str(GPMC))+' "$@"')
         for solver in ARMS:
             cmd = [BIN,"verify",solver,method,strategy,left,right,expected]
             env = os.environ.copy()
-            if solver == "gpmc":
+            if EXTENDED and solver == "gpmc":
                 env["QUPRS_GPMC_PATH"] = str(capture)
             stdout = run(cmd,env=env)
             row["verdicts"][solver] = verify_marker(stdout,solver)
             register(config,f"e2e-{name}-{solver}",cmd)
         assert row["verdicts"]["gpmc"] == row["verdicts"]["rawmocs"], row
-        assert cnf.is_file() and cnf.stat().st_size > 0
-        row["cnf_sha256"] = digest(cnf)
+        if EXTENDED:
+            assert cnf.is_file() and cnf.stat().st_size > 0
+            row["cnf_sha256"] = digest(cnf)
         # Only genuine residual MQT CNFs enter the solver-only comparison.
         # E2E retains the two small independently known semantic controls.
-        if method == "hybrid":
+        if EXTENDED and method == "hybrid":
             counts = {}
             for solver in ARMS:
                 cmd = [GPMC,"-mode=1","-prec=30",cnf] if solver=="gpmc" else [BIN,"rawmocs-count",cnf]
@@ -231,6 +238,7 @@ def prepare():
             row["ganak_print_diagnostic"] = compare_print_intervals(row["gpmc_printed_count"],row["ganak_printed_count"])
             print("GANAK_PRINT_INTERVAL", name, json.dumps(row["ganak_print_diagnostic"]), flush=True)
             register(config,f"count-dialect-{name}-ganak",cmd)
+    assert sorted(p.stem for p in OUT.glob("*.sh") if not p.name.endswith(".capture.sh")) == report["measurement_labels"]
     report["status"] = "PREFLIGHT_PASS"
     (ROOT/"codspeed-native.generated.yml").write_text("\n".join(config)+"\n")
     (OUT/"evidence.json").write_text(json.dumps(report,indent=2)+"\n")
@@ -246,7 +254,8 @@ def audit():
     count=0
     for name,row in report["cases"].items():
         assert [digest(Path(p)) for p in row["source"]]==row["source_sha256"]
-        assert digest(OUT/f"{name}.cnf")==row["cnf_sha256"]
+        if EXTENDED:
+            assert digest(OUT/f"{name}.cnf")==row["cnf_sha256"]
         for solver in ARMS:
             p=OUT/f"e2e-{name}-{solver}.simulation.stdout"
             assert verify_marker(p.read_text(),solver)==row["verdicts"][solver]
@@ -290,10 +299,13 @@ def audit():
             assert compare_print_intervals(row["gpmc_printed_count"],printed) == row["ganak_print_diagnostic"]
             count+=1
     assert report["ganak_timed_controls"] == sorted(GANAK_TIMED_CONTROLS)
-    assert count == (22 if EXTENDED else 14) + len(GANAK_TIMED_CONTROLS), count
+    expected = labels(extended=EXTENDED, fairness=FAIRNESS)
+    assert count == len(expected), count
+    assert sorted(p.name.removesuffix(".simulation.stdout") for p in OUT.glob("*.simulation.stdout")) == expected
     report.update(status="NATIVE_SIMULATION_OUTPUT_PARITY_PASS",
                   completed_output_count=count,
                   codspeed_run_id=os.environ.get("CODSPEED_RUN_ID") or None)
+    validate_inventory(report, extended=EXTENDED, fairness=FAIRNESS)
     path.write_text(json.dumps(report,indent=2)+"\n")
     print("NATIVE_SIMULATION_OUTPUT_PARITY_PASS", count)
 

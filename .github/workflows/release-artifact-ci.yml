@@ -215,7 +215,8 @@ jobs:
       - name: Prepare shared native Rust source candidate (no compilation)
         run: python scripts/stage_native_wheel_source.py --dist-dir dist --out "$RUNNER_TEMP/quprs-native-source"
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload shared native Rust source candidate
+        uses: actions/upload-artifact@v4
         with:
           name: quprs-native-rust-source-candidate
           path: ${{ runner.temp }}/quprs-native-source/
@@ -225,7 +226,8 @@ jobs:
       - name: Prepare one shared registry notice payload
         run: python scripts/seal_native_wheel_notices.py prepare --source "$RUNNER_TEMP/quprs-native-source" --payload "$RUNNER_TEMP/quprs-registry-notices/notices.zip"
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload shared registry notice payload
+        uses: actions/upload-artifact@v4
         with:
           name: quprs-registry-notice-payload
           path: ${{ runner.temp }}/quprs-registry-notices/notices.zip

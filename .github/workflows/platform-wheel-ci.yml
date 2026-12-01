@@ -73,7 +73,8 @@ jobs:
           print("QUPRS_SINGLE_ABI3_WHEEL_PASS", wheels[0].name)
           PY
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload exact wheel linkage evidence
+        uses: actions/upload-artifact@v4
         with:
           name: quprs-wheel-linkage-${{ inputs.os }}
           path: ${{ runner.temp }}/quprs-wheel-linkage/

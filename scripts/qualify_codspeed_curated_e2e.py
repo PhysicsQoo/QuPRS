@@ -20,6 +20,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from benchmarks.codspeed.curated_qualification import OPTIONS, PRIMARY, SUITE, qualify
 from benchmarks.codspeed.suite_compat import candidate_source_hashes, load_catalog, suite_spec_digest
+from benchmarks.codspeed.qcec_source_oracle import evaluate as qcec_evaluate
+from benchmarks.codspeed.curated_plan import validate_oracle
 
 MARKER = "QUPRS_CURATED_QUALIFICATION "
 
@@ -49,8 +51,10 @@ def oracle(case, hashes):
                 certified_epsilon_distance=False)
     if widths[0] != widths[1]:
         return dict(base, status="SOURCE_WIDTH_MISMATCH")
-    if widths[0] < 1 or widths[0] > 8:
+    if widths[0] < 1:
         return dict(base, status="INDEPENDENT_ORACLE_REQUIRED")
+    if widths[0] > 8:
+        return qcec_evaluate(circuits, base)
     a, b = [np.asarray(Operator(c).data, dtype=np.complex128) for c in circuits]
     dimension = a.shape[0]
     overlap = np.vdot(a, b) / dimension
@@ -124,11 +128,30 @@ def run(args):
     cases = [c for c in suite["candidates"] if not args.case or c["id"] == args.case]
     if not cases:
         raise ValueError("unknown case")
+    # A same-job second backend can reuse the first backend\'s source-only
+    # evidence. Never reuse solver observations or qualification decisions.
+    prior = None
+    if args.reuse_source_oracles:
+        if args.case:
+            raise ValueError("oracle reuse requires full candidate inventory")
+        payload = args.reuse_source_oracles.read_bytes()
+        doc = json.loads(payload)
+        if (doc.get("schema") != "quprs-curated-e2e-qualification-v1"
+                or doc.get("sha") != actual or doc.get("tree_sha") != git("rev-parse", "HEAD^{tree}")
+                or doc.get("suite_id") != SUITE or doc.get("suite_spec_sha256") != suite_spec_digest(suite)
+                or doc.get("backend") != "python" or args.backend != "rust"
+                or doc.get("status") != "QUALIFICATION_RECORDED_NOT_PROMOTED"):
+            raise ValueError("source oracle producer identity mismatch")
+        prior = {r["case_id"]: r["oracle"] for r in doc["records"]}
+        if len(prior) != len(doc["records"]) or set(prior) != set(hashes):
+            raise ValueError("source oracle inventory mismatch")
+        for case_id, independent in prior.items():
+            validate_oracle(independent, hashes[case_id])
     records = []
     for case in cases:
         source = hashes[case["id"]]
         try:
-            independent = oracle(case, source)
+            independent = prior[case["id"]] if prior is not None else oracle(case, source)
         except Exception as exc:
             independent = dict(status="SOURCE_ORACLE_ERROR", source_sha256=source,
                                diagnostic=type(exc).__name__ + ": " + str(exc)[:500])
@@ -145,6 +168,7 @@ def run(args):
                    timeout_seconds=args.timeout, watchdog_seconds=args.watchdog,
                    screening_cap_seconds=args.max_seconds, options=OPTIONS,
                    status="QUALIFICATION_RECORDED_NOT_PROMOTED",
+                   source_oracle_producer_sha256=(hashlib.sha256(payload).hexdigest() if prior is not None else None),
                    performance_certified=False, records=records)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("x", encoding="utf-8") as stream:
@@ -161,6 +185,7 @@ def main():
     p.add_argument("--watchdog", type=int, default=24)
     p.add_argument("--max-seconds", type=float, default=5)
     p.add_argument("--output", type=Path)
+    p.add_argument("--reuse-source-oracles", type=Path)
     p.add_argument("--worker", action="store_true")
     p.add_argument("--solver", choices=PRIMARY)
     args = p.parse_args()

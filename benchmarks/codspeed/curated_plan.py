@@ -6,6 +6,29 @@ from benchmarks.codspeed.curated_qualification import OPTIONS, SUITE, qualify
 from benchmarks.codspeed.suite_compat import suite_spec_digest
 
 
+from benchmarks.codspeed.qcec_source_oracle import validate_evidence
+
+
+def validate_oracle(independent, hashes):
+    if independent.get("source_sha256") != hashes:
+        raise ValueError("oracle source identity mismatch")
+    if independent.get("status") == "NUMERICAL_SOURCE_SANITY_PASS":
+        widths = independent.get("qubits")
+        residual = independent.get("phase_corrected_frobenius_normalized")
+        errors = independent.get("unitarity_residuals")
+        if (not isinstance(widths, list) or len(widths) != 2
+                or not all(type(w) is int and 1 <= w <= 8 for w in widths)
+                or widths[0] != widths[1]
+                or independent.get("certified_epsilon_distance") is not False
+                or not independent.get("qiskit_version")
+                or not isinstance(errors, list) or len(errors) != 2
+                or not all(type(x) in (int, float) and math.isfinite(x)
+                           and 0 <= x < 1e-10 for x in [residual, *errors])):
+            raise ValueError("invalid independent numerical evidence")
+    elif independent.get("status") == "QCEC_SOURCE_SANITY_PASS":
+        validate_evidence(independent, hashes)
+
+
 def build_plan(receipt, suite, hashes, *, sha, tree, backend):
     if (receipt.get("schema") != "quprs-curated-e2e-qualification-v1"
             or receipt.get("sha") != sha or receipt.get("tree_sha") != tree
@@ -34,21 +57,7 @@ def build_plan(receipt, suite, hashes, *, sha, tree, backend):
     for case_id, case in cases.items():
         record = index[case_id]
         independent = record["oracle"]
-        if independent.get("source_sha256") != hashes[case_id]:
-            raise ValueError("oracle source identity mismatch")
-        if independent.get("status") == "NUMERICAL_SOURCE_SANITY_PASS":
-            widths = independent.get("qubits")
-            residual = independent.get("phase_corrected_frobenius_normalized")
-            errors = independent.get("unitarity_residuals")
-            if (not isinstance(widths, list) or len(widths) != 2
-                    or not all(type(w) is int and 1 <= w <= 8 for w in widths)
-                    or widths[0] != widths[1]
-                    or independent.get("certified_epsilon_distance") is not False
-                    or not independent.get("qiskit_version")
-                    or not isinstance(errors, list) or len(errors) != 2
-                    or not all(type(x) in (int, float) and math.isfinite(x)
-                               and 0 <= x < 1e-10 for x in [residual, *errors])):
-                raise ValueError("invalid independent numerical evidence")
+        validate_oracle(independent, hashes[case_id])
         decision = qualify(case, backend, hashes[case_id], record["observations"],
                            independent, max_seconds=cap)
         if decision != record["decision"]:

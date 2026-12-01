@@ -54,7 +54,7 @@ def qualify(case, backend, hashes, rows, oracle, *, max_seconds):
     base.update(route=routes[0], max_observed_seconds=max(x["elapsed_seconds"] for x in rows))
     if oracle.get("source_sha256") != hashes:
         raise ValueError("oracle source identity mismatch")
-    if oracle.get("status") != "NUMERICAL_SOURCE_SANITY_PASS":
+    if oracle.get("status") not in {"NUMERICAL_SOURCE_SANITY_PASS", "QCEC_SOURCE_SANITY_PASS"}:
         return dict(base, status="HOLD_INDEPENDENT_SOURCE", reason=oracle.get("status"))
     if base["max_observed_seconds"] > max_seconds:
         return dict(base, status="HOLD_COST")

@@ -204,7 +204,7 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.doesNotMatch(preflight, /id-token: write/, "Preflight must not request publishing credentials");
     assert.match(preflight, /CRATES_IO_PUBLISH_ENABLED: \$\{\{ vars\.QUPRS_CRATES_IO_PUBLISH_ENABLED \}\}/);
     assert.match(preflight, /CRATES_IO_PUBLISH_ENABLED" != "true"/);
-    assert.match(preflight, /scripts\/prepare_admitted_release\.py/);
+    assert.match(preflight, /run: python3 scripts\/prepare_admitted_release\.py "\$RUNNER_TEMP\/admitted"/);
     assert.doesNotMatch(preflight, /cargo (?:package|publish)|maturin|cibuildwheel/);
     const gate = getJob(yaml, "verify_release_ref");
     assert.match(gate, /uses: \.\/\.github\/workflows\/release-artifact-ci\.yml/);
@@ -347,7 +347,7 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     ["shorten admitted source retention", x => x.replace(
       /(name: release-source-admitted[\s\S]*?retention-days: )90/, (_match, prefix) => prefix + "7")],
     ["preflight skips exact artifact admission", x => x.replace(
-      "scripts/prepare_admitted_release.py", "scripts/unchecked.py")],
+      'run: python3 scripts/prepare_admitted_release.py "$RUNNER_TEMP/admitted"', 'run: python3 scripts/unchecked.py "$RUNNER_TEMP/admitted"')],
     ["Rust publish recompiles admitted crate", x => x.replace(
       'cargo publish --manifest-path "$RUNNER_TEMP/quprs-crate/Cargo.toml" --registry crates-io --locked --no-verify',
       'cargo publish --manifest-path "$RUNNER_TEMP/quprs-crate/Cargo.toml" --registry crates-io --locked')],

@@ -9,6 +9,7 @@ Definitive wrong verdicts and solver format errors remain hard failures.
 """
 
 import pytest
+from benchmarks.codspeed.outcome import classify, INCONCLUSIVE
 
 
 EXPECTED_EQUIVALENCE = frozenset({"equivalent", "equivalent*"})
@@ -17,7 +18,8 @@ RESOURCE_LIMITS = frozenset({"Timeout", "MemoryOut"})
 
 def assert_benchmark_result(result, *, benchmark, file_name: str,
                             tool_name: str | None = None,
-                            backend: str | None = None) -> None:
+                            backend: str | None = None,
+                            allow_inconclusive: bool = False) -> None:
     """Validate a historical positive-pair benchmark, without solver fallback."""
     status = str(result.equivalent)
     if tool_name == "ganak" and (
@@ -25,6 +27,16 @@ def assert_benchmark_result(result, *, benchmark, file_name: str,
     ):
         benchmark.extra_info["status"] = f"Ganak format error: {file_name}: {result}"
         pytest.fail(f"Ganak output error for {file_name}: {result}")
+
+    if allow_inconclusive and status in (RESOURCE_LIMITS | INCONCLUSIVE):
+        benchmark.extra_info.update({
+            "verification_status": classify(status),
+            "raw_status": status, "case": file_name, "solver": tool_name,
+            "backend": backend, "completed_verification_sample": False,
+        })
+        # Preserve the benchmark invocation and its scheduling receipt.
+        # Only the solve is incomplete; a pytest.skip would erase this receipt.
+        return
 
     if status in RESOURCE_LIMITS:
         benchmark.extra_info.update({

@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 from benchmarks.codspeed.solver_inclusive_scope import enabled, record_verification
 from QuPRS import check_equivalence
+from benchmarks.codspeed.outcome import classify, RESOURCE_LIMITS, INCONCLUSIVE
 
 from benchmarks.codspeed.simulation_addon import (
     BACKENDS, CORPUS_VERSION, QASM261_CASES, QASM261_COUNT, QASM261_SUITE_ID, SOLVERS,
@@ -75,6 +76,9 @@ def test_versioned_mqt_simulation(
     }
     if verdict in {"equivalent", "equivalent*"}:
         metadata["verification_status"] = "EQ_OBSERVED"
+    elif enabled() and verdict in (RESOURCE_LIMITS | INCONCLUSIVE):
+        metadata["verification_status"] = classify(verdict)
+        metadata["completed_verification_sample"] = False
     elif verdict == "not_equivalent" and solver == "ganak":
         resolution = getattr(result, "wmc_print_resolution_distance", None)
         tolerance = getattr(result, "approximate_distance_tolerance", 1e-8)

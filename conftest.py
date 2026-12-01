@@ -46,6 +46,9 @@ def pytest_runtest_logreport(report):
         if "quprs_solver_invoked" in props:
             _VERIFICATION[report.nodeid] = {key: props[key] for key in (
                 "quprs_solver_invoked", "quprs_requested_solver", "quprs_verdict")}
+            for key in ("quprs_completion", "quprs_completed_verification_sample"):
+                if key in props:
+                    _VERIFICATION[report.nodeid][key] = props[key]
 
 
 

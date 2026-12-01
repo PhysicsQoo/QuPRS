@@ -29,7 +29,19 @@ def verify_api(folder, sha, backend):
     assert manifest["measurement_sha256"] == hashlib.sha256(raw.read_bytes()).hexdigest()
     measurements = json.loads(raw.read_text())["benchmarks"]
     prefix = "benchmarks/codspeed/test_rawmocs_matrix.py::test_rawmocs_solver_inclusive_matrix"
-    expected_uris = {f"{prefix}[{c}-{s}-{backend}-fair-v2]" for c, s in PAIRS}
+    expected_uris = {f"{prefix}[{c}-{s}-{backend}-" +
+                     ("fair-v3-wheel]" if backend == "python" and s == "rawmocs" else "fair-v2]")
+                     for c, s in PAIRS}
+    wheel_sha = None
+    if backend == "python":
+        pin = json.loads((Path(__file__).resolve().parent / "web/rawmocs-release.json").read_text())
+        name = f"rawmocs-{pin['version']}-cp312-cp312-manylinux_2_28_x86_64.whl"
+        receipt = json.loads(one(folder, "**/rawmocs-wheel-receipt.json").read_text())
+        wheel_sha = pin["assets"][name]["sha256"]
+        assert receipt["sha"] == sha and receipt["version"] == pin["version"] and receipt["revision"] == pin["revision"]
+        assert receipt["name"] == name and receipt["wheel_sha256"] == wheel_sha
+        assert receipt["distribution"] == "official-wheel"
+        assert len(receipt["native_sha256"]) == 64 and all(c in "0123456789abcdef" for c in receipt["native_sha256"])
     assert len(measurements) == len(expected_uris)
     assert {r["uri"] for r in measurements} == expected_uris
     rows = [json.loads(x) for x in one(folder, "**/rawmocs-matrix.jsonl").read_text().splitlines()]
@@ -38,6 +50,7 @@ def verify_api(folder, sha, backend):
     assert len(rows) == len(expected) and index.keys() == expected
     for (case, solver), row in index.items():
         assert row["backend"] == backend and row["fairness_pilot"] is True
+        assert row["rawmocs_wheel_sha256"] == (wheel_sha if solver == "rawmocs" else None)
         assert row["solver_invoked"] is True and row["timeout_seconds"] == 30
         assert row["scope"] == "solver_inclusive_end_to_end_simulation"
         assert row["requested_gpmc_digits"] == 30

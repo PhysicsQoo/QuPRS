@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """One immutable RaWMoCS release pin for native and browser. Network only on explicit refresh/stage."""
 from pathlib import Path, PurePosixPath
-import argparse, hashlib, json, re, stat, subprocess, tarfile, tempfile, tomllib, zipfile
+import argparse, hashlib, json, os, re, stat, subprocess, tarfile, tempfile, tomllib, zipfile
 from email.parser import BytesParser
 ROOT=Path(__file__).resolve().parents[2]
 PIN=ROOT/"scripts/web/rawmocs-release.json"
@@ -128,6 +128,50 @@ def fetch_wheel(p,d,platform):
     wheel_contract(p,json.loads((d/"wheel-distribution.json").read_text()),json.loads((d/"wheel-review.json").read_text()))
     print("RAWMOCS_OFFICIAL_WHEEL_PASS",v,platform,flush=True)
 
+def acquire_cached_wheel(p,d,platform):
+    """Runtime reuse of the same pinned official wheel/review contract.
+    Version Admission independently checks upstream metadata; cache hits
+    never need network access. A miss downloads only the required assets.
+    """
+    validate(p)
+    require(platform in WHEEL_PLATFORMS and bool(wheel_names(p["version"])),
+            "unsupported official wheel platform or version")
+    v=p["version"];d.mkdir(parents=True,exist_ok=True)
+    name=f"rawmocs-{v}-cp312-cp312-{platform}.whl"
+    wanted=("wheel-distribution.json","wheel-review.json",name)
+    missing=[]
+    for n in wanted:
+        path=d/n
+        if path.is_file() and not path.is_symlink() and digest(path)==p["assets"][n]["sha256"]:
+            continue
+        if path.exists() or path.is_symlink():
+            require(path.is_file() or path.is_symlink(),"unexpected cached wheel object")
+            quarantine=Path(tempfile.mkdtemp(prefix="rawmocs-wheel-quarantine-",dir=d.parent))
+            path.replace(quarantine/n)
+            print("RAWMOCS_WHEEL_CACHE_QUARANTINED",n,flush=True)
+        missing.append(n)
+    if missing:
+        require(metadata(v)==p,"official release identity changed")
+        with tempfile.TemporaryDirectory(dir=d.parent) as tmp:
+            tmp=Path(tmp)
+            args=["gh","release","download","v"+v,"-R",REPO,"--dir",str(tmp)]
+            for n in missing:args+=["--pattern",n]
+            subprocess.run(args,check=True,timeout=120)
+            for n in missing:
+                require((tmp/n).is_file() and not (tmp/n).is_symlink() and
+                        digest(tmp/n)==p["assets"][n]["sha256"],"wheel download digest mismatch "+n)
+            for n in missing:(tmp/n).replace(d/n)
+    for n in wanted:
+        require((d/n).is_file() and not (d/n).is_symlink() and
+                digest(d/n)==p["assets"][n]["sha256"],"wheel cache verification mismatch "+n)
+    wheel_contract(p,json.loads((d/"wheel-distribution.json").read_text()),json.loads((d/"wheel-review.json").read_text()))
+    if missing:
+        marker=os.environ.get("QUPRS_TOOL_CACHE_CHANGED")
+        if marker:Path(marker).touch()
+    print("RAWMOCS_OFFICIAL_WHEEL_CACHE_"+("RECOVERED" if missing else "HIT"),v,platform,flush=True)
+    return d/name
+
+
 def plan_refresh(version):
     old=load();check(old);p=metadata(version)
     validate(p)
@@ -162,7 +206,7 @@ def refresh(version):
     apply_refresh(plan_refresh(version))
 
 if __name__=="__main__":
-    ap=argparse.ArgumentParser();ap.add_argument("command",choices=["check","refresh","fetch","plan","apply-plan","fetch-wheel"]);ap.add_argument("argument",nargs="?");ap.add_argument("--plan-file",type=Path);ap.add_argument("--download-dir",type=Path);ap.add_argument("--wheel-platform",choices=WHEEL_PLATFORMS);a=ap.parse_args()
+    ap=argparse.ArgumentParser();ap.add_argument("command",choices=["check","refresh","fetch","plan","apply-plan","fetch-wheel","acquire-wheel"]);ap.add_argument("argument",nargs="?");ap.add_argument("--plan-file",type=Path);ap.add_argument("--download-dir",type=Path);ap.add_argument("--wheel-platform",choices=WHEEL_PLATFORMS);a=ap.parse_args()
     if a.command=="check":check(load())
     elif a.command in {"refresh","plan"}:
         require(a.argument=="latest" or bool(re.fullmatch(VERSION,a.argument or "")),"specify stable version or latest")
@@ -176,6 +220,8 @@ if __name__=="__main__":
     elif a.command=="apply-plan":
         require(a.plan_file is not None and a.download_dir is not None,"plan file and download directory required")
         apply_refresh(json.loads(a.plan_file.read_text()),a.download_dir)
+    elif a.command=="acquire-wheel":
+        p=load();check(p);acquire_cached_wheel(p,Path(a.argument),a.wheel_platform)
     else:
         p=load();check(p);require(metadata(p["version"])==p,"official release identity changed")
         if a.command=="fetch-wheel":

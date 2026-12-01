@@ -813,8 +813,56 @@ jobs:
               maturin develop --locked --release -E dev
             fi
           fi
-      - name: Install exact official RaWMoCS Python source (scoped API matrix)
-        if: matrix.cohort == 'python' || matrix.cohort == 'python-fair'
+      - name: Restore pinned official RaWMoCS Wheel cache
+        if: matrix.cohort == 'python-fair'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/rawmocs-wheel
+          key: rawmocs-wheel-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/web/rawmocs-release.json') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            rawmocs-wheel-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/web/rawmocs-release.json') }}-
+      - name: Install verified official RaWMoCS Wheel (Python fairness)
+        id: wheel
+        if: matrix.cohort == 'python-fair'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QUPRS_TOOL_CACHE_CHANGED: ${{ runner.temp }}/rawmocs-wheel-changed
+        run: |
+          set -euo pipefail
+          python scripts/web/rawmocs-release.py acquire-wheel "$RUNNER_TEMP/rawmocs-wheel" --wheel-platform manylinux_2_28_x86_64
+          python -m pip install --no-index --no-deps --force-reinstall "$RUNNER_TEMP/rawmocs-wheel/"*.whl
+          python -m pip check
+          python - <<'PY'
+          import hashlib, json, os, pathlib, zipfile
+          import rawmocs
+          import rawmocs._native as native
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])
+          pin=json.load(open("scripts/web/rawmocs-release.json"))
+          name=f"rawmocs-{pin['version']}-cp312-cp312-manylinux_2_28_x86_64.whl"
+          wheel=root/"rawmocs-wheel"/name
+          digest=lambda data: hashlib.sha256(data).hexdigest()
+          assert rawmocs.__version__==pin["version"]
+          assert digest(wheel.read_bytes())==pin["assets"][name]["sha256"]
+          binary=pathlib.Path(native.__file__)
+          with zipfile.ZipFile(wheel) as z:
+              assert digest(z.read("rawmocs/"+binary.name))==digest(binary.read_bytes())
+          receipt={"sha":os.environ["HEAD_SHA"],"version":pin["version"],"revision":pin["revision"],
+                   "name":name,"wheel_sha256":pin["assets"][name]["sha256"],
+                   "native_sha256":digest(binary.read_bytes()),"distribution":"official-wheel"}
+          (root/"rawmocs-wheel-receipt.json").write_text(json.dumps(receipt,sort_keys=True)+"\n")
+          print("RAWMOCS_OFFICIAL_WHEEL_INSTALLED",json.dumps(receipt,sort_keys=True))
+          PY
+          if [[ -f "$QUPRS_TOOL_CACHE_CHANGED" ]]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Save newly acquired or repaired official Wheel cache
+        if: matrix.cohort == 'python-fair' && steps.wheel.outputs.changed == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/rawmocs-wheel
+          key: rawmocs-wheel-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/web/rawmocs-release.json') }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Install exact official RaWMoCS Python source (manual API matrix)
+        if: matrix.cohort == 'python'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -884,6 +932,7 @@ jobs:
             ${{ env.QUPRS_CODSPEED_EXPORT }}
             ${{ runner.temp }}/manifest.json
             ${{ runner.temp }}/rawmocs-matrix.jsonl
+            ${{ runner.temp }}/rawmocs-wheel-receipt.json
             ${{ runner.temp }}/gpmc-provenance.json
             .native-solver-simulation/evidence.json
             .native-solver-simulation/*.cnf

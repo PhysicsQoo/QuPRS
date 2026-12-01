@@ -66,7 +66,9 @@ def evidence_path():
 
 
 @pytest.mark.parametrize("case,solver", [
-    pytest.param(case, solver, id=f"{case[0]}-{solver}-{BACKEND}" + ("-fair-v2" if FAIRNESS else ""))
+    pytest.param(case, solver, id=f"{case[0]}-{solver}-{BACKEND}" +
+                 ("-fair-v3-wheel" if FAIRNESS and COHORT == "python-fair" and solver == "rawmocs"
+                  else "-fair-v2" if FAIRNESS else ""))
     for case in CASES for solver in arms(case)
 ])
 def test_rawmocs_solver_inclusive_matrix(codspeed_benchmark, case, solver):
@@ -74,6 +76,15 @@ def test_rawmocs_solver_inclusive_matrix(codspeed_benchmark, case, solver):
     name, _, strategy, reverse, method, expected = case
     assert BACKEND in {"rust", "python"}
     left, right, hashes = inputs(case)
+    wheel_sha = None
+    if COHORT == "python-fair" and solver == "rawmocs":
+        import rawmocs._native as native
+        receipt = json.loads((Path(os.environ["RUNNER_TEMP"]) / "rawmocs-wheel-receipt.json").read_text())
+        assert receipt["sha"] == os.environ["HEAD_SHA"]
+        assert receipt["version"] == PIN["version"] and receipt["revision"] == PIN["revision"]
+        assert receipt["wheel_sha256"] == PIN["assets"][receipt["name"]]["sha256"]
+        assert receipt["native_sha256"] == sha(Path(native.__file__).read_bytes())
+        wheel_sha = receipt["wheel_sha256"]
     # Explicit request; no RR-only or failed Solver invocation counts.
     # Bounded ordinary cohort; instrumented elapsed time is not native time.
     result = benchmark(
@@ -98,6 +109,7 @@ def test_rawmocs_solver_inclusive_matrix(codspeed_benchmark, case, solver):
         "scope": "solver_inclusive_end_to_end_simulation",
         "classification": "EXPECTED_VERDICT",
         "fairness_pilot": FAIRNESS,
+        "rawmocs_wheel_sha256": wheel_sha,
         "printed_verdict": getattr(result, "wmc_printed_verdict", None),
         "print_resolution_distance": getattr(result, "wmc_print_resolution_distance", None),
         "timeout_seconds": 120 if EXTENDED and not FAIRNESS else 30,

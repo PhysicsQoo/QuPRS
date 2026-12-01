@@ -41,7 +41,12 @@ def validate_inventory(report, *, extended, fairness):
         wanted = {"equivalent", "equivalent*"} if expected_verdict == "positive" else {expected_verdict}
         if verdicts.get("gpmc") not in wanted or verdicts.get("rawmocs") != verdicts.get("gpmc"):
             raise ValueError("native primary verdict mismatch")
+        expected_solvers = set(PRIMARY)
+        if (fairness and name in REFERENCE_CASES) or (extended and name in DIAGNOSTIC_GANAK):
+            expected_solvers.add("ganak")
+        if set(verdicts) != expected_solvers:
+            raise ValueError("unexpected native solver evidence")
         if not extended and ("counts" in row or "ganak_print_diagnostic" in row
-                             or "cnf_sha256" in row or name not in REFERENCE_CASES and "ganak" in verdicts):
+                             or "cnf_sha256" in row):
             raise ValueError("diagnostic evidence mixed into E2E scope")
     return expected

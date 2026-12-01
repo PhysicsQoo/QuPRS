@@ -60,3 +60,19 @@ class NativeMeasurementScopeTest(unittest.TestCase):
         report["cases"]["vqe4"]["counts"] = {}
         with self.assertRaises(ValueError):
             validate_inventory(report, extended=False, fairness=False)
+
+    def test_unrequested_reference_rejected(self):
+        report = self.report()
+        report["cases"]["hh1_eq"]["verdicts"]["ganak"] = "equivalent"
+        with self.assertRaises(ValueError):
+            validate_inventory(report, extended=False, fairness=False)
+
+    def test_fairness_missing_reference_rejected(self):
+        report = self.report()
+        report.update(completed_output_count=10, ganak_timed_controls=["hh1_eq", "t1_neq"],
+                      measurement_labels=labels(extended=False, fairness=True))
+        with self.assertRaises(ValueError):
+            validate_inventory(report, extended=False, fairness=True)
+        for name in ("hh1_eq", "t1_neq"):
+            report["cases"][name]["verdicts"]["ganak"] = "unknown"
+        self.assertEqual(len(validate_inventory(report, extended=False, fairness=True)), 10)

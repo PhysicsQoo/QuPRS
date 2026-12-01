@@ -167,7 +167,8 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.equal(sections.length, 2, "Expected one release job: " + name);
     return sections[1].split(/^  [a-z][a-z0-9_]*:\s*$/m)[0];
   };
-  function checkDualReleasePolicy(yaml) {
+  const candidateYaml = fs.readFileSync(".github/workflows/release-artifact-ci.yml", "utf8");
+  function checkDualReleasePolicy(yaml, candidate = candidateYaml) {
     const preflight = getJob(yaml, "rust_preflight");
     const python = getJob(yaml, "publish");
     const rust = getJob(yaml, "publish_crates_io");
@@ -190,7 +191,6 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.match(preflight, /CRATES_IO_PUBLISH_ENABLED" != "true"/);
     assert.match(preflight, /scripts\/prepare_admitted_release\.py/);
     assert.doesNotMatch(preflight, /cargo (?:package|publish)|maturin|cibuildwheel/);
-    const candidate = fs.readFileSync(".github/workflows/release-artifact-ci.yml", "utf8");
     const gate = getJob(yaml, "verify_release_ref");
     assert.match(gate, /uses: \.\/\.github\/workflows\/release-artifact-ci\.yml/);
     assert.match(gate, /!inputs\.recover_tag/);
@@ -303,6 +303,15 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.match(release, /https:\/\/crates\.io\/crates\/quprs\//);
   }
   checkDualReleasePolicy(publishYaml);
+  for (const jobName of ["platform_wheels", "build_sdist", "sdist_install"]) {
+    const job = getJob(candidateYaml, jobName);
+    const changedJob = job.replace("!(github.event_name == 'push' && github.ref_type == 'tag')", "true");
+    assert.notEqual(changedJob, job, "Mutation must change candidate job: " + jobName);
+    const changed = candidateYaml.replace(job, changedJob);
+    assert.notEqual(changed, candidateYaml);
+    assert.throws(() => checkDualReleasePolicy(publishYaml, changed), undefined,
+      "Candidate permits Tag build: " + jobName);
+  }
   for (const [name, mutation] of [
     ["preflight accidentally dispatched", x => x.replace(
       /(  rust_preflight:[\s\S]*?github\.event_name == )'push'/,
@@ -315,8 +324,6 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
       /(name: release-source-admitted[\s\S]*?retention-days: )90/, (_match, prefix) => prefix + "7")],
     ["preflight skips exact artifact admission", x => x.replace(
       "scripts/prepare_admitted_release.py", "scripts/unchecked.py")],
-    ["preflight permits Tag wheel build", x => x.replace(
-      "!(github.event_name == 'push' && github.ref_type == 'tag')", "true")],
     ["Rust publish recompiles admitted crate", x => x.replace(
       'cargo publish --manifest-path "$RUNNER_TEMP/quprs-crate/Cargo.toml" --registry crates-io --locked --no-verify',
       'cargo publish --manifest-path "$RUNNER_TEMP/quprs-crate/Cargo.toml" --registry crates-io --locked')],

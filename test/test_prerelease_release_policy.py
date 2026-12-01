@@ -1,5 +1,6 @@
 """Source checks for safe, separately versioned pre-release publication."""
 from pathlib import Path
+import importlib.util
 import unittest
 
 
@@ -23,9 +24,18 @@ class PrereleasePolicyTests(unittest.TestCase):
 
     def test_github_prerelease_is_not_latest(self):
         source = PUBLISH.read_text()
-        self.assertIn("prerelease: ${{ contains(github.ref_name, '-') }}", source)
-        self.assertIn("make_latest: ${{ contains(github.ref_name, '-') && 'false' || 'true' }}", source)
-        self.assertIn("needs: [verify_release_ref, rust_preflight, publish, publish_crates_io]", source)
+        normal = source.split("\n  github_release:\n", 1)[1].split("\n  recover_crates_io:\n", 1)[0]
+        self.assertIn("scripts/reconcile_github_release.py --directory", normal)
+        self.assertIn("needs: [verify_release_ref, rust_preflight, publish, publish_crates_io]", normal)
+        spec = importlib.util.spec_from_file_location("release_reconciler", ROOT / "scripts/reconcile_github_release.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        # Normal sealed publication is stable-only; reject before registry I/O.
+        with self.assertRaisesRegex(ValueError, "stable release tag required"):
+            module.reconcile(None, "v0.18.2-rc.1", None, None)
+        recovery = source.split("\n  recover_github_release:\n", 1)[1]
+        self.assertIn("prerelease: ${{ contains(inputs.recover_tag, '-') }}", recovery)
+        self.assertIn("make_latest: ${{ contains(inputs.recover_tag, '-') && 'false' || 'true' }}", recovery)
 
     def test_docker_installs_exact_locally_built_wheel(self):
         docker = (ROOT / "Dockerfile").read_text()

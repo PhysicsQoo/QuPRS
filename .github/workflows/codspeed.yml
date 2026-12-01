@@ -817,25 +817,20 @@ jobs:
               maturin develop --locked --release -E dev
             fi
           fi
-      - name: Install exact official RaWMoCS Python source (manual matrix only)
+      - name: Install exact official RaWMoCS Python wheel (no source rebuild)
         if: matrix.cohort == 'python' || matrix.cohort == 'python-fair'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          read -r version asset_id expected <<<"$(python - <<'PY'
-          import json
-          p = json.load(open('scripts/web/rawmocs-release.json'))
-          v = p['version']
-          a = p['assets'][f'rawmocs-{v}.tar.gz']
-          print(v, a['id'], a['sha256'])
-          PY
-          )"
-          target="$RUNNER_TEMP/rawmocs-$version.tar.gz"
-          gh api -H 'Accept: application/octet-stream' "repos/PhysicsQoo/RaWMoCS/releases/assets/$asset_id" > "$target"
-          echo "$expected  $target" | sha256sum --check
-          CARGO_TARGET_DIR="$RUNNER_TEMP/rawmocs-python-target" python -m pip install "$target"
+          test "$(uname -m)" = x86_64
+          wheel_dir="$RUNNER_TEMP/rawmocs-wheel"
+          python scripts/web/rawmocs-release.py fetch-wheel "$wheel_dir" --wheel-platform manylinux_2_28_x86_64
+          version="$(python -c 'import json; print(json.load(open("scripts/web/rawmocs-release.json"))["version"])')"
+          filename="rawmocs-$version-cp312-cp312-manylinux_2_28_x86_64.whl"
+          python -m pip install --no-deps "$wheel_dir/$filename"
           python -c 'import rawmocs,sys; assert rawmocs.__version__ == sys.argv[1]' "$version"
+          (cd "$wheel_dir" && sha256sum "$filename") > "$RUNNER_TEMP/rawmocs-wheel.sha256"
       - name: Native Rust and C++ solver-inclusive Simulation
         id: native_simulation
         if: matrix.cohort == 'rust'
@@ -888,6 +883,9 @@ jobs:
             ${{ env.QUPRS_CODSPEED_EXPORT }}
             ${{ runner.temp }}/manifest.json
             ${{ runner.temp }}/rawmocs-matrix.jsonl
+            ${{ runner.temp }}/rawmocs-wheel.sha256
+            ${{ runner.temp }}/rawmocs-wheel/wheel-distribution.json
+            ${{ runner.temp }}/rawmocs-wheel/wheel-review.json
             ${{ runner.temp }}/gpmc-provenance.json
             .native-solver-simulation/evidence.json
             .native-solver-simulation/*.cnf
@@ -1172,23 +1170,17 @@ jobs:
         run: |
           set -euo pipefail
           test "$(uname -m)" = x86_64
+          wheel_dir="$RUNNER_TEMP/rawmocs-wheel"
+          python scripts/web/rawmocs-release.py fetch-wheel "$wheel_dir" --wheel-platform manylinux_2_28_x86_64
+          version="$(python -c 'import json; print(json.load(open("scripts/web/rawmocs-release.json"))["version"])')"
+          filename="rawmocs-$version-cp312-cp312-manylinux_2_28_x86_64.whl"
+          python -m pip install --no-deps "$wheel_dir/$filename"
+          python -c 'import rawmocs,sys; assert rawmocs.__version__ == sys.argv[1]' "$version"
+          (cd "$wheel_dir" && sha256sum "$filename") > "$RUNNER_TEMP/rawmocs-wheel.sha256"
           evidence="$RUNNER_TEMP/curated-evidence"
           mkdir "$evidence"
-          read -r version filename asset_id expected <<<"$(python - <<'PY'
-          import json
-          p = json.load(open('scripts/web/rawmocs-release.json'))
-          v = p['version']
-          name = f'rawmocs-{v}-cp312-cp312-manylinux_2_28_x86_64.whl'
-          a = p['assets'][name]
-          print(v, name, a['id'], a['sha256'])
-          PY
-          )"
-          target="$RUNNER_TEMP/$filename"
-          gh api -H 'Accept: application/octet-stream' "repos/PhysicsQoo/RaWMoCS/releases/assets/$asset_id" > "$target"
-          echo "$expected  $target" | sha256sum --check
-          python -m pip install --no-deps "$target"
-          python -c 'import rawmocs,sys; assert rawmocs.__version__ == sys.argv[1]' "$version"
-          printf '%s  %s\n' "$expected" "$filename" > "$evidence/rawmocs-wheel.sha256"
+          cp "$RUNNER_TEMP/rawmocs-wheel.sha256" "$evidence/"
+          cp "$wheel_dir/wheel-distribution.json" "$wheel_dir/wheel-review.json" "$evidence/"
           for backend in python rust; do
             python scripts/qualify_codspeed_curated_e2e.py --sha "$HEAD_SHA" --backend "$backend" \
               --output "$evidence/qualification-$backend.json"

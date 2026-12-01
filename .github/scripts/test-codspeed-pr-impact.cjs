@@ -318,3 +318,8 @@ for (const path of ['benchmarks/codspeed/reference_outcomes.py',
   '.github/scripts/codspeed-artifact-selection.cjs','.github/workflows/codspeed.yml'])
   assert.ok(fairnessSource.includes("'"+path+"'"),'must trigger fairness: '+path);
 assert.match(candidateJob,/name: quprs-codspeed-v3-candidate-pilot-run-\$\{\{ github.run_id \}\}-attempt-\$\{\{ github.run_attempt \}\}/);
+
+// Use the admitted wheel in both Python lanes, without building a second sdist.
+assert.equal((workflow.match(/python scripts\/web\/rawmocs-release\.py fetch-wheel "\$wheel_dir" --wheel-platform manylinux_2_28_x86_64/g)||[]).length,2);
+assert.doesNotMatch(workflow,/rawmocs-python-target/);
+assert.match(candidateJob,/cp "\$wheel_dir\/wheel-distribution\.json" "\$wheel_dir\/wheel-review\.json" "\$evidence\/"/);

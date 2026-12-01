@@ -91,7 +91,14 @@ def stage_delivery(a,r,z,out):
     guide=read(z,guide_name);require(sha(guide)==d["delivery"]["guide_sha256"],"source guide digest")
     with zipfile.ZipFile(io.BytesIO(guide)) as g:
         e=entries(g);w=json.loads(e["external-modified-mpfr-witness.json"])
-        require(sha(e["external-modified-mpfr-witness.json"])==d["delivery"]["external_relink_witness_sha256"] and w["status"]=="EXTERNAL_MODIFIED_MPFR_RELINK_WITNESS_PASS" and w["tree"]==r["engineering_tree"] and w["source_sha256"]==r["source_archive"]["sha256"] and set(w["solver_observations"])=={"ganak","gpmc"} and all(x["marker"] and x["original_count"]==x["modified_count"] for x in w["solver_observations"].values()) and w["rebuilt_executables_distributed"] is False,"external relink evidence")
+        require(sha(e["external-modified-mpfr-witness.json"])==d["delivery"]["external_relink_witness_sha256"],"external witness digest")
+        delta_present=("external-relink-delta.json" in e or "external_relink_delta_sha256" in d["delivery"]
+                       or "external_relink_delta_sha256" in a["delivery"])
+        if delta_present:
+            from release_relink_delta import verify_delta
+            verify_delta(a,r,d,e,source/r["source_archive"]["name"],dist)
+        else:
+            require(sha(e["external-modified-mpfr-witness.json"])==d["delivery"]["external_relink_witness_sha256"] and w["status"]=="EXTERNAL_MODIFIED_MPFR_RELINK_WITNESS_PASS" and w["tree"]==r["engineering_tree"] and w["source_sha256"]==r["source_archive"]["sha256"] and set(w["solver_observations"])=={"ganak","gpmc"} and all(x["marker"] and x["original_count"]==x["modified_count"] for x in w["solver_observations"].values()) and w["rebuilt_executables_distributed"] is False,"external relink evidence")
         require(d["delivery"]["source_url"].encode() in e["RELINK.md"],"guide source URL")
     site_name=f"quprs-v{a['version']}-browser-delivery-candidate.zip"
     require(d["browser"]["name"]==site_name,"browser filename")

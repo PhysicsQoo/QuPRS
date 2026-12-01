@@ -21,6 +21,8 @@ PUBLISHER_PATHS={
     "releases/stable-request.json",
     "releases/README.md",
     "scripts/release_delivery.py",
+    "scripts/release_relink_delta.py",
+    "scripts/test_release_relink_delta.py",
     ".github/workflows/website-publish.yml",
     "scripts/web/publish-stable-pages.sh",
     "scripts/web/verify_public_browser_assets.py",
@@ -99,6 +101,8 @@ def approval(path):
     require(all(hex_digest(d[k]) for k in ("sha256","browser_sha256","guide_sha256")),"delivery digest")
     require(re.fullmatch(r"[a-f0-9]{40}",d["browser_source_revision"]) is not None,"browser source revision")
     require(a["source_guide_url"].startswith("https://"),"public HTTPS source guide required")
+    if "external_relink_delta_sha256" in d:
+        require(hex_digest(d["external_relink_delta_sha256"]),"external relink delta review pin")
     return a
 
 

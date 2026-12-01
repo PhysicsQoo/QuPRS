@@ -124,7 +124,9 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.match(text, /python-version: \["3\.11", "3\.12", "3\.13", "3\.14"\]/);
   };
   check(common);
-  for (const text of [candidate, publisher]) {
+  assert.match(publisher, /uses: \.\/\.github\/workflows\/release-artifact-ci\.yml/);
+  assert.doesNotMatch(publisher, /uses: \.\/\.github\/workflows\/platform-wheel-ci\.yml/);
+  for (const text of [candidate]) {
     assert.match(text, /uses: \.\/\.github\/workflows\/platform-wheel-ci\.yml/);
     assert.match(text, /platform_wheels:\n[\s\S]*?needs: \[verify_release_ref, build_sdist\]/);
     assert.match(text, /seal_native_wheel_notices\.py prepare/);
@@ -174,11 +176,19 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.match(preflight, /CRATES_IO_PUBLISH_ENABLED" != "true"/);
     assert.match(preflight, /scripts\/prepare_admitted_release\.py/);
     assert.doesNotMatch(preflight, /cargo (?:package|publish)|maturin|cibuildwheel/);
+    const candidate = fs.readFileSync(".github/workflows/release-artifact-ci.yml", "utf8");
+    const gate = getJob(yaml, "verify_release_ref");
+    assert.match(gate, /uses: \.\/\.github\/workflows\/release-artifact-ci\.yml/);
+    assert.match(gate, /!inputs\.recover_tag/);
+    assert.doesNotMatch(gate, /(?:runs-on|steps|secrets):/);
     for (const name of ["platform_wheels", "build_sdist", "sdist_install"]) {
-      assert.match(getJob(yaml, name), /!\(github\.event_name == 'push' && github\.ref_type == 'tag'\)/);
+      assert.doesNotMatch(yaml, new RegExp("^  " + name + ":$", "m"));
+      assert.match(getJob(candidate, name), /!\(github\.event_name == 'push' && github\.ref_type == 'tag'\)/);
     }
-    assert.match(getJob(yaml, "verify_release_ref"), /RAWMOCS_NATIVE_DISTRIBUTION_HOLD/);
-    assert.match(getJob(yaml, "verify_release_ref"), /Verify reproducible locked native crate archives without uploading\n        if: github\.event_name != 'push' \|\| github\.ref_type != 'tag'/);
+    assert.match(getJob(candidate, "verify_release_ref"), /RAWMOCS_NATIVE_DISTRIBUTION_HOLD/);
+    assert.match(getJob(candidate, "verify_release_ref"), /Verify reproducible locked native crate archives without publishing\n        if: github\.event_name != 'push' \|\| github\.ref_type != 'tag'/);
+    assert.match(getJob(candidate, "verify_release_ref"), /Retain the verified original crate archive\n        if: github\.event_name != 'push' \|\| github\.ref_type != 'tag'/);
+    assert.match(getJob(candidate, "verify_release_ref"), /name: quprs-crate-admission/);
     assert.match(preflight, /actions\/upload-artifact@v4/);
     const uploads = preflight.split(/(?=^      - uses: actions\/upload-artifact@v4$)/m)
       .filter(block => block.startsWith("      - uses: actions/upload-artifact@v4"));
@@ -597,3 +607,6 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
   const fast=fs.readFileSync('.github/workflows/dev-fast.yml','utf8');
   assert.ok(fast.includes('python3 scripts/test_install_linux_deps.py'));
 }
+
+// Historical relink delta is tested by the existing release policy owner.
+require("node:child_process").execFileSync("python3", ["scripts/test_release_relink_delta.py"], {stdio:"inherit"});

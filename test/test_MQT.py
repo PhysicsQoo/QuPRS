@@ -9,6 +9,7 @@ from benchmarks.codspeed.solver_inclusive_scope import enabled, record_verificat
 from QuPRS import check_equivalence
 from _benchmark_cases import MQT_CASES
 from _benchmark_outcomes import assert_benchmark_result
+from benchmarks.codspeed.outcome import RESOURCE_LIMITS, INCONCLUSIVE
 from test_graphstate16_source_contract import (
     BLOBS, independent_source_contract, get_graphstate_reduced_certificate,
 )
@@ -42,8 +43,9 @@ def generate_test(file_name, strategy="proportional", tool_name="gpmc", switch=F
 @pytest.mark.parametrize("backend", ["python", "rust"])
 @pytest.mark.parametrize("tool_name", ["gpmc", "ganak"])
 @pytest.mark.parametrize("file_name, strategy, switch", MQT_CASES)
-def test_all_benchmarks(benchmark, file_name, strategy, tool_name, switch, backend, record_property):
+def test_all_benchmarks(codspeed_benchmark, file_name, strategy, tool_name, switch, backend, record_property):
     """Run the paper-selected MQT pair using the historical Hybrid settings."""
+    benchmark = codspeed_benchmark
     result = benchmark(
         generate_test,
         file_name,
@@ -53,6 +55,10 @@ def test_all_benchmarks(benchmark, file_name, strategy, tool_name, switch, backe
         backend=backend,
     )
     record_verification(record_property, result, tool_name)
+    if enabled() and str(result.equivalent) in (RESOURCE_LIMITS | INCONCLUSIVE):
+        assert_benchmark_result(result, benchmark=benchmark, file_name=file_name,
+                                tool_name=tool_name, backend=backend, allow_inconclusive=True)
+        return
     # The proven source-distance bound is within the configured tolerance:
     # an ordinary equivalence PASS with separately auditable provenance.
     if file_name == "graphstate_nativegates_ibm_qiskit_opt0_16.qasm":

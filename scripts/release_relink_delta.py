@@ -1,0 +1,299 @@
+#!/usr/bin/env python3
+"""Replay an explicitly approved historical external relink witness.
+
+The historical witness is never rewritten. This is a narrow recipient-evidence
+delta check, not a new relink runtime test or a general license determination.
+"""
+import hashlib
+import io
+import json
+from pathlib import Path, PurePosixPath
+import re
+import subprocess
+import tarfile
+import urllib.request
+import zipfile
+
+from release_delivery import check_receipt, entries, require, sha
+
+PROOF = "external-relink-delta.json"
+WITNESS = "external-modified-mpfr-witness.json"
+ROUTE_FILES = (WITNESS, "external-relink-route.json", "source-relink-index.json")
+RECIPE = "prepare_external_relink_sources.py"
+PLATFORMS = {"linux-x64", "linux-arm64", "macos-intel", "macos-arm64"}
+FIRST_PARTY_NATIVE = "QuPRS/_pathsum_rust.abi3.so"
+REPLACED_SOURCE = {
+    "BUILD-INPUTS.md", "provenance/rust-receipt.json",
+    "provenance/versioned-binding.json", "rust/quprs-native-rust-source-candidate.tar.gz",
+}
+
+
+def encode(data):
+    return (json.dumps(data, sort_keys=True, indent=2) + "\n").encode()
+
+
+def file_sha(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def digest(value):
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+
+def source_inventory(path, expected, tree):
+    """Verify all tar members in a single sequential pass, without extracting."""
+    require(digest(expected) and file_sha(path) == expected, "source archive digest")
+    actual = {}
+    raw = None
+    with tarfile.open(path, "r|gz") as t:
+        for member in t:
+            n = member.name
+            p = PurePosixPath(n)
+            require(member.isfile() and p.parts and p.as_posix() == n
+                    and not p.is_absolute() and ".." not in p.parts
+                    and ".git" not in p.parts and not any(c in n for c in "\\\r\n\0"),
+                    "unsafe source member " + n)
+            require(n not in actual and not (n == "source-only-manifest.json" and raw is not None),
+                    "duplicate source member " + n)
+            stream = t.extractfile(member)
+            if n == "source-only-manifest.json":
+                require(member.size <= 8 * 1024**2, "source manifest too large")
+                raw = stream.read()
+            else:
+                actual[n] = hashlib.file_digest(stream, "sha256").hexdigest()
+    require(raw is not None, "source manifest missing")
+    manifest = json.loads(raw)
+    require(manifest["tree"] == tree and manifest["distribution_authorized"] is False
+            and manifest["status"] == "VERSIONED_SOURCE_ONLY_CANDIDATE_ONLY"
+            and actual == manifest["sources"], "source manifest or member inventory")
+    return manifest, raw
+
+
+def version_key(version):
+    require(isinstance(version, str) and re.fullmatch(r"\d+\.\d+\.\d+", version),
+            "stable version required")
+    return tuple(map(int, version.split(".")))
+
+
+def source_delta(old, old_raw, new, old_version, new_version, old_source):
+    """Require exact retention of every historical member except four replaced
+    first-party/aggregate files. Reject unexpected new external source members.
+    """
+    a, b = old["sources"], new["sources"]
+    require(REPLACED_SOURCE <= set(a) and REPLACED_SOURCE <= set(b), "source replacement inventory")
+    retained = {n: h for n, h in a.items() if n not in REPLACED_SOURCE}
+    require(retained and all(b.get(n) == h for n, h in retained.items()), "historical source or recipe drift")
+    previous_manifest = "provenance/v" + old_version.replace(".", "") + "-source-only-manifest.json"
+    new_prefix = "provenance/v" + new_version.replace(".", "")
+    allowed = {previous_manifest, new_prefix + "-crate-admission.json", new_prefix + "-relink-witness.json"}
+    added = set(b) - set(a)
+    require(allowed <= added and all(n in allowed or
+            re.fullmatch(r"toolchain/rust-\d+\.\d+\.\d+/COPYRIGHT(?:-library)?\.html", n)
+            for n in added), "unreviewed new source member")
+    require(b[previous_manifest] == sha(old_raw) and new["historical_source_only_sha256"] == old_source
+            and new["historical_source_tree"] == old["tree"], "historical source binding")
+    return retained
+
+
+def native_members(data):
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        members = entries(z)
+    return {n: sha(b) for n, b in members.items() if b[:4] == b"\x7fELF" or
+            b[:4].hex() in {"feedface", "feedfacf", "cefaedfe", "cffaedfe",
+                            "cafebabe", "bebafeca", "cafebabf", "bfbafeca"}}
+
+
+def external_members(members):
+    require(FIRST_PARTY_NATIVE in members and len(members) == 6
+            and all(digest(h) for h in members.values()), "native member inventory")
+    return {n: h for n, h in members.items() if n != FIRST_PARTY_NATIVE}
+
+
+def wheel_delta(old_delivery, current_request, dist):
+    old = {v["platform"]: v for v in old_delivery["wheels"].values()}
+    current = {v["platform"]: (n, v) for n, v in current_request["wheels"].items()}
+    require(len(old_delivery["wheels"]) == len(current_request["wheels"]) == 4
+            and set(old) == set(current) == PLATFORMS, "four-platform wheel inventory")
+    result = {}
+    for platform in sorted(PLATFORMS):
+        name, row = current[platform]
+        require(Path(name).name == name and name.endswith(".whl"), "wheel filename")
+        data = (dist / name).read_bytes()
+        require(sha(data) == row["sha256"], "current admitted wheel digest")
+        a = external_members(old[platform]["native_members"])
+        b = external_members(native_members(data))
+        require(a == b, "external native member drift " + platform)
+        result[platform] = b
+    return result
+
+
+def check_witness(raw, tree, source, members):
+    w = json.loads(raw)
+    require(w["tree"] == tree and w["source_sha256"] == source
+            and w["status"] == "EXTERNAL_MODIFIED_MPFR_RELINK_WITNESS_PASS"
+            and w["distribution_authorized"] is False
+            and w["official_wheel_modified"] is False
+            and w["rebuilt_executables_distributed"] is False
+            and isinstance(w["scope"], str) and w["scope"].strip(), "historical relink witness")
+    require(set(w["solver_observations"]) == {"ganak", "gpmc"}, "historical solver scope")
+    for name, row in w["solver_observations"].items():
+        require(row["marker"] is True and isinstance(row["original_count"], list)
+                and row["original_count"] and row["original_count"] == row["modified_count"]
+                and row["original_sha256"] == members["linux-x64"]["QuPRS/utils/wmc_tools/" + name],
+                "historical relink observation " + name)
+    return w
+
+
+def recipe_delta(old_guide, new_guide, old_request, new_request, old_count, new_count):
+    for n in ROUTE_FILES:
+        require(new_guide[n] == old_guide[n], "historical route or witness changed: " + n)
+    before = old_guide[RECIPE]
+    replacements = (
+        (old_request["source_archive"]["sha256"].encode(), new_request["source_archive"]["sha256"].encode()),
+        (old_request["engineering_tree"].encode(), new_request["engineering_tree"].encode()),
+        (('len(m["sources"])==' + str(old_count)).encode(),
+         ('len(m["sources"])==' + str(new_count)).encode()),
+    )
+    for a, b in replacements:
+        require(before.count(a) == 1 and a != b, "unexpected historical reconstruction recipe")
+        before = before.replace(a, b)
+    require(new_guide[RECIPE] == before, "recipient reconstruction recipe drift")
+    return sha(before)
+
+
+def public_asset(release, tag, name, expected, root):
+    """Read exact prior public bytes. Never trust a candidate-supplied URL."""
+    require(Path(name).name == name and digest(expected), "historical asset pin")
+    rows = [x for x in release["assets"] if x["name"] == name]
+    require(len(rows) == 1 and rows[0]["digest"] == "sha256:" + expected, "historical asset metadata " + name)
+    url = "https://github.com/PhysicsQoo/QuPRS/releases/download/" + tag + "/" + name
+    path = root / name
+    request = urllib.request.Request(url, headers={"User-Agent": "QuPRS historical evidence admission"})
+    with urllib.request.urlopen(request, timeout=60) as response, path.open("wb") as f:
+        require(response.status == 200 and response.geturl().startswith("https://"), "historical asset inaccessible")
+        total = 0
+        while chunk := response.read(1024 * 1024):
+            total += len(chunk)
+            require(total <= 1024**3, "historical asset exceeds bound")
+            f.write(chunk)
+    require(file_sha(path) == expected, "historical public asset digest " + name)
+    return path
+
+
+def load_history(tag, commit, tag_object, root, *, publishing=False):
+    """Use trusted GitHub API and commit-addressed approval, then public assets.
+    The explicit historical identity must be pinned in the current review proof.
+    """
+    from prepare_admitted_release import api, run
+    require(re.fullmatch(r"v\d+\.\d+\.\d+", tag) and re.fullmatch(r"[0-9a-f]{40}", commit)
+            and re.fullmatch(r"[0-9a-f]{40}", tag_object), "historical tag pin")
+    ref = api("git/ref/tags/" + tag)
+    obj = api("git/tags/" + tag_object)
+    require(ref["ref"] == "refs/tags/" + tag and ref["object"]["type"] == "tag"
+            and ref["object"]["sha"] == obj["sha"] == tag_object
+            and obj["tag"] == tag and obj["object"]["type"] == "commit"
+            and obj["object"]["sha"] == commit and obj["verification"]["verified"] is True
+            and obj["verification"]["reason"] == "valid", "historical signed tag")
+    ancestry = api("compare/" + commit + "...main")
+    require(ancestry["status"] in {"identical", "ahead"} and ancestry["behind_by"] == 0,
+            "historical tag outside main ancestry")
+    if publishing:
+        subprocess.run(["git", "merge-base", "--is-ancestor", commit, "HEAD"], check=True)
+    approval_raw = run("git", "show", commit + ":releases/stable-request.json")
+    a = json.loads(approval_raw)
+    require("v" + a["version"] == tag and a["distribution_authorized"] is True
+            and a["publication_authorized"] is True
+            and all(a[k] == "PASS" for k in ("license_review", "corresponding_source_review", "relink_review"))
+            and isinstance(a["review_reference"], str) and a["review_reference"].strip(),
+            "historical approval not valid")
+    release = api("releases/tags/" + tag)
+    require(release["tag_name"] == tag and release["draft"] is False and release["prerelease"] is False,
+            "historical release status")
+    request_raw = public_asset(release, tag, "release-request.json", a["request"]["sha256"], root).read_bytes()
+    r = json.loads(request_raw)
+    delivery_raw = public_asset(release, tag, "final-delivery-candidate.json", a["delivery"]["sha256"], root).read_bytes()
+    d = check_receipt(a, r, delivery_raw)
+    require(r["status"] == "RELEASE_REQUEST_CANDIDATE_ONLY" and r["version"] == a["version"]
+            and r["distribution_authorized"] is False and r["publication_authorized"] is False,
+            "historical request status")
+    for name, row in d["wheels"].items():
+        rows = [x for x in release["assets"] if x["name"] == name]
+        require(len(rows) == 1 and rows[0]["digest"] == "sha256:" + row["sha256"],
+                "historical released wheel binding")
+    guide = public_asset(release, tag, "quprs-" + tag + "-source-delivery.zip",
+                         a["delivery"]["guide_sha256"], root).read_bytes()
+    source = public_asset(release, tag, r["source_archive"]["name"], r["source_archive"]["sha256"], root)
+    return {"tag": tag, "commit": commit, "tag_object": tag_object, "approval_raw": approval_raw,
+            "request_raw": request_raw, "delivery_raw": delivery_raw, "guide": guide, "source": source}
+
+
+def derive_delta(history, r, guide, source, dist):
+    """Recompute exact proof from trusted history and current admitted bytes."""
+    a = json.loads(history["approval_raw"])
+    old_request = json.loads(history["request_raw"])
+    old = check_receipt(a, old_request, history["delivery_raw"])
+    require(version_key(a["version"]) < version_key(r["version"]) and history["tag"] == "v" + a["version"],
+            "historical version order")
+    require(sha(history["request_raw"]) == a["request"]["sha256"]
+            and sha(history["guide"]) == a["delivery"]["guide_sha256"], "historical input binding")
+    with zipfile.ZipFile(io.BytesIO(history["guide"])) as z:
+        old_guide = entries(z)
+    old_source = old_request["source_archive"]["sha256"]
+    old_tree = old_request["engineering_tree"]
+    current_source = r["source_archive"]["sha256"]
+    om, omraw = source_inventory(history["source"], old_source, old_tree)
+    nm, _ = source_inventory(source, current_source, r["engineering_tree"])
+    retained = source_delta(om, omraw, nm, a["version"], r["version"], old_source)
+    members = wheel_delta(old, r, dist)
+    require(nm["external_exact_identity"] == sum(map(len, members.values()))
+            and nm["staged_wheels"] == {v["platform"]: v["sha256"] for v in r["wheels"].values()},
+            "current source wheel binding")
+    witness = old_guide[WITNESS]
+    require(sha(witness) == old["delivery"]["external_relink_witness_sha256"], "historical witness digest")
+    w = check_witness(witness, old_tree, old_source, members)
+    recipe = recipe_delta(old_guide, guide, old_request, r, len(om["sources"]), len(nm["sources"]))
+    return {
+        "schema": 1, "status": "EXTERNAL_RELINK_DELTA_CANDIDATE_ONLY",
+        "historical_tag": history["tag"], "historical_commit": history["commit"],
+        "historical_tag_object": history["tag_object"],
+        "historical_approval_sha256": sha(history["approval_raw"]),
+        "historical_request_sha256": sha(history["request_raw"]),
+        "historical_delivery_sha256": sha(history["delivery_raw"]),
+        "historical_guide_sha256": sha(history["guide"]),
+        "historical_tree": old_tree, "historical_source_sha256": old_source,
+        "historical_witness_sha256": sha(witness), "historical_scope": w["scope"],
+        "current_tree": r["engineering_tree"], "current_source_sha256": current_source,
+        "external_native_members": members, "retained_source_members": retained,
+        "recipient_reconstruction_sha256": recipe,
+        "historical_route_files": {n: sha(old_guide[n]) for n in ROUTE_FILES},
+        "distribution_authorized": False, "publication_authorized": False,
+    }
+
+
+def check_delta_pin(a, d, guide):
+    require(a["distribution_authorized"] is True and a["publication_authorized"] is True
+            and a["relink_review"] == "PASS", "explicit current relink approval required")
+    raw = guide[PROOF]
+    expected = a["delivery"]["external_relink_delta_sha256"]
+    require(digest(expected) and sha(raw) == expected == d["delivery"]["external_relink_delta_sha256"],
+            "reviewed external relink delta digest")
+    p = json.loads(raw)
+    require(p["status"] == "EXTERNAL_RELINK_DELTA_CANDIDATE_ONLY"
+            and p["distribution_authorized"] is False and p["publication_authorized"] is False,
+            "delta proof cannot authorize")
+    return raw, p
+
+
+def verify_delta(a, r, d, guide, source, dist):
+    import tempfile
+    raw, p = check_delta_pin(a, d, guide)
+    with tempfile.TemporaryDirectory() as tmp:
+        history = load_history(p["historical_tag"], p["historical_commit"], p["historical_tag_object"],
+                               Path(tmp), publishing=True)
+        expected = derive_delta(history, r, guide, source, dist)
+    require(raw == encode(expected), "external relink delta recomputation mismatch")
+    require(d["delivery"]["external_relink_witness_sha256"] == expected["historical_witness_sha256"],
+            "delivery historical witness binding")
+    print("HISTORICAL_EXTERNAL_RELINK_DELTA_REPLAY_PASS", len(expected["external_native_members"]),
+          len(expected["retained_source_members"]), flush=True)

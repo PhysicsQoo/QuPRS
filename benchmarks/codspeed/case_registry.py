@@ -186,3 +186,17 @@ RAWMOCS_MATRIX_LONG = (
     ("qft16", "qft_nativegates_ibm_qiskit_opt0_16.qasm",
      "proportional", True, "hybrid", "positive"),
 )
+
+# A single two-qubit Grover iteration, with a phase oracle and diffusion.
+# CZ and H-CX-H implement the same controlled phase. Force WMC-only so
+# this small equivalent pair still exercises each actual Solver API.
+_GROVER2_PREFIX = 'OPENQASM 2.0;\ninclude "qelib1.inc";\nqreg q[2];\nh q[0];\nh q[1];\n'
+_GROVER2_MIDDLE = 'h q[0];\nh q[1];\nx q[0];\nx q[1];\n'
+_GROVER2_SUFFIX = 'x q[0];\nx q[1];\nh q[0];\nh q[1];\n'
+RAWMOCS_GROVER2_INPUTS = (
+    _GROVER2_PREFIX + 'cz q[0],q[1];\n' + _GROVER2_MIDDLE + 'cz q[0],q[1];\n' + _GROVER2_SUFFIX,
+    _GROVER2_PREFIX + 'h q[1];\ncx q[0],q[1];\nh q[1];\n' + _GROVER2_MIDDLE
+    + 'h q[1];\ncx q[0],q[1];\nh q[1];\n' + _GROVER2_SUFFIX,
+)
+RAWMOCS_GROVER2_CASE = ("grover2", None, "Difference", False, "wmc_only", "equivalent")
+RAWMOCS_MATRIX_FAIR = tuple(c for c in RAWMOCS_MATRIX_SHORT if c[0] != "grover4") + (RAWMOCS_GROVER2_CASE,)

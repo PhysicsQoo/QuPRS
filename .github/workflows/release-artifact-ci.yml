@@ -1,6 +1,6 @@
 # Reusable, read-only validation of actual candidate wheel/sdist archives.
 # Intentionally contains NO release or PyPI publishing job, permission or trigger.
-# Keep smoke acceptance in sync with the tag-time python-publish.yml workflow.
+# Sole candidate builder; the tag publisher calls only the read-only ref gate.
 name: Release Artifact Validation
 
 on:
@@ -11,7 +11,6 @@ permissions:
 jobs:
   verify_release_ref:
     name: Verify version and release ref
-    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.recover_tag }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -90,7 +89,7 @@ jobs:
           python3 scripts/verify_release_artifact_workflow_parity.py --self-test
           python -m unittest discover -s test -p 'test_pypi_publish_recovery.py'
 
-      - name: Verify reproducible locked native crate archives without uploading
+      - name: Verify reproducible locked native crate archives without publishing
         if: github.event_name != 'push' || github.ref_type != 'tag'
         shell: bash
         env:
@@ -118,6 +117,46 @@ jobs:
           sha256sum "$RUNNER_TEMP"/quprs-package-{first,second}/target/package/"quprs-$version.crate"
           cmp "$RUNNER_TEMP/quprs-package-first/target/package/quprs-$version.crate" \
               "$RUNNER_TEMP/quprs-package-second/target/package/quprs-$version.crate"
+          export CRATE_VERSION="$version"
+          python - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import shutil
+          import subprocess
+
+          root = Path(os.environ["RUNNER_TEMP"])
+          version = os.environ["CRATE_VERSION"]
+          name = f"quprs-{version}.crate"
+          archive = root / "quprs-package-first" / "target/package" / name
+          out = root / "quprs-crate-admission"
+          out.mkdir()
+          shutil.copyfile(archive, out / name)
+          with (out / name).open("rb") as stream:
+              digest = hashlib.file_digest(stream, "sha256").hexdigest()
+          rust = subprocess.check_output(["rustc", "--version"], text=True).split()[1]
+          assert re.fullmatch(r"\d+\.\d+\.\d+", rust), rust
+          receipt = {
+              "status": "CRATE_ADMISSION_PASS",
+              "version": version,
+              "rust_toolchain": rust,
+              "revision": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+              "tree": subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], text=True).strip(),
+              "sha256": digest,
+          }
+          (out / "crate-admission.json").write_text(json.dumps(receipt, sort_keys=True) + "\n")
+          PY
+
+      - name: Retain the verified original crate archive
+        if: github.event_name != 'push' || github.ref_type != 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: quprs-crate-admission
+          path: ${{ runner.temp }}/quprs-crate-admission/
+          if-no-files-found: error
+          retention-days: 90
 
       - name: Check platform support statements against deployment policy
         run: |
@@ -196,14 +235,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: all-builds-dist-sdist
-          path: dist/*.tar.gz
-          if-no-files-found: error
-
-      - name: Upload sdist artifact (for PyPI release - only on tags)
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-        uses: actions/upload-artifact@v4
-        with:
-          name: pypi-release-sdist
           path: dist/*.tar.gz
           if-no-files-found: error
 

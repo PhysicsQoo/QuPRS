@@ -1,5 +1,5 @@
 # Single-platform release wheel build and installed-artifact verification.
-# Both tag publishing and PR release acceptance invoke exactly this workflow.
+# Only the reusable candidate validation workflow invokes this builder.
 name: Platform wheel build and smoke
 on:
   workflow_call:
@@ -86,14 +86,6 @@ jobs:
           path: ./wheelhouse/*.whl
           if-no-files-found: error
 
-      - name: Upload wheel artifacts (for PyPI release - only on tags)
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-        uses: actions/upload-artifact@v4
-        with:
-          name: pypi-release-wheels-${{ inputs.os }}
-          path: ./wheelhouse/*.whl
-          if-no-files-found: error
-
   artifact_install:
     name: Wheel smoke (${{ inputs.os }}, py${{ matrix.python-version }})
     needs: build_wheels
@@ -174,8 +166,7 @@ jobs:
           python -m pytest -q "$GITHUB_WORKSPACE/test/test_rawmocs_python_api.py" "$GITHUB_WORKSPACE/test/test_default_rust_backend.py" --junitxml="$RUNNER_TEMP/rawmocs-consumer.xml"
           echo RAWMOCS_RELEASE_WHEEL_CONSUMER_PASS "$platform"
 
-      # The PR and tag workflow has its own artifact-install jobs; keep the
-      # same representative consumer typing gate as release-artifact-ci.yml.
+      # The shared candidate workflow owns installed-artifact typing checks.
       - name: Check wheel typing from outside source with mypy
         if: inputs.os == 'ubuntu-latest' && matrix.python-version == '3.12'
         shell: bash

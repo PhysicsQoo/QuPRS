@@ -23,6 +23,7 @@ on:
       - 'rust/**'
       - 'pyproject.toml'
       - 'scripts/check_coverage_xml.py'
+      - 'scripts/check_pytest_plugins.py'
       - '.github/workflows/pytest.yml'
       - '.github/scripts/ci-pytest-push-impact.cjs'
       - '.github/scripts/test-pytest-push-impact.cjs'

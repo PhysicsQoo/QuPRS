@@ -32,6 +32,7 @@ on:
       - '.github/workflows/solver-cross-backend-conformance.yml'
       - '.github/workflows/wmc-conservative-policy.yml'
       - 'scripts/check_coverage_xml.py'
+      - 'scripts/check_pytest_plugins.py'
       - '.github/workflows/pytest.yml'
       - '.github/workflows/native-cross-platform-pr.yml'
   workflow_dispatch:

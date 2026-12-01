@@ -88,26 +88,61 @@ def plan_shards(shards, *, expected, shard_count=5):
     }
 
 
+def balanced_assignment(weights, reserve):
+    """Deterministic LPT with a fixed per-shard non-measurement reserve."""
+    if (len(reserve) != 5 or any(type(v) is not int or v < 0 for v in reserve)
+            or any(type(v) is not int or v < 0 for v in weights.values())):
+        raise ValueError("Invalid scheduling cost or reserve")
+    loads, counts, result = list(reserve), [0] * 5, {}
+    for uri in sorted(weights, key=lambda key: (-weights[key], key)):
+        idx = min(range(5), key=lambda i: (loads[i], counts[i], i))
+        result[uri] = idx
+        loads[idx] += weights[uri]
+        counts[idx] += 1
+    return result
+
+
 def load_assignment():
     path = Path(__file__).with_name("ci_shard_assignment.json")
     doc = json.loads(path.read_text())
-    if doc.get("schema") != "quprs-ci-shard-assignment-v1":
+    if doc.get("schema") != "quprs-ci-shard-assignment-v2":
         raise ValueError("Invalid scheduling plan schema")
+    reserve = doc["shard_reserve_us"]
+    sources = doc["source_runs"]
+    if (len(sources) != 3 or len({s["run"] for s in sources}) != 3
+            or [s["role"] for s in sources] != ["training", "training", "holdout"]):
+        raise ValueError("Invalid scheduling evidence cohort")
     cases = doc["cases"]
     if len(cases) != 44:
         raise ValueError("Expected 44 pinned scheduling cases")
-    original = {i: {} for i in range(5)}
-    selected = {}
+    baseline, selected, weights = {}, {}, {}
     for uri, row in cases.items():
-        baseline, candidate = row["baseline_shard"], row["candidate_shard"]
-        if type(baseline) is not int or baseline not in original or type(candidate) is not int or candidate not in original:
+        old, candidate = row["baseline_shard"], row["candidate_shard"]
+        if type(old) is not int or old not in range(5) or type(candidate) is not int or candidate not in range(5):
             raise ValueError("Invalid scheduling shard index")
-        original[baseline][uri] = row["cost_us"]
-        selected[uri] = candidate
-    expected = plan_shards(original, expected=cases)["candidate_assignment"]
-    expected = {uri: 1 - idx if idx < 2 else idx for uri, idx in expected.items()}
-    if selected != expected:
+        observed = row["observed_cost_us"]
+        if (len(observed) != 3 or any(type(v) is not int or v < 0 for v in observed)
+                or row["cost_us"] != max(observed[:2])):
+            raise ValueError("Invalid scheduling training cost")
+        baseline[uri], selected[uri], weights[uri] = old, candidate, row["cost_us"]
+    old_digest = hashlib.sha256("\n".join(f"{uri}\t{baseline[uri]}" for uri in sorted(baseline)).encode()).hexdigest()
+    if old_digest != doc["baseline_assignment_sha256"]:
+        raise ValueError("Baseline assignment digest mismatch")
+    if selected != balanced_assignment(weights, reserve) or set(selected.values()) != set(range(5)):
         raise ValueError("Pinned assignment differs from reviewed deterministic LPT")
+    replay = []
+    for i, source in enumerate(sources):
+        def totals(assignment):
+            loads = list(reserve)
+            for uri, idx in assignment.items():
+                loads[idx] += cases[uri]["observed_cost_us"][i]
+            return loads
+        before, after = totals(baseline), totals(selected)
+        if max(after) >= max(before):
+            raise ValueError("Pinned assignment regresses observed scheduling replay")
+        replay.append({"run": source["run"], "baseline_cost_us": before, "candidate_cost_us": after})
+    if doc["replay"] != replay:
+        raise ValueError("Scheduling replay summary mismatch")
     digest = hashlib.sha256("\n".join(f"{uri}\t{selected[uri]}" for uri in sorted(selected)).encode()).hexdigest()
     if digest != doc["assignment_sha256"]:
         raise ValueError("Scheduling assignment digest mismatch")

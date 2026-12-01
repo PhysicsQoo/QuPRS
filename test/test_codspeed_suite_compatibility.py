@@ -254,6 +254,14 @@ def test_pinned_cost_partition_is_full_and_matches_reviewed_assignment():
     assert set.union(*subsets) == set(selected)
     assert sum(map(len, subsets)) == 44
     assert len(subsets[1]) == 1
+    # The single longest training case remains isolated from fixed shard-0 work.
+    from benchmarks.codspeed.ci_shard_plan import balanced_assignment
+    weights = {"long": 100, "a": 60, "b": 50, "c": 40, "d": 30, "e": 20}
+    first = balanced_assignment(weights, [40, 0, 0, 0, 0])
+    assert first["long"] == 1
+    assert first == balanced_assignment(dict(reversed(list(weights.items()))), [40, 0, 0, 0, 0])
+    with pytest.raises(ValueError):
+        balanced_assignment(weights, [0] * 4)
     with pytest.raises(ValueError):
         select_shard(list(selected)[:-1], 0)
     with pytest.raises(ValueError):

@@ -100,6 +100,9 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - name: Reject conflicting fairness pilot selections
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.include_solver_fairness && (inputs.include_solver_cpu || inputs.pilot_only) }}
+        run: exit 1
       - name: CodSpeed-specific source-impact negative contracts
         run: node .github/scripts/test-codspeed-pr-impact.cjs
       - id: source_scope
@@ -803,6 +806,7 @@ jobs:
       # Base SHA is an explicit manual WallTime request, never an implicit PR base.
       BASE_SHA: ${{ github.event_name == 'workflow_dispatch' && inputs.base_sha || '' }}
       SOLVER_CPU: ${{ github.event_name == 'workflow_dispatch' && inputs.include_solver_cpu }}
+      SOLVER_FAIRNESS: ${{ github.event_name == 'workflow_dispatch' && inputs.include_solver_fairness }}
       RUST_MEMORY: ${{ github.event_name == 'workflow_dispatch' && inputs.include_rust_memory }}
       CROSS_METHOD: ${{ github.event_name == 'workflow_dispatch' && inputs.include_cross_method }}
       PYTHON_CORE: ${{ github.event_name == 'workflow_dispatch' && inputs.include_python_core }}
@@ -851,6 +855,10 @@ jobs:
           python scripts/check_codspeed_walltime_handoff.py audit --sha "$HEAD_SHA" --artifacts cross-evidence \
             --walltime-base-sha "$BASE_SHA" --summary "$GITHUB_STEP_SUMMARY" \
             --output simulation-first-receipt.json
+      - name: Check requested three-solver fairness pilot evidence
+        if: ${{ env.SOLVER_FAIRNESS == 'true' }}
+        run: |
+          python scripts/check_codspeed_fairness.py --sha "$HEAD_SHA" --artifacts cross-evidence --output solver-fairness-receipt.json
       - name: Check exact SHA, five shards, native core, and Solver verdict
         shell: bash
         run: |
@@ -872,6 +880,7 @@ jobs:
           path: |
             cross-instrument-report.json
             simulation-first-receipt.json
+            solver-fairness-receipt.json
           if-no-files-found: warn
           retention-days: 14
 

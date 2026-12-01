@@ -97,7 +97,7 @@ jobs:
             test_release_evidence test_release_collect test_release_acquire \
             test_release_seal test_release_candidate_policy test_release_package_receipt \
             test_release_package_matrix test_release_native_chain test_release_source_members \
-            test_reconcile_crate
+            test_reconcile_crate test_reconcile_github_release
           echo QUPRS_RELEASE_EVIDENCE_CONTRACT_PASS
 
       - name: Check platform support statements against deployment policy

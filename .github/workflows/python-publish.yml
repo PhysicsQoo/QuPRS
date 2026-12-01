@@ -41,6 +41,8 @@ on:
       - 'scripts/release_artifact_smoke.py'
       - 'scripts/reconcile_crate.py'
       - 'scripts/test_reconcile_crate.py'
+      - 'scripts/reconcile_github_release.py'
+      - 'scripts/test_reconcile_github_release.py'
       - 'scripts/release_seal.py'
       - 'scripts/test_release_seal.py'
       - 'scripts/prepare_admitted_release.py'
@@ -417,26 +419,20 @@ jobs:
             if [[ -f admission-seal.json ]]; then sha256sum -- admission-seal.json >> SHA256SUMS.txt; fi
           )
 
-      - name: Create GitHub Release with Python and Rust artifacts
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ github.ref_name }}
-          name: Release ${{ github.ref_name }}
-          prerelease: ${{ contains(github.ref_name, '-') }}
-          make_latest: ${{ contains(github.ref_name, '-') && 'false' || 'true' }}
-          body: |
-            ## QuPRS ${{ github.ref_name }}
-
-            Python: [QuPRS on PyPI](https://pypi.org/project/QuPRS/${{ steps.prepare.outputs.python_version }}/) — install with `pip install QuPRS==${{ steps.prepare.outputs.python_version }}`.
-
-            Rust: [quprs on crates.io](https://crates.io/crates/quprs/${{ steps.prepare.outputs.version }}) — install with `cargo add quprs@${{ steps.prepare.outputs.version }}`. Native Hybrid/WMC execution requires an external GPMC or Ganak solver.
-
-            [Changelog](https://github.com/PhysicsQoo/QuPRS/blob/${{ github.ref_name }}/CHANGELOG.md).
-
-            This release includes the exact reviewed Python wheels, Python source distribution, corresponding-source archive, matching Rust .crate and SHA-256 checksums.
-          files: ${{ runner.temp }}/release-assets/*
-          fail_on_unmatched_files: true
-          overwrite_files: false
+      - name: Reconcile GitHub Release by exact asset bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/release-notes.md" <<'NOTES'
+          ## QuPRS ${{ github.ref_name }}
+          Python: [QuPRS on PyPI](https://pypi.org/project/QuPRS/${{ steps.prepare.outputs.python_version }}/) — install with `pip install QuPRS==${{ steps.prepare.outputs.python_version }}`.
+          Rust: [quprs on crates.io](https://crates.io/crates/quprs/${{ steps.prepare.outputs.version }}) — install with `cargo add quprs@${{ steps.prepare.outputs.version }}`. Native Hybrid/WMC execution requires an external GPMC or Ganak solver.
+          [Changelog](https://github.com/PhysicsQoo/QuPRS/blob/${{ github.ref_name }}/CHANGELOG.md).
+          This release includes the exact reviewed Python wheels, Python source distribution, corresponding-source archive, matching Rust .crate and SHA-256 checksums.
+          NOTES
+          python3 scripts/reconcile_github_release.py --directory "$RUNNER_TEMP/release-assets" --notes "$RUNNER_TEMP/release-notes.md"
 
 
   # Exceptional recovery uses the same crates.io Trusted Publishing identity.

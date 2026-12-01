@@ -288,7 +288,8 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.match(rust, /scripts\/reconcile_crate\.py plan/);
     assert.match(rust, /scripts\/reconcile_crate\.py verify/);
     assert.match(rust, /steps\.crate_plan\.outputs\.publish_required == 'true'/);
-    assert.match(release, /overwrite_files: false/);
+    assert.match(release, /scripts\/reconcile_github_release\.py --directory/);
+    assert.doesNotMatch(release, /--clobber|action-gh-release/);
     for (const [block, partition] of [[python,"python"],[rust,"native"],[release,"python"],[release,"native"],[release,"source"]]) {
       assert.ok(block.includes("artifact-ids: ${{ needs.rust_preflight.outputs."+partition+"_artifact_id }}"),"Missing exact handoff ID: "+partition);
       assert.ok(block.includes("scripts/prepare_admitted_release.py --verify-handoff "+partition+" "), "Missing seal handoff verification: "+partition);
@@ -299,14 +300,14 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     }
     assert.match(release, /needs: \[verify_release_ref, rust_preflight, publish, publish_crates_io\]/,
       "GitHub Release must wait for successful publication to both registries");
-    assert.match(release, /softprops\/action-gh-release@v2/);
+
     assert.match(release, /sha256sum -c SHA256SUMS/,
       "GitHub release must attach the checked immutable crate");
     assert.match(release, /cp "\$RUNNER_TEMP\/rust-dist\/\$crate" "\$RUNNER_TEMP\/release-assets\/\$crate"/);
     assert.doesNotMatch(release, /static\.crates\.io/,
       "GitHub release must not depend on a second registry CDN request");
     assert.match(release, /SHA256SUMS.txt/);
-    assert.match(release, /release-assets\/\*/);
+    assert.match(release, /--directory "\$RUNNER_TEMP\/release-assets"/);
     assert.match(release, /https:\/\/pypi\.org\/project\/QuPRS\//);
     assert.match(release, /https:\/\/crates\.io\/crates\/quprs\//);
   }
@@ -361,7 +362,7 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     ["Python skips seal handoff", x => x.replace("--verify-handoff python dist", "--unchecked python dist")],
     ["Rust registry plan bypassed", x => x.replace("scripts/reconcile_crate.py plan", "scripts/unchecked.py plan")],
     ["Rust registry verification bypassed", x => x.replace("scripts/reconcile_crate.py verify", "scripts/unchecked.py verify")],
-    ["GitHub Release permits overwrite", x => x.replace("overwrite_files: false", "overwrite_files: true")],
+    ["GitHub Release bypasses reconciliation", x => x.replace("scripts/reconcile_github_release.py --directory", "scripts/unchecked.py --directory")],
     ["Rust package digest is not checked", x => x.replace(
       "sha256sum -c SHA256SUMS", "echo skip-checksum")],
     ["Rust publishes workspace directly", x => x.replace(

@@ -4,6 +4,7 @@ on:
   push:
     branches: [experiment/v0181-final-delivery]
     paths:
+      - 'releases/source-v0.18.1-approval.json'
       - 'releases/source-delivery-review-candidate.json'
       - 'scripts/deliver_release_source.py'
       - '.github/workflows/fixed-host-solver-validation.yml'
@@ -202,13 +203,13 @@ jobs:
           retention-days: 90
           if-no-files-found: error
 
-  source-delivery-plan:
+  source-delivery-publish:
     if: github.event_name == 'push' && github.ref_name == 'experiment/v0181-final-delivery'
-    name: Plan immutable source-only delivery (read-only)
+    name: Publish owner-approved source only and read back public bytes
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 20
     permissions:
-      contents: read
+      contents: write
       actions: read
     steps:
       - uses: actions/checkout@v4
@@ -217,13 +218,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Verify exact source-only delivery inputs without publication
+      - name: Deliver exactly approved source assets
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python scripts/deliver_release_source.py "$RUNNER_TEMP/source-plan" --review releases/source-delivery-review-candidate.json
+        run: python scripts/deliver_release_source.py "$RUNNER_TEMP/source-delivery" --review releases/source-delivery-review-candidate.json --publish --approval releases/source-v0.18.1-approval.json
       - uses: actions/upload-artifact@v4
         with:
-          name: quprs-v0181-source-delivery-plan
-          path: ${{ runner.temp }}/source-plan/
+          name: quprs-v0181-source-public-delivery
+          path: ${{ runner.temp }}/source-delivery/
           if-no-files-found: error
           retention-days: 90

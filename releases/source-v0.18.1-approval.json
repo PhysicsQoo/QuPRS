@@ -1,0 +1,17 @@
+{
+  "source_publication_authorized": true,
+  "license_review": "PASS",
+  "corresponding_source_review": "PASS",
+  "relink_review": "PASS",
+  "tag": "source-v0.18.1",
+  "engineering_tree": "d497cf6da60237b76cf3a1ea95968abe9117a3ce",
+  "review_request_sha256": "4f5c153e969f3a8f3c99f0f22cc329b69a1f46a29cbf9f9c3ec291542c0f599f",
+  "delivery_receipt_sha256": "76cfb70daef5e33712dbc337864607e00d70100dde7e69065928f8e611699b44",
+  "assets": {
+    "quprs-v0.18.1-source-only-candidate.tar.gz": "a57b57ae068f214966f380592bf06f3082dae7994b4ffc095bb15a8b883ac767",
+    "quprs-v0.18.1-source-delivery.zip": "343d490e921904289d30b2787fc5e984e2e3c5165e97845f7c97564d5c67f66d"
+  },
+  "review_reference": "Owner explicit approval (允許發佈), 2026-12-01 Asia/Taipei, in response to the named v0.18.1 release candidate and immediately preceding review summary. Authorizes the fixed source assets and conditional stable publication after all remaining gates; accepts documented historical evidence scope, not independent legal certification.",
+  "publisher_revision": "10a978701559fd61aedb81ee5e77f52a628048cf",
+  "delivery_artifact_id": 15433603035
+}

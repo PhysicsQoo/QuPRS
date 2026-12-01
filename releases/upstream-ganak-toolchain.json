@@ -1,0 +1,44 @@
+{
+  "schema": 1,
+  "status": "HISTORICAL_UPSTREAM_LOG_OBSERVATIONS_ONLY",
+  "solver": "ganak",
+  "repository": "meelgroup/ganak",
+  "source": "b4ca02f78301aadeb7fa9acb5ed1524dc3fa0281",
+  "run_id": 37997932960,
+  "release_id": 408424292,
+  "publication_job_id": 114071444096,
+  "platforms": {
+    "ubuntu-latest": {
+      "job_id": 114048614787,
+      "archive": "ganak-v2.8.0-linux-amd64.tar.gz",
+      "archive_sha256": "bea7150787a1e8f2b1bd658cb5a3c227d631d25054f5ff77ce23422e1c8b040c",
+      "compiler_log": "2026-10-09T22:17:59.7788545Z -- The CXX compiler identification is GNU 13.3.0",
+      "source_log": "2026-10-09T22:18:25.1110957Z c o Ganak SHA1: b4ca02f78301aadeb7fa9acb5ed1524dc3fa0281",
+      "publication_log": "2026-10-09T23:32:53.5357823Z ✅ Uploaded ganak-v2.8.0-linux-amd64.tar.gz"
+    },
+    "ubuntu-24.04-arm": {
+      "job_id": 114048614839,
+      "archive": "ganak-v2.8.0-linux-arm64.tar.gz",
+      "archive_sha256": "9ee6c7fabb4e6bd9a7e2819365d5ccecc0a6ff70cf989a2c601c8d0db2156ca9",
+      "compiler_log": "2026-10-09T22:16:46.4072103Z -- The CXX compiler identification is GNU 13.3.0",
+      "source_log": "2026-10-09T22:17:09.9227687Z c o Ganak SHA1: b4ca02f78301aadeb7fa9acb5ed1524dc3fa0281",
+      "publication_log": "2026-10-09T23:32:53.2489495Z ✅ Uploaded ganak-v2.8.0-linux-arm64.tar.gz"
+    },
+    "macos-15-intel": {
+      "job_id": 114048614493,
+      "archive": "ganak-v2.8.0-mac-x86_64.tar.gz",
+      "archive_sha256": "9e28620a3ae5b5758a10dcc90b901ddee6b54cb04449d7b0ba076aac1bf0b42a",
+      "compiler_log": "2026-10-09T23:27:32.6480600Z -- The CXX compiler identification is AppleClang 17.0.0.17000013",
+      "source_log": "2026-10-09T23:32:28.1599210Z c o Ganak SHA1: b4ca02f78301aadeb7fa9acb5ed1524dc3fa0281",
+      "publication_log": "2026-10-09T23:32:52.5299149Z ✅ Uploaded ganak-v2.8.0-mac-x86_64.tar.gz"
+    },
+    "macos-15": {
+      "job_id": 114048614875,
+      "archive": "ganak-v2.8.0-mac-arm64.tar.gz",
+      "archive_sha256": "8a95b99c5452224cee67898ae89dfaa4cb2cea7386ca13fca317b4dace4eb85b",
+      "compiler_log": "2026-10-09T23:25:41.5692400Z -- The CXX compiler identification is AppleClang 17.0.0.17000013",
+      "source_log": "2026-10-09T23:29:40.3977520Z c o Ganak SHA1: b4ca02f78301aadeb7fa9acb5ed1524dc3fa0281",
+      "publication_log": "2026-10-09T23:32:52.4154498Z ✅ Uploaded ganak-v2.8.0-mac-arm64.tar.gz"
+    }
+  }
+}

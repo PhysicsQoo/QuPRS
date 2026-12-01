@@ -129,6 +129,9 @@ jobs:
         run: |
           set -euo pipefail
           cp "$RUNNER_TEMP/quprs-toolchain-capture/toolchain-environment.json" "$RUNNER_TEMP/quprs-wheel-linkage/"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            cp "$RUNNER_TEMP/quprs-toolchain-capture/gpmc-upstream.tar.gz" "$RUNNER_TEMP/quprs-wheel-linkage/"
+          fi
           python scripts/capture_release_toolchain.py bind --kind wheel --component "wheel-${{ inputs.os }}" --folder wheelhouse \
             --snapshot "$RUNNER_TEMP/quprs-wheel-linkage/toolchain-environment.json" --output "$RUNNER_TEMP/quprs-wheel-linkage/toolchain-receipt.json"
 

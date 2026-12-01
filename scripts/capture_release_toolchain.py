@@ -208,7 +208,12 @@ def main():
     if a.command == 'browser':
         write(a.output, browser_snapshot(a.root, a.component))
     elif a.command == 'snapshot':
-        write(a.output, snapshot(a.root, a.kind, a.cmake_cache))
+        row = snapshot(a.root, a.kind, a.cmake_cache)
+        if a.kind == 'wheel' and row['details']['gpmc_route'] == 'upstream-release' and row['details']['system'] == 'Darwin':
+            from release_solver_chain import original_gpmc_archive, ARCHIVE
+            with (a.output.parent/ARCHIVE).open('xb') as stream:
+                stream.write(original_gpmc_archive(a.root, row))
+        write(a.output, row)
     else:
         write(a.output, bind(a.snapshot.read_bytes(), a.root, a.kind, a.component, a.folder))
 

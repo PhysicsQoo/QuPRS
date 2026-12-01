@@ -51,9 +51,7 @@ dev = [
     "pytest-xdist",
     "pytest-cov",
     "flake8",
-    "pytest-benchmark",
     "pytest-codspeed",
-    "pytest-html",
     "pandas",
     "tqdm"
 ]

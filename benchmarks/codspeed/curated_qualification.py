@@ -6,6 +6,9 @@ import math
 PRIMARY = ("gpmc", "rawmocs")
 POSITIVE = {"equivalent", "equivalent*"}
 SCOPE = "native_elapsed_screening_only"
+SUITE = "quprs-curated-e2e-simulation-v1"
+OPTIONS = dict(rr_tolerance=1e-10, approximate_distance_tolerance=1e-8,
+               wmc_phase_tolerance=1e-8, gpmc_precision_digits=30)
 
 
 def route(row):

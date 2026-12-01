@@ -112,7 +112,7 @@ jobs:
       - name: CodSpeed-specific source-impact negative contracts
         run: node .github/scripts/test-codspeed-pr-impact.cjs
       - name: Offline bounded fairness receipt contracts
-        run: python -m unittest scripts.test_check_codspeed_fairness scripts.test_codspeed_reference_outcomes scripts.test_codspeed_curated_source_identity scripts.test_codspeed_curated_qualification
+        run: python -m unittest scripts.test_check_codspeed_fairness scripts.test_codspeed_reference_outcomes scripts.test_codspeed_curated_source_identity scripts.test_codspeed_curated_qualification scripts.test_codspeed_curated_plan
       - name: Cross-attempt measurement selection contracts
         run: node .github/scripts/test-codspeed-artifact-selection.cjs
       - name: Network-free CodSpeed bootstrap contracts

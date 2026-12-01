@@ -18,13 +18,10 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from benchmarks.codspeed.curated_qualification import PRIMARY, qualify
+from benchmarks.codspeed.curated_qualification import OPTIONS, PRIMARY, SUITE, qualify
 from benchmarks.codspeed.suite_compat import candidate_source_hashes, load_catalog, suite_spec_digest
 
-SUITE = "quprs-curated-e2e-simulation-v1"
 MARKER = "QUPRS_CURATED_QUALIFICATION "
-OPTIONS = dict(rr_tolerance=1e-10, approximate_distance_tolerance=1e-8,
-               wmc_phase_tolerance=1e-8, gpmc_precision_digits=30)
 
 
 def git(*args):
@@ -52,7 +49,7 @@ def oracle(case, hashes):
                 certified_epsilon_distance=False)
     if widths[0] != widths[1]:
         return dict(base, status="SOURCE_WIDTH_MISMATCH")
-    if widths[0] > 8:
+    if widths[0] < 1 or widths[0] > 8:
         return dict(base, status="INDEPENDENT_ORACLE_REQUIRED")
     a, b = [np.asarray(Operator(c).data, dtype=np.complex128) for c in circuits]
     dimension = a.shape[0]
@@ -121,6 +118,8 @@ def run(args):
         raise ValueError("qualification requires a clean tracked exact HEAD")
     if not 0 < args.timeout < args.watchdog or not 0 < args.max_seconds <= args.watchdog:
         raise ValueError("invalid timeout/watchdog/screening budget")
+    if args.output.exists():
+        raise FileExistsError("qualification receipt already exists")
     hashes = candidate_source_hashes(suite, ROOT)
     cases = [c for c in suite["candidates"] if not args.case or c["id"] == args.case]
     if not cases:

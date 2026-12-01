@@ -5,9 +5,9 @@ from benchmarks.codspeed.curated_qualification import qualify
 
 class QualificationTest(unittest.TestCase):
     def setUp(self):
-        self.case = dict(id="fixture", method="hybrid", strategy="proportional")
+        self.case = dict(id="fixture", method="hybrid", strategy="proportional",
+                         expected_verdict="equivalent_or_phase")
         self.hashes = ["a"*64, "b"*64]
-        self.oracle = dict(source_sha256=self.hashes, status="NUMERICAL_SOURCE_SANITY_PASS")
         self.rows = [dict(case_id="fixture", backend="rust", source_sha256=self.hashes,
                           method="hybrid", strategy="proportional", solver=s,
                           status="COMPLETED", verdict="equivalent", solver_invoked=True,
@@ -15,7 +15,7 @@ class QualificationTest(unittest.TestCase):
                      for s in ("gpmc", "rawmocs")]
 
     def decision(self):
-        return qualify(self.case, "rust", self.hashes, self.rows, self.oracle, max_seconds=5)
+        return qualify(self.case, "rust", self.hashes, self.rows, max_seconds=5)
 
     def test_wmc_pair(self):
         self.assertEqual(self.decision()["arms"], ["gpmc", "rawmocs"])
@@ -53,9 +53,10 @@ class QualificationTest(unittest.TestCase):
         self.rows[0]["verdict"] = "not_equivalent"
         self.assertEqual(self.decision()["status"], "HOLD_VERDICT")
 
-    def test_missing_oracle(self):
-        self.oracle["status"] = "INDEPENDENT_ORACLE_REQUIRED"
-        self.assertEqual(self.decision()["status"], "HOLD_INDEPENDENT_SOURCE")
+    def test_no_oracle_needed(self):
+        decision = self.decision()
+        self.assertEqual(decision["status"], "READY_FOR_SIMULATION_PILOT")
+        self.assertFalse(decision["independent_proof_claimed"])
 
     def test_over_budget(self):
         self.rows[1]["elapsed_seconds"] = 6
@@ -66,8 +67,8 @@ class QualificationTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.decision()
 
-    def test_oracle_source_mismatch(self):
-        self.oracle["source_sha256"] = ["c"*64, "b"*64]
+    def test_invalid_source_expectation(self):
+        self.case["expected_verdict"] = "not_equivalent"
         with self.assertRaises(ValueError):
             self.decision()
 

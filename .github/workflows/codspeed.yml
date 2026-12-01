@@ -118,7 +118,7 @@ jobs:
       - name: CodSpeed-specific source-impact negative contracts
         run: node .github/scripts/test-codspeed-pr-impact.cjs
       - name: Offline bounded fairness receipt contracts
-        run: python -m unittest scripts.test_check_codspeed_fairness scripts.test_codspeed_reference_outcomes scripts.test_codspeed_curated_source_identity scripts.test_codspeed_curated_qualification scripts.test_codspeed_curated_plan scripts.test_codspeed_native_measurement_scope scripts.test_codspeed_curated_export scripts.test_codspeed_qcec_source_oracle
+        run: python -m unittest scripts.test_check_codspeed_fairness scripts.test_codspeed_reference_outcomes scripts.test_codspeed_curated_source_identity scripts.test_codspeed_curated_qualification scripts.test_codspeed_curated_plan scripts.test_codspeed_native_measurement_scope scripts.test_codspeed_curated_export
       - name: Cross-attempt measurement selection contracts
         run: node .github/scripts/test-codspeed-artifact-selection.cjs
       - name: Network-free CodSpeed bootstrap contracts
@@ -1171,12 +1171,9 @@ jobs:
           python -m pip install --no-deps "$target"
           python -c 'import rawmocs,sys; assert rawmocs.__version__ == sys.argv[1]' "$version"
           printf '%s  %s\n' "$expected" "$filename" > "$evidence/rawmocs-wheel.sha256"
-          python -m pip install --only-binary=:all: mqt-qcec==3.12.0 mqt-core==3.12.0
           for backend in python rust; do
-            reuse=()
-            if [[ "$backend" == rust ]]; then reuse=(--reuse-source-oracles "$evidence/qualification-python.json"); fi
             python scripts/qualify_codspeed_curated_e2e.py --sha "$HEAD_SHA" --backend "$backend" \
-              --output "$evidence/qualification-$backend.json" "${reuse[@]}"
+              --output "$evidence/qualification-$backend.json"
           done
           export QUPRS_CURATED_EVIDENCE_DIR="$evidence"
           python -m pytest benchmarks/codspeed/test_curated_e2e.py -q --collect-only

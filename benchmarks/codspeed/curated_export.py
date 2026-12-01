@@ -78,16 +78,10 @@ def audit_export(plans, receipt_hashes, raw, outcomes, manifest, *, head, tree, 
 
 def load_plans(folder, suite, hashes, *, head, tree):
     from benchmarks.codspeed.curated_plan import build_plan
-    plans, receipt_hashes, documents = {}, {}, {}
+    plans, receipt_hashes = {}, {}
     for backend in BACKENDS:
         payload = (Path(folder) / f"qualification-{backend}.json").read_bytes()
-        documents[backend] = json.loads(payload)
-        plans[backend] = build_plan(documents[backend], suite, hashes,
+        plans[backend] = build_plan(json.loads(payload), suite, hashes,
                                     sha=head, tree=tree, backend=backend)
         receipt_hashes[backend] = sha(payload)
-    if (documents["python"].get("source_oracle_producer_sha256") is not None
-            or documents["rust"].get("source_oracle_producer_sha256") != receipt_hashes["python"]
-            or {r["case_id"]: r["oracle"] for r in documents["python"]["records"]}
-               != {r["case_id"]: r["oracle"] for r in documents["rust"]["records"]}):
-        raise ValueError("shared source oracle receipt mismatch")
     return plans, receipt_hashes

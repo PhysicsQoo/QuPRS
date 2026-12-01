@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Bounded same-source E2E qualification. Native elapsed cost is screening only.
 
-No automatic promotion, no new CI, no scientific certification from a
-complex128 oracle. Larger independent source checks remain explicit HOLD.
+Use existing pinned source pairs and expected verdicts for performance screening.
+No new independent oracle, scientific certification or automatic promotion.
 """
 from __future__ import annotations
 
@@ -18,10 +18,8 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from benchmarks.codspeed.curated_qualification import OPTIONS, PRIMARY, SUITE, qualify
+from benchmarks.codspeed.curated_qualification import OPTIONS, PRIMARY, QUALIFICATION_SCHEMA, SUITE, qualify
 from benchmarks.codspeed.suite_compat import candidate_source_hashes, load_catalog, suite_spec_digest
-from benchmarks.codspeed.qcec_source_oracle import evaluate as qcec_evaluate
-from benchmarks.codspeed.curated_plan import validate_oracle
 
 MARKER = "QUPRS_CURATED_QUALIFICATION "
 
@@ -36,34 +34,6 @@ def sha(path):
 
 def catalog():
     return next(s for s in load_catalog()["suites"] if s["suite_id"] == SUITE)
-
-
-def oracle(case, hashes):
-    # Import only in the independent source check, not the measured region.
-    import numpy as np
-    import qiskit
-    from qiskit import QuantumCircuit
-    from qiskit.quantum_info import Operator
-    paths = [ROOT / p for p in case["pair_paths"]]
-    circuits = [QuantumCircuit.from_qasm_str(p.read_text()) for p in paths]
-    widths = [c.num_qubits for c in circuits]
-    base = dict(source_sha256=hashes, qubits=widths, qiskit_version=qiskit.__version__,
-                certified_epsilon_distance=False)
-    if widths[0] != widths[1]:
-        return dict(base, status="SOURCE_WIDTH_MISMATCH")
-    if widths[0] < 1:
-        return dict(base, status="INDEPENDENT_ORACLE_REQUIRED")
-    if widths[0] > 8:
-        return qcec_evaluate(circuits, base)
-    a, b = [np.asarray(Operator(c).data, dtype=np.complex128) for c in circuits]
-    dimension = a.shape[0]
-    overlap = np.vdot(a, b) / dimension
-    phase = overlap / abs(overlap) if abs(overlap) else 0j
-    residual = float(np.linalg.norm(b - phase * a, ord="fro") / np.sqrt(dimension))
-    errors = [float(np.linalg.norm(u.conj().T @ u - np.eye(dimension), ord="fro")) for u in (a, b)]
-    ok = residual < 1e-10 and max(errors) < 1e-10
-    return dict(base, status="NUMERICAL_SOURCE_SANITY_PASS" if ok else "SOURCE_SANITY_FAIL",
-                phase_corrected_frobenius_normalized=residual, unitarity_residuals=errors)
 
 
 def worker(case, backend, solver, timeout):
@@ -128,47 +98,20 @@ def run(args):
     cases = [c for c in suite["candidates"] if not args.case or c["id"] == args.case]
     if not cases:
         raise ValueError("unknown case")
-    # A same-job second backend can reuse the first backend\'s source-only
-    # evidence. Never reuse solver observations or qualification decisions.
-    prior = None
-    if args.reuse_source_oracles:
-        if args.case:
-            raise ValueError("oracle reuse requires full candidate inventory")
-        payload = args.reuse_source_oracles.read_bytes()
-        doc = json.loads(payload)
-        if (doc.get("schema") != "quprs-curated-e2e-qualification-v1"
-                or doc.get("sha") != actual or doc.get("tree_sha") != git("rev-parse", "HEAD^{tree}")
-                or doc.get("suite_id") != SUITE or doc.get("suite_spec_sha256") != suite_spec_digest(suite)
-                or doc.get("backend") != "python" or args.backend != "rust"
-                or doc.get("status") != "QUALIFICATION_RECORDED_NOT_PROMOTED"):
-            raise ValueError("source oracle producer identity mismatch")
-        prior = {r["case_id"]: r["oracle"] for r in doc["records"]}
-        if len(prior) != len(doc["records"]) or set(prior) != set(hashes):
-            raise ValueError("source oracle inventory mismatch")
-        for case_id, independent in prior.items():
-            validate_oracle(independent, hashes[case_id])
     records = []
     for case in cases:
         source = hashes[case["id"]]
-        try:
-            independent = prior[case["id"]] if prior is not None else oracle(case, source)
-        except Exception as exc:
-            independent = dict(status="SOURCE_ORACLE_ERROR", source_sha256=source,
-                               diagnostic=type(exc).__name__ + ": " + str(exc)[:500])
         rows = [observe(case, args.backend, solver, source, args.timeout, args.watchdog)
                 for solver in PRIMARY]
-        decision = qualify(case, args.backend, source, rows, independent,
-                           max_seconds=args.max_seconds)
-        records.append(dict(case_id=case["id"], oracle=independent, observations=rows,
-                            decision=decision))
+        decision = qualify(case, args.backend, source, rows, max_seconds=args.max_seconds)
+        records.append(dict(case_id=case["id"], observations=rows, decision=decision))
         print(case["id"], args.backend, decision["status"], flush=True)
-    receipt = dict(schema="quprs-curated-e2e-qualification-v1", sha=actual,
+    receipt = dict(schema=QUALIFICATION_SCHEMA, sha=actual,
                    tree_sha=git("rev-parse", "HEAD^{tree}"), suite_id=SUITE,
                    suite_spec_sha256=suite_spec_digest(suite), backend=args.backend,
                    timeout_seconds=args.timeout, watchdog_seconds=args.watchdog,
                    screening_cap_seconds=args.max_seconds, options=OPTIONS,
                    status="QUALIFICATION_RECORDED_NOT_PROMOTED",
-                   source_oracle_producer_sha256=(hashlib.sha256(payload).hexdigest() if prior is not None else None),
                    performance_certified=False, records=records)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("x", encoding="utf-8") as stream:
@@ -185,7 +128,6 @@ def main():
     p.add_argument("--watchdog", type=int, default=24)
     p.add_argument("--max-seconds", type=float, default=5)
     p.add_argument("--output", type=Path)
-    p.add_argument("--reuse-source-oracles", type=Path)
     p.add_argument("--worker", action="store_true")
     p.add_argument("--solver", choices=PRIMARY)
     args = p.parse_args()

@@ -188,7 +188,7 @@
       "reference_solver": "ganak",
       "candidate_count": 14,
       "source_pair_count": 14,
-      "qualification_policy": "same source, method, strategy, tolerances and deadline; verify independent oracle, observed route and matched E2E cost before promotion",
+      "qualification_policy": "existing ordered source pins and expected verdicts; observe matched primary solver route, verdict and E2E cost before promotion; no new independent oracle",
       "unfilled_family": "bv-no-existing-qasm-fixture-observed",
       "candidates": [
         {
@@ -471,7 +471,8 @@
           "evidence": "QUALIFICATION_REQUIRED",
           "planned_cadence": "candidate_only"
         }
-      ]
+      ],
+      "source_policy": "existing corpus only; source modifications require separate scientific admission; candidate screening is not a new correctness proof"
     }
   ]
 }

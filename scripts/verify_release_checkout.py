@@ -9,7 +9,7 @@ import re
 import subprocess
 
 from produce_release_seal import RECIPE
-from release_evidence import require
+from release_evidence import canonical, require
 
 
 def git(*args, root=Path('.')):
@@ -55,6 +55,10 @@ def main():
                          os.environ['PROMOTION_HEAD'],os.environ['PROMOTION_BASE'],
                          os.environ['PROMOTION_HEAD_REF'],os.environ['PROMOTION_HEAD_REPO'])
     retain_recipe(Path('.'),head,a.output)
+    proof = dict(schema=1,status='PROMOTION_CHECKOUT_VERIFIED_ONLY',event=os.environ['GITHUB_EVENT_NAME'],
+                 event_sha=os.environ['GITHUB_SHA'],revision=head,tree=rev(Path('.'),head+'^{tree}'),
+                 base=os.environ['PROMOTION_BASE'])
+    (a.output/'promotion-checkout.json').write_bytes(canonical(proof)+b'\n')
     print('RELEASE_PROMOTION_CHECKOUT_PASS',head,'tracked_recipe_files',len(RECIPE),flush=True)
 
 

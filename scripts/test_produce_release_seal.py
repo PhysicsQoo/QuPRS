@@ -12,7 +12,7 @@ class ProducerTests(unittest.TestCase):
         assets=refs(names)
         closure=dict(binary=assets,source=refs({'sdist','native-source','registry-notices','corresponding-source','relink-witness','gpmc-upstream-macos-15','gpmc-upstream-macos-15-intel'}),recipe=refs(RECIPE),
                      toolchain=refs({f'wheel-{os}' for os in PLATFORMS}|{f'source-{os}-{py}' for os in PLATFORMS for py in PYTHONS}|{f'wheel-{os}-environment' for os in PLATFORMS}|{'sdist','sdist-environment','crate','browser-core','browser-counter','browser-rawmocs','gpmc','ganak'}),
-                     policy=refs({'reviewed-policy','release-request','final-delivery','license-review','source-review','relink-review'}|{f'junit-{os}-{py}' for os in PLATFORMS for py in PYTHONS}|{f'wheel-smoke-{os}-{py}' for os in PLATFORMS for py in PYTHONS}|{f'sdist-smoke-{os}' for os in ('ubuntu-latest','macos-15')}))
+                     policy=refs({'reviewed-policy','release-request','final-delivery','license-review','source-review','relink-review','promotion-checkout'}|{f'junit-{os}-{py}' for os in PLATFORMS for py in PYTHONS}|{f'wheel-smoke-{os}-{py}' for os in PLATFORMS for py in PYTHONS}|{f'sdist-smoke-{os}' for os in ('ubuntu-latest','macos-15')}))
         self.p=dict(repository='PhysicsQoo/QuPRS',head_sha=self.head,tree_sha=self.tree,historical=None,acquisitions={'ready':h},components={'release':dict(closure=closure,checks=sorted(CHECKS),fresh_witness=['ready',1,'witness.json'])},assets=assets)
         self.request=dict(schema=1,version='0.18.2',policy=self.p,acquisition_policies={'ready':dict(repository='PhysicsQoo/QuPRS',head_sha=self.head)},ready_request=dict(revision=self.head,head_sha=self.head,tree=self.tree,acquisition_sha256=h),delivery=dict(version='0.18.2',distribution_authorized=False,publication_authorized=False))
     def check(self):return validate_review(self.request,sha(canonical(self.request)))
@@ -159,5 +159,17 @@ class PromotionCheckoutTests(unittest.TestCase):
     def test_manual_exact(self):
         self.git('checkout','dev')
         self.assertEqual(self.check(event='workflow_dispatch',event_sha=self.head,base=''),self.head)
+    def test_merge_tree_changed(self):
+        (self.root/'file').write_text('changed');self.git('commit','-am','extra')
+        with self.assertRaisesRegex(ValueError,'merge tree differs'):self.check(event_sha=self.git('rev-parse','HEAD'))
+    def test_retain_exact_tracked_bytes(self):
+        from unittest.mock import patch
+        from verify_release_checkout import retain_recipe
+        (self.root/'file').write_text('dirty')
+        out=self.root/'output'
+        with patch('verify_release_checkout.RECIPE',{'file'}):
+            retain_recipe(self.root,self.head,out)
+            self.assertEqual((out/'file').read_bytes(),b'head')
+            with self.assertRaises(FileExistsError):retain_recipe(self.root,self.head,out)
 
 if __name__=='__main__':unittest.main()

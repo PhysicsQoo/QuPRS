@@ -62,7 +62,7 @@ def validate_review(request, pin):
     toolchain = {f'wheel-{os}' for os in PLATFORMS} | {f'source-{os}-{py}' for os in PLATFORMS for py in PYTHONS} | {'sdist', 'crate', 'browser-core', 'browser-counter', 'browser-rawmocs', 'gpmc', 'ganak'}
     toolchain |= {f'wheel-{os}-environment' for os in PLATFORMS} | {'sdist-environment'}
     require(toolchain <= set(closure['toolchain']), 'toolchain closure incomplete')
-    checks = {'reviewed-policy', 'release-request', 'final-delivery', 'license-review', 'source-review', 'relink-review'}
+    checks = {'reviewed-policy', 'release-request', 'final-delivery', 'license-review', 'source-review', 'relink-review', 'promotion-checkout'}
     checks |= {f'junit-{os}-{py}' for os in PLATFORMS for py in PYTHONS}
     checks |= {f'wheel-smoke-{os}-{py}' for os in PLATFORMS for py in PYTHONS}
     checks |= {f'sdist-smoke-{os}' for os in ('ubuntu-latest', 'macos-15')}
@@ -88,6 +88,7 @@ def ready_bindings(policy, receipt):
         rows = [r for r in receipt['artifacts'] if r['name'] == transport_name(logical, r['producer_attempt'])]
         require(len(rows) == 1, 'missing ready slot: ' + logical)
         return ['ready', rows[0]['id'], member]
+    require(closure['policy']['promotion-checkout'] == ref('quprs-release-recipe','promotion-checkout.json'), 'promotion proof producer mismatch')
     for path in RECIPE:
         require(closure['recipe'][path] == ref('quprs-release-recipe', path), 'tracked recipe producer mismatch')
     for solver in ('gpmc','ganak'):

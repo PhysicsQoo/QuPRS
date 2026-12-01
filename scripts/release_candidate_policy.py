@@ -129,7 +129,7 @@ def verify_resolved_dependencies(env, expected_version=None):
         require(versions['quprs'] == expected_version, 'installed source version mismatch')
 
 
-def verify_source_slot(raw_xml, report, witness, os_name, python, tree, revision, contract_sha, audit_xml, *, require_complete_science=True, require_resolved_dependencies=False, expected_version=None):
+def verify_source_slot(raw_xml, report, witness, os_name, python, tree, revision, contract_sha, audit_xml, *, require_complete_science=True, require_resolved_dependencies=False, expected_version=None, expected_event_sha=None):
     """Replay actual JUnit and environment facts, never promote partial science to PASS."""
     import xml.etree.ElementTree as ET
     expected_os = 'Linux' if os_name.startswith('ubuntu') else 'macOS'
@@ -155,6 +155,8 @@ def verify_source_slot(raw_xml, report, witness, os_name, python, tree, revision
                 and re.fullmatch(r'[0-9a-f]{40}', prov['github_sha']), 'JUnit checkout provenance mismatch')
     else:
         require(prov['github_sha'] == revision, 'JUnit producer provenance mismatch')
+    if expected_event_sha is not None:
+        require(prov['github_sha'] == expected_event_sha, 'JUnit event SHA mismatch')
     require(prov['runner_os'] == expected_os and prov['runner_arch'] == expected_arch
             and prov['python'] == env['python'] and prov['runner_image'] == env['image_os']
             and prov['runner_image_version'] == env['image_version'], 'JUnit producer provenance mismatch')
@@ -203,6 +205,28 @@ def verify_release_ready_replay(folder, request, trusted_request_sha, *, require
     native = verify_native_chain(folder, request, trusted_request_sha)
     receipt = load((folder/'acquisition-receipt.json').read_bytes())
     require(sha(canonical(receipt)) == request['acquisition_sha256'], 'acquisition changed')
+    from produce_release_seal import RECIPE
+    recipes = [r for r in receipt['artifacts'] if r['name'] == transport_name('quprs-release-recipe', r['producer_attempt'])]
+    require(len(recipes)==1, 'missing tracked recipe producer')
+    row=recipes[0]
+    with (folder/f"{row['id']}.zip").open('rb') as stream:
+        require(hashlib.file_digest(stream,'sha256').hexdigest()==row['zip_sha256'], 'recipe ZIP changed')
+        stream.seek(0)
+        with open_zip(stream) as z:
+            require(set(z.namelist())==RECIPE|{'promotion-checkout.json'}, 'tracked recipe inventory')
+            require(all(z.getinfo(n).file_size<=16*1024*1024 for n in z.namelist()), 'tracked recipe member size')
+            require(all(z.read(n)==Path(n).read_bytes() for n in RECIPE), 'tracked recipe bytes mismatch')
+            proof=load(z.read('promotion-checkout.json'))
+    require(set(proof)=={'schema','status','event','event_sha','revision','tree','base'} and type(proof['schema']) is int and proof['schema']==1
+            and proof['status']=='PROMOTION_CHECKOUT_VERIFIED_ONLY' and proof['revision']==request['revision']
+            and proof['tree']==current_tree and proof['event'] in ('pull_request','workflow_dispatch'), 'promotion proof identity')
+    import re
+    require(isinstance(proof['event_sha'],str) and re.fullmatch(r'[0-9a-f]{40}',proof['event_sha']), 'promotion event SHA')
+    if proof['event']=='workflow_dispatch':
+        require(proof['event_sha']==request['revision'] and proof['base']=='', 'manual promotion proof')
+    else:
+        require(isinstance(proof['base'],str) and re.fullmatch(r'[0-9a-f]{40}',proof['base'])
+                and subprocess.run(['git','merge-base','--is-ancestor',proof['base'],request['revision']]).returncode==0, 'promotion base proof')
     slots = {}
     with tempfile.TemporaryDirectory(prefix='quprs-ready-replay-') as tmp:
         junit = Path(tmp)/'junit.xml'
@@ -223,11 +247,11 @@ def verify_release_ready_replay(folder, request, trusted_request_sha, *, require
                         require(all(z.getinfo(n).file_size <= 64*1024*1024 for n in z.namelist()), 'source evidence size')
                         facts = verify_source_slot(z.read('pytest-results.xml'),load(z.read('benchmark-evidence.json')),
                                                    load(z.read('native-matrix-evidence.json')),os_name,python,current_tree,
-                                                   request['revision'],contract_sha,audit_xml, require_complete_science=require_complete_science, require_resolved_dependencies=require_resolved_dependencies, expected_version=expected_version)
+                                                   request['revision'],contract_sha,audit_xml, require_complete_science=require_complete_science, require_resolved_dependencies=require_resolved_dependencies, expected_version=expected_version, expected_event_sha=proof['event_sha'])
                 slots[f'{python}|{os_name}'] = dict(facts, artifact_id=row['id'], job_id=row['job_id'], attempt=row['producer_attempt'])
     return dict(schema=1,status='RELEASE_READY_REPLAY_VERIFIED_ONLY',tree=current_tree,revision=request['revision'],
                 run_id=request['run_id'],run_attempt=request['run_attempt'],acquisition_sha256=request['acquisition_sha256'],
-                source=slots,native_chain=native,native_chain_sha256=sha(canonical(native)),distribution_authorized=False,publication_authorized=False)
+                source=slots,promotion_checkout=proof,native_chain=native,native_chain_sha256=sha(canonical(native)),distribution_authorized=False,publication_authorized=False)
 
 
 def main():

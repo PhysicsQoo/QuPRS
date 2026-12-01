@@ -159,6 +159,10 @@ class SourceReplayTests(unittest.TestCase):
         self.assertEqual(self.fresh()['tests'],2)
         self.report['provenance']['checkout_sha']='d'*40
         with self.assertRaisesRegex(ValueError,'checkout provenance mismatch'):self.fresh()
+    def test_wrong_event_provenance(self):
+        self.inventory()
+        with self.assertRaisesRegex(ValueError,'event SHA mismatch'):
+            verify_source_slot(self.xml,self.report,self.witness,'ubuntu-latest','3.12',self.tree,self.revision,self.contract,lambda raw:self.report,require_resolved_dependencies=True,expected_event_sha='c'*40)
     def test_fresh_missing_checkout_provenance(self):
         self.inventory();self.report['provenance'].pop('checkout_sha')
         with self.assertRaisesRegex(ValueError,'checkout provenance mismatch'):self.fresh()

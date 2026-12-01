@@ -103,6 +103,21 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
 }
 
  
+// Seal-only dispatch must never impersonate the Required check or allocate the matrix.
+{
+  const release = fs.readFileSync(".github/workflows/release-ready-main.yml", "utf8");
+  const job = name => release.split(new RegExp("^  "+name+":$", "m"))[1].split(/^  [a-z][a-z0-9_-]*:$/m)[0];
+  const full = "if: ${{ github.event_name != 'workflow_dispatch' || (inputs.admission_review_json == '' && inputs.admission_review_sha256 == '') }}";
+  for (const name of ["source-correctness","installed-artifacts","release-parity","policy-negative-tests"]) assert.ok(job(name).includes(full));
+  assert.ok(job("release-ready").includes("if: ${{ always() && (github.event_name != 'workflow_dispatch' || (inputs.admission_review_json == '' && inputs.admission_review_sha256 == '')) }}"));
+  const producer = job("admission-seal");
+  assert.ok(producer.includes("if: ${{ github.event_name == 'workflow_dispatch' && (inputs.admission_review_json != '' || inputs.admission_review_sha256 != '') }}"));
+  assert.match(producer, /REF_PROTECTED" == true/);
+  assert.match(producer, /scripts\/produce_release_seal\.py/);
+  assert.match(producer, /if-no-files-found: error/);
+  assert.doesNotMatch(producer, /contents: write|id-token: write|packages: write|cargo (?:build|publish)/);
+}
+
 // Platform-local smoke must not wait for unrelated wheel builders.
 {
   const common = fs.readFileSync(".github/workflows/platform-wheel-ci.yml", "utf8");

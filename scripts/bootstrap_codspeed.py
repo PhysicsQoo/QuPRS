@@ -18,9 +18,9 @@ import tarfile
 import tempfile
 
 if __package__:
-    from .fetch_codspeed_runner import acquire, identity, PIN_PATH, IntegrityFailure, InfrastructureFailure
+    from .fetch_codspeed_runner import acquire, identity, recover_cached, PIN_PATH, IntegrityFailure, InfrastructureFailure
 else:
-    from fetch_codspeed_runner import acquire, identity, PIN_PATH, IntegrityFailure, InfrastructureFailure
+    from fetch_codspeed_runner import acquire, identity, recover_cached, PIN_PATH, IntegrityFailure, InfrastructureFailure
 
 MODES = {"simulation", "walltime", "memory"}
 ARCHIVES = {
@@ -74,11 +74,7 @@ def prefetch_simulation(cache, pin, *, machine=None):
 def cached_archive(name, cache, pin):
     asset = pin["assets"][name]
     archive = cache / pin["version"] / asset["sha256"] / name
-    if identity(archive, asset):
-        return archive
-    if archive.exists() or archive.is_symlink():
-        raise IntegrityFailure(f"cached official tool digest/size mismatch: {name}")
-    return None
+    return recover_cached(archive, asset, cache)
 
 
 def cache_status(mode, cache, pin):

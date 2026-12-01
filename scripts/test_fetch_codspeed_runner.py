@@ -34,7 +34,8 @@ class DownloadContract(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.cache = Path(self.temp.name)
+        self.cache = Path(self.temp.name) / "cache"
+        self.cache.mkdir()
     def run_fetch(self, fake):
         return acquire(NAME, self.cache, pin=PIN, opener=fake, sleep=lambda _:None, nonce=lambda:7)
     def test_refresh_618(self):
@@ -71,8 +72,31 @@ class DownloadContract(unittest.TestCase):
         self.assertEqual(self.run_fetch(fake),target)
         self.assertEqual(len(fake.requests),1)
         target.write_bytes(b"x"*len(BYTES))
-        with self.assertRaises(IntegrityFailure):
+        recovery = Fake([BYTES])
+        self.assertEqual(self.run_fetch(recovery), target)
+        self.assertEqual(target.read_bytes(), BYTES)
+        self.assertEqual(len(recovery.requests), 1)
+
+    def test_corrupt_cache_and_changed_upstream_fail_closed(self):
+        target = self.run_fetch(Fake([BYTES]))
+        target.write_bytes(b"x"*len(BYTES))
+        fake = Fake([b"y"*len(BYTES), BYTES])
+        with self.assertRaisesRegex(IntegrityFailure, "downloaded asset digest/size mismatch"):
             self.run_fetch(fake)
+        self.assertFalse(target.exists())
+        self.assertEqual(len(fake.requests), 1)
+
+    def test_new_pin_does_not_reuse_old_bytes(self):
+        target = self.run_fetch(Fake([BYTES]))
+        updated = b"official updated fixture"
+        pin = {**PIN, "version": "5.8.1",
+               "assets": {NAME: {"size": len(updated), "sha256": sha256(updated).hexdigest()}}}
+        fake = Fake([updated])
+        new_target = acquire(NAME, self.cache, pin=pin, opener=fake)
+        self.assertNotEqual(new_target, target)
+        self.assertEqual(target.read_bytes(), BYTES)
+        self.assertEqual(new_target.read_bytes(), updated)
+        self.assertEqual(len(fake.requests), 1)
     def test_instrument_refresh_618(self):
         name = "valgrind_3.26.0-0codspeed14_ubuntu-24.04_amd64.deb"
         pin = {"schema": "quprs-codspeed-valgrind-pin-v1",

@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 import tempfile
 import time
 from urllib.error import HTTPError, URLError
@@ -39,10 +40,32 @@ class HTTPSRedirectOnly(HTTPRedirectHandler):
 
 
 def identity(path, asset):
-    if not path.is_file() or path.stat().st_size != asset["size"]:
+    if path.is_symlink() or not path.is_file() or path.stat().st_size != asset["size"]:
         return False
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest() == asset["sha256"]
+
+
+def recover_cached(target, asset, cache):
+    """Never execute or retain invalid cache bytes in the published cache."""
+    if identity(target, asset):
+        return target
+    if not target.exists() and not target.is_symlink():
+        return None
+    if not target.is_symlink() and not target.is_file():
+        raise IntegrityFailure(f"unexpected cache object type: {target.name}")
+    # Keep the quarantined object outside the cache and transport upload roots.
+    # Rename the symlink itself, never follow it.
+    quarantine = Path(tempfile.mkdtemp(prefix="quprs-tool-quarantine-", dir=Path(cache).parent))
+    os.replace(target, quarantine / target.name)
+    print(f"TOOL_CACHE_CORRUPT_QUARANTINED {target.name}", file=sys.stderr, flush=True)
+    return None
+
+
+def mark_cache_changed():
+    marker = os.environ.get("QUPRS_TOOL_CACHE_CHANGED")
+    if marker:
+        Path(marker).touch()
 
 
 def acquire(name, cache, *, pin=None, opener=None, sleep=time.sleep, nonce=time.time_ns):
@@ -65,11 +88,9 @@ def acquire(name, cache, *, pin=None, opener=None, sleep=time.sleep, nonce=time.
     root = Path(cache) / pin["version"] / asset["sha256"]
     root.mkdir(parents=True, exist_ok=True)
     target = root / name
-    if identity(target, asset):
-        return target
-    if target.exists():
-        # A corrupt cached object is not a transient HTTP failure.
-        raise IntegrityFailure("cached CodSpeed asset digest/size mismatch")
+    existing = recover_cached(target, asset, cache)
+    if existing is not None:
+        return existing
     opener = build_opener(HTTPSRedirectOnly()) if opener is None else opener
     canonical = f"https://github.com/{pin['repository']}/releases/download/{tag}/{quote(name)}"
     for attempt in range(MAX_ATTEMPTS):
@@ -93,6 +114,7 @@ def acquire(name, cache, *, pin=None, opener=None, sleep=time.sleep, nonce=time.
                     raise IntegrityFailure("downloaded asset digest/size mismatch")
                 os.replace(tmp, target)
                 tmp = None
+                mark_cache_changed()
                 return target
         except HTTPError as error:
             if error.code not in RETRYABLE:

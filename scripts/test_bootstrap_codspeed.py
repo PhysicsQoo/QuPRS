@@ -165,23 +165,32 @@ class BootstrapContract(unittest.TestCase):
             self.assertEqual(b.acquire_verified(name, self.root, pin, True), path)
             self.assertEqual(b.acquire_verified(name, self.root, pin, False), path)
 
-    def test_corrupt_cached_bytes_fail_without_download(self):
+    def test_corrupt_cached_bytes_quarantined_before_recovery(self):
         name = "fixture"
         digest = hashlib.sha256(b"good").hexdigest()
         pin = {"version": "fixture", "assets": {name: {"sha256": digest, "size": 4}}}
-        path = self.root / "fixture" / digest / name
+        cache = self.root / "cache"
+        path = cache / "fixture" / digest / name
         path.parent.mkdir(parents=True)
         path.write_bytes(b"evil")
-        with patch.object(b, "acquire", side_effect=AssertionError("must not hide corruption")):
-            with self.assertRaisesRegex(IntegrityFailure, "digest/size mismatch"):
-                b.acquire_verified(name, self.root, pin, True)
+        def recovered(name, root, pin):
+            self.assertFalse(path.exists())
+            quarantined = list(self.root.glob("quprs-tool-quarantine-*/fixture"))
+            self.assertEqual(len(quarantined), 1)
+            self.assertEqual(quarantined[0].read_bytes(), b"evil")
+            path.write_bytes(b"good")
+            return path
+        with patch.object(b, "acquire", side_effect=recovered) as acquire:
+            self.assertEqual(b.acquire_verified(name, cache, pin, True), path)
+        acquire.assert_called_once_with(name, cache, pin=pin)
+        self.assertEqual(path.read_bytes(), b"good")
 
     def test_cache_probe_checks_all_assets(self):
         pin = json.loads(b.PIN_PATH.read_text())
         with patch.object(b, "instrument_asset", return_value=("instrument", {})):
-            with patch.object(b, "cached_archive", side_effect=[None, IntegrityFailure("corrupt instrument")]):
-                with self.assertRaisesRegex(IntegrityFailure, "corrupt instrument"):
-                    b.cache_status("simulation", self.root, pin)
+            with patch.object(b, "cached_archive", side_effect=[None, None]) as probe:
+                self.assertEqual(b.cache_status("simulation", self.root, pin), "miss")
+                self.assertEqual(probe.call_count, 2)
             with patch.object(b, "cached_archive", side_effect=[self.root, self.root]):
                 self.assertEqual(b.cache_status("simulation", self.root, pin), "hit")
             with patch.object(b, "cached_archive", side_effect=[self.root, None]):

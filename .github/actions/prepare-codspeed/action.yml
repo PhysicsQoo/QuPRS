@@ -17,14 +17,20 @@ runs:
       uses: actions/cache/restore@v4
       with:
         path: ${{ runner.temp }}/quprs-codspeed-archive
-        key: quprs-codspeed-tools-complete-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/codspeed-runner-pin.json') }}
+        key: quprs-codspeed-tools-complete-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/codspeed-runner-pin.json') }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: |
+          quprs-codspeed-tools-complete-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/codspeed-runner-pin.json') }}-
+          quprs-codspeed-tools-complete-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/codspeed-runner-pin.json') }}
     - name: Restore pinned tool archive cache for optional jobs
       id: cli-cache
       if: inputs.prefetched != 'true'
       uses: actions/cache/restore@v4
       with:
         path: ${{ runner.temp }}/quprs-codspeed-archive
-        key: quprs-codspeed-tools-optional-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/codspeed-runner-pin.json') }}
+        key: quprs-codspeed-tools-optional-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/codspeed-runner-pin.json') }}-${{ inputs.mode }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: |
+          quprs-codspeed-tools-optional-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/codspeed-runner-pin.json') }}-${{ inputs.mode }}-
+          quprs-codspeed-tools-optional-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/codspeed-runner-pin.json') }}
     - name: Check exact required archive bytes before transport
       id: required-cache
       shell: bash
@@ -42,7 +48,7 @@ runs:
       uses: actions/download-artifact@v4
       with:
         # Prior successful attempts remain usable; bootstrap verifies pinned bytes.
-        # A missing artifact is recoverable; a present corrupt archive is fatal.
+        # Missing or corrupt cached archives are recovered against the current pin.
         pattern: quprs-codspeed-cli-linux-x64-attempt-*
         merge-multiple: true
         path: ${{ runner.temp }}/quprs-codspeed-archive
@@ -62,10 +68,12 @@ runs:
         path: ~/.cache/codspeed-action
         key: ${{ steps.cohort.outputs.key }}
     - name: Verify pinned CLI and preflight official instrument
+      id: prepared-tools
       shell: bash
       env:
         MODE: ${{ inputs.mode }}
         PREFETCHED: ${{ inputs.prefetched }}
+        QUPRS_TOOL_CACHE_CHANGED: ${{ runner.temp }}/quprs-optional-cache-changed
       run: |
         set -euo pipefail
         args=()
@@ -75,9 +83,12 @@ runs:
           --bin-dir "$RUNNER_TEMP/quprs-codspeed-bin" \
           --instruments "$HOME/.cache/codspeed-action" "${args[@]}"
         echo "$RUNNER_TEMP/quprs-codspeed-bin" >> "$GITHUB_PATH"
+        if [[ -f "$QUPRS_TOOL_CACHE_CHANGED" ]]; then
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+        fi
     - name: Save verified original tool archives for optional jobs
-      if: inputs.prefetched != 'true' && steps.cli-cache.outputs.cache-hit != 'true'
+      if: inputs.prefetched != 'true' && steps.prepared-tools.outputs.changed == 'true'
       uses: actions/cache/save@v4
       with:
         path: ${{ runner.temp }}/quprs-codspeed-archive
-        key: quprs-codspeed-tools-optional-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/codspeed-runner-pin.json') }}
+        key: quprs-codspeed-tools-optional-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/codspeed-runner-pin.json') }}-${{ inputs.mode }}-${{ github.run_id }}-${{ github.run_attempt }}

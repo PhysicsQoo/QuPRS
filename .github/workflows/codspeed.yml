@@ -255,22 +255,39 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Restore pinned CodSpeed CLI archive cache
-        uses: actions/cache@v4
+      - name: Restore pinned CodSpeed tool archive cache
+        uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/quprs-codspeed-archive
-          key: quprs-codspeed-tools-complete-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/codspeed-runner-pin.json') }}
+          key: quprs-codspeed-tools-complete-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/codspeed-runner-pin.json') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            quprs-codspeed-tools-complete-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/codspeed-runner-pin.json') }}-
+            quprs-codspeed-tools-complete-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/codspeed-runner-pin.json') }}
       - name: Acquire official pinned CodSpeed CLI once
+        env:
+          QUPRS_TOOL_CACHE_CHANGED: ${{ runner.temp }}/quprs-prefetch-cache-changed
         run: |
           set -euo pipefail
           python3 scripts/fetch_codspeed_runner.py \
             --asset codspeed-runner-x86_64-unknown-linux-musl.tar.gz \
             --cache "$RUNNER_TEMP/quprs-codspeed-archive"
       - name: Acquire all pinned Simulation packages for consumer architecture
+        id: tool-bundle
+        env:
+          QUPRS_TOOL_CACHE_CHANGED: ${{ runner.temp }}/quprs-prefetch-cache-changed
         run: |
           set -euo pipefail
           python3 scripts/bootstrap_codspeed.py prefetch-simulation --mode simulation \
             --cache "$RUNNER_TEMP/quprs-codspeed-archive"
+          if [[ -f "$QUPRS_TOOL_CACHE_CHANGED" ]]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Save repaired or newly acquired complete tool cache
+        if: steps.tool-bundle.outputs.changed == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/quprs-codspeed-archive
+          key: quprs-codspeed-tools-complete-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/codspeed-runner-pin.json') }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Publish immutable CLI and Simulation instrument archives for this run
         uses: actions/upload-artifact@v4
         with:

@@ -287,8 +287,10 @@ assert.match(prepareTransport,/bootstrap_codspeed\.py prepare/);
  // A rolling hosted image must be supported by every producer and consumer.
 assert.doesNotMatch(workflow,/runs-on: ubuntu-\d+\.\d+/);
 assert.match(workflow,/Acquire all pinned Simulation packages for consumer architecture/);
-assert.match(workflow,/quprs-codspeed-tools-complete-v2-/);
-assert.match(prepareTransport,/quprs-codspeed-tools-optional-v2-/);
+assert.match(workflow,/quprs-codspeed-tools-complete-v3-/);
+assert.match(workflow,/steps\.tool-bundle\.outputs\.changed == 'true'/);
+assert.match(prepareTransport,/quprs-codspeed-tools-optional-v3-/);
+assert.match(prepareTransport,/steps\.prepared-tools\.outputs\.changed == 'true'/);
 
 assert.match(prepareTransport,/bootstrap_codspeed\.py cache-status/);
 assert.match(prepareTransport,/steps\.required-cache\.outputs\.status == 'miss'/);

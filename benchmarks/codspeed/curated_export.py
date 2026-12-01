@@ -3,6 +3,8 @@ import hashlib
 import json
 from pathlib import Path
 
+from benchmarks.codspeed.ci_shard_plan import validate_receipt
+
 PREFIX = "benchmarks/codspeed/test_curated_e2e.py::test_curated_e2e_simulation"
 BACKENDS = ("python", "rust")
 
@@ -41,6 +43,13 @@ def audit_export(plans, receipt_hashes, raw, outcomes, manifest, *, head, tree, 
     measured = [row["uri"] for row in data["benchmarks"]]
     if len(measured) != len(set(measured)) or set(measured) != set(expected):
         raise ValueError("original export inventory differs from plan")
+    # Simulation pytest export can be identity-only; CPU metrics live in CodSpeed.
+    identity_only = data.get("evidence_kind") == "identity_only_no_local_cpu_metrics"
+    if identity_only and any(row.get("measurement_provenance") != "pytest_passed_case_identity_only"
+                             or row.get("metric_location") != "CodSpeed service"
+                             for row in data["benchmarks"]):
+        raise ValueError("inconsistent identity-only export")
+    costs = validate_receipt(data.get("quprs_ci_elapsed"), expected)
     index = {row["uri"]: row for row in outcomes}
     if len(outcomes) != len(index) or set(index) != set(expected):
         raise ValueError("actual outcome inventory differs from plan")
@@ -60,6 +69,10 @@ def audit_export(plans, receipt_hashes, raw, outcomes, manifest, *, head, tree, 
                 measurement_sha256=sha(raw), qualification_receipt_sha256=receipt_hashes,
                 measured_uris=sorted(expected),
                 backend_counts={b: len(plans[b]) for b in BACKENDS},
+                export_scope="identity_only" if identity_only else "instrument_export_inventory",
+                numeric_cpu_metrics_location="CodSpeed service",
+                scheduling_cost_unit="pytest_report_duration_microseconds",
+                case_scheduling_cost_us=costs,
                 performance_certified=False)
 
 

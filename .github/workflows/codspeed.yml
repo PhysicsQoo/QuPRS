@@ -109,6 +109,9 @@ jobs:
       - name: Reject conflicting fairness pilot selections
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.include_solver_fairness && (inputs.include_solver_cpu || inputs.pilot_only) }}
         run: exit 1
+      - name: Require explicit pilot-only for curated candidate selection
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.pilot_group == 'curated_e2e' && !inputs.pilot_only }}
+        run: exit 1
       - name: Reject conflicting pilot-only selections
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.pilot_only && (inputs.include_solver_cpu || inputs.include_rust_memory || inputs.include_cross_method || inputs.include_python_core || inputs.base_sha != '') }}
         run: exit 1
@@ -1098,6 +1101,7 @@ jobs:
       BINARY_DIR: src/QuPRS/utils
       QUPRS_CODSPEED_EXPORT: ${{ github.workspace }}/candidate-pilot-codspeed.json
       QUPRS_CURATED_PILOT: ${{ github.event_name == 'workflow_dispatch' && inputs.pilot_group == 'curated_e2e' }}
+      QUPRS_CODSPEED_CI_ELAPSED: ${{ inputs.pilot_group == 'curated_e2e' && '1' || '0' }}
       QUPRS_PAPER_GAP_PILOT: ${{ (github.event_name == 'workflow_dispatch' && inputs.pilot_group == 'paper_gap') || (github.event_name == 'pull_request' && github.event.action == 'edited' && contains(github.event.pull_request.body, '<!-- quprs-codspeed-v3-paper-gap -->')) }}
     steps:
       - uses: actions/checkout@v4

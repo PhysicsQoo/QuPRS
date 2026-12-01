@@ -25,10 +25,12 @@ class CuratedExportTest(unittest.TestCase):
                              instrument="simulation", simulation_track_subprocess=True,
                              measurement_status="uploaded_by_codspeed_action")
         self.run_id = "fixture-run"
+        self.costs = {r["uri"]: {"setup": 1, "call": 20, "teardown": 1} for r in self.measured}
         self.encode()
 
     def encode(self):
-        self.raw = json.dumps({"benchmarks": self.measured}).encode()
+        self.raw = json.dumps({"benchmarks": self.measured, "quprs_ci_elapsed": {
+            "schema": "quprs-ci-case-elapsed-v1", "cases": self.costs}}).encode()
         self.manifest["measurement_sha256"] = sha(self.raw)
 
     def audit(self):
@@ -88,5 +90,37 @@ class CuratedExportTest(unittest.TestCase):
 
     def test_missing_backend(self):
         self.plans.pop("python")
+        with self.assertRaises(ValueError):
+            self.audit()
+
+    def test_scheduling_cost_not_cpu_metric(self):
+        result = self.audit()
+        self.assertEqual(set(result["case_scheduling_cost_us"].values()), {22})
+        self.assertEqual(result["numeric_cpu_metrics_location"], "CodSpeed service")
+
+    def test_missing_cost_row(self):
+        self.costs.pop(next(iter(self.costs)))
+        self.encode()
+        with self.assertRaises(ValueError):
+            self.audit()
+
+    def test_negative_cost(self):
+        self.costs[next(iter(self.costs))]["call"] = -1
+        self.encode()
+        with self.assertRaises(ValueError):
+            self.audit()
+
+    def test_identity_only_scope(self):
+        doc = json.loads(self.raw)
+        doc["evidence_kind"] = "identity_only_no_local_cpu_metrics"
+        for row in doc["benchmarks"]:
+            row.update(measurement_provenance="pytest_passed_case_identity_only",
+                       metric_location="CodSpeed service")
+        self.raw = json.dumps(doc).encode()
+        self.manifest["measurement_sha256"] = sha(self.raw)
+        self.assertEqual(self.audit()["export_scope"], "identity_only")
+        doc["benchmarks"][0]["metric_location"] = "local"
+        self.raw = json.dumps(doc).encode()
+        self.manifest["measurement_sha256"] = sha(self.raw)
         with self.assertRaises(ValueError):
             self.audit()

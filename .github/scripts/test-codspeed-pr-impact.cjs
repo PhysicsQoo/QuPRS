@@ -8,6 +8,12 @@ const {VERSION_PATHS, canonicalVersion, isVersionOnlyChange} =
 for (const path of [
   'src/QuPRS/interface/load_qiskit.py', 'rust/quprs/src/ir.rs',
   'GPMC', '.gitmodules', 'pyproject.toml',
+  'conftest.py',
+  'codspeed.yml',
+  'scripts/install_gpmc_release.py',
+  'scripts/web/rawmocs-release.py',
+  'scripts/web/rawmocs-release.json',
+  '.github/actions/cache-ganak-release/action.yml',
   'benchmarks/codspeed/test_pr_solver_walltime.py',
   'test/test_MQT.py', 'test/test_Feynman.py', 'test/conftest.py',
   'test/_benchmark_RR.py', 'test/test_benchmark_solvers.py',
@@ -236,6 +242,10 @@ async function pushContracts() {
   await run({files:[{filename:'rust/quprs/src/lib.rs',status:'renamed',
     previous_filename:'rust/quprs/src/circuit.rs'}]}, 'renamed source');
   await run({files:[{filename:'GPMC',status:'modified'}]}, 'solver revision');
+  for (const path of ["conftest.py","codspeed.yml","scripts/install_gpmc_release.py","scripts/web/rawmocs-release.py","scripts/web/rawmocs-release.json",".github/actions/cache-ganak-release/action.yml"]) {
+    await run({files:[{filename:path,status:'modified'}]}, 'measurement dependency: '+path);
+    await run({files:[{filename:'docs/retired.md',previous_filename:path,status:'renamed'}]}, 'renamed measurement dependency: '+path);
+  }
   await run({files:[{filename:'benchmarks/codspeed/foo.py',status:'added'}]}, 'benchmark added');
   await run({files:[{filename:'.github/workflows/codspeed.yml',status:'modified'}]}, 'workflow change');
   await run({files:[{filename:'.github/scripts/ci-impact-reuse.cjs',status:'modified'}]}, 'reuse configuration change');
@@ -323,3 +333,8 @@ assert.match(candidateJob,/name: quprs-codspeed-v3-candidate-pilot-run-\$\{\{ gi
 assert.equal((workflow.match(/python scripts\/web\/rawmocs-release\.py fetch-wheel "\$wheel_dir" --wheel-platform manylinux_2_28_x86_64/g)||[]).length,2);
 assert.doesNotMatch(workflow,/rawmocs-python-target/);
 assert.match(candidateJob,/cp "\$wheel_dir\/wheel-distribution\.json" "\$wheel_dir\/wheel-review\.json" "\$evidence\/"/);
+
+// Direct measurement inputs must be covered by maintained push filters too.
+for (const path of ["conftest.py","codspeed.yml","scripts/install_gpmc_release.py","scripts/web/rawmocs-release.py","scripts/web/rawmocs-release.json",".github/actions/cache-ganak-release/action.yml"]) {
+  assert.ok(workflow.split('  pull_request:')[0].includes("- '"+path+"'"), 'missing push path: '+path);
+}

@@ -17,6 +17,12 @@ on:
       - 'GPMC'           # Solver submodule revision affects measured workloads.
       - 'benchmarks/**'  # Benchmark fixtures and inputs are performance-sensitive.
       - 'pyproject.toml'
+      - 'conftest.py'
+      - 'codspeed.yml'
+      - 'scripts/install_gpmc_release.py'
+      - 'scripts/web/rawmocs-release.py'
+      - 'scripts/web/rawmocs-release.json'
+      - '.github/actions/cache-ganak-release/action.yml'
       - '.github/workflows/codspeed.yml'
       - '.github/actions/prepare-codspeed/**'
       - '.github/actions/run-codspeed/**'
@@ -158,6 +164,12 @@ jobs:
                 'benchmarks/codspeed/test_rawmocs_matrix.py',
                 'benchmarks/codspeed/native_solver_matrix.py',
                 'benchmarks/codspeed/reference_outcomes.py',
+                'conftest.py',
+                'codspeed.yml',
+                'scripts/install_gpmc_release.py',
+                'scripts/web/rawmocs-release.py',
+                'scripts/web/rawmocs-release.json',
+                '.github/actions/cache-ganak-release/action.yml',
                 'benchmarks/codspeed/native_measurement_scope.py',
                 'rust/quprs/examples/codspeed_solver_native.rs',
                 'scripts/check_codspeed_fairness.py',

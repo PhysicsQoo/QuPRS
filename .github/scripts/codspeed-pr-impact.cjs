@@ -6,6 +6,12 @@
 // unfamiliar paths fail open at the API stage, not by guessing source semantics.
 const direct = new Set([
   'GPMC', '.gitmodules', 'pyproject.toml', 'scripts/install_linux_deps.sh',
+  'conftest.py',
+  'codspeed.yml',
+  'scripts/install_gpmc_release.py',
+  'scripts/web/rawmocs-release.py',
+  'scripts/web/rawmocs-release.json',
+  '.github/actions/cache-ganak-release/action.yml',
   'test/test_Feynman.py', 'test/test_MQT.py', 'test/conftest.py',
   'test/test_codspeed_qasm261_simulation_additive.py',
   '.github/workflows/codspeed.yml',

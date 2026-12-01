@@ -163,3 +163,25 @@ class BootstrapContract(unittest.TestCase):
         with patch.object(b.subprocess, "check_output", return_value="valgrind-3.27.0.codspeed15"):
             with self.assertRaisesRegex(IntegrityFailure, "version mismatch"):
                 b.require_instrument_version(pin["simulation_instrument"])
+
+    def test_prefetch_all_supported_consumer_images(self):
+        pin = json.loads(b.PIN_PATH.read_text())
+        instrument = pin["simulation_instrument"]
+        expected = sorted(name for name in instrument["assets"] if name.endswith("_amd64.deb"))
+        with patch.object(b, "acquire", side_effect=lambda name, cache, pin: cache / name) as acquire:
+            with patch.object(b.platform, "freedesktop_os_release", side_effect=AssertionError("producer OS must not determine bundle")):
+                results = b.prefetch_simulation(self.root, pin, machine="x86_64")
+        self.assertEqual([p.name for p in results], expected)
+        self.assertEqual(len(expected), 3)
+        self.assertEqual([c.args[0] for c in acquire.call_args_list], expected)
+        for distro in ("22.04", "24.04", "26.04"):
+            name, _ = b.instrument_asset(pin, system="Linux", machine="x86_64",
+                                        os_info={"ID": "ubuntu", "VERSION_ID": distro})
+            self.assertIn(name, expected)
+
+    def test_prefetch_arm64_has_own_complete_bundle(self):
+        pin = json.loads(b.PIN_PATH.read_text())
+        with patch.object(b, "acquire", side_effect=lambda name, cache, pin: cache / name):
+            results = b.prefetch_simulation(self.root, pin, machine="aarch64")
+        self.assertEqual(len(results), 3)
+        self.assertTrue(all(p.name.endswith("_arm64.deb") for p in results))

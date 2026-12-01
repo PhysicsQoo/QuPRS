@@ -283,3 +283,9 @@ const prepareTransport = require('node:fs').readFileSync(
   require('node:path').resolve(__dirname,'../actions/prepare-codspeed/action.yml'),'utf8');
 assert.match(prepareTransport,/pattern: quprs-codspeed-cli-linux-x64-attempt-\*\s+merge-multiple: true/);
 assert.match(prepareTransport,/bootstrap_codspeed\.py prepare/);
+
+ // A rolling hosted image must be supported by every producer and consumer.
+assert.doesNotMatch(workflow,/runs-on: ubuntu-\d+\.\d+/);
+assert.match(workflow,/Acquire all pinned Simulation packages for consumer architecture/);
+assert.match(workflow,/quprs-codspeed-tools-complete-v2-/);
+assert.match(prepareTransport,/quprs-codspeed-tools-optional-v2-/);

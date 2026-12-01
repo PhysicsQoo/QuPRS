@@ -259,14 +259,14 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/quprs-codspeed-archive
-          key: quprs-codspeed-cli-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/codspeed-runner-pin.json') }}
+          key: quprs-codspeed-tools-complete-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/codspeed-runner-pin.json') }}
       - name: Acquire official pinned CodSpeed CLI once
         run: |
           set -euo pipefail
           python3 scripts/fetch_codspeed_runner.py \
             --asset codspeed-runner-x86_64-unknown-linux-musl.tar.gz \
             --cache "$RUNNER_TEMP/quprs-codspeed-archive"
-      - name: Acquire official pinned Simulation instrument once
+      - name: Acquire all pinned Simulation packages for consumer architecture
         run: |
           set -euo pipefail
           python3 scripts/bootstrap_codspeed.py prefetch-simulation --mode simulation \
@@ -441,7 +441,7 @@ jobs:
     # Manual only after d8c51a1's same-HEAD ten-case semantic overlap PASS.
     # Retain the historical job/check identity and full elapsed-time experiment.
     if: ${{ needs.ci-impact.outputs.run_heavy == 'true' && github.event_name == 'workflow_dispatch' && !inputs.pilot_only && inputs.base_sha != '' }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
       BASE_SHA: ${{ inputs.base_sha }}
@@ -594,7 +594,7 @@ jobs:
     needs: [ci-impact, ganak-prefetch]
     if: ${{ needs.ci-impact.outputs.run_heavy == 'true' && github.event.action != 'edited' && !(github.event_name == 'workflow_dispatch' && inputs.pilot_only) }}
     name: Same SHA native Rust CPU
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
       HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -656,7 +656,7 @@ jobs:
   native-memory:
     name: Same SHA native Rust Memory (manual)
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.include_rust_memory }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
       HEAD_SHA: ${{ github.sha }}
@@ -708,7 +708,7 @@ jobs:
     # Pilot-only is deliberately exclusive; use include_solver_cpu without pilot_only for the extended matrix.
     if: ${{ needs.ci-impact.outputs.run_heavy == 'true' && github.event.action != 'edited' && !(github.event_name == 'workflow_dispatch' && inputs.pilot_only) }}
     name: ${{ matrix.cohort == 'legacy' && 'Same SHA Solver subprocess CPU (manual)' || format('Same SHA RaWMoCS / GPMC CPU ({0})', matrix.cohort) }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.include_solver_cpu && 45 || 25 }}
     strategy:
       fail-fast: false
@@ -880,7 +880,7 @@ jobs:
     name: Per-SHA CodSpeed cross-instrument evidence
     if: ${{ needs.ci-impact.outputs.run_heavy == 'true' && always() && github.event.action != 'edited' && !(github.event_name == 'workflow_dispatch' && inputs.pilot_only) }}
     needs: [ci-impact, codspeed, pr-solver-inclusive-walltime, native-core, native-memory, solver-inclusive-cpu, cross-method, python-core]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       actions: read
@@ -990,7 +990,7 @@ jobs:
   cross-method:
     name: Same SHA expanded cross-method ${{ matrix.mode }} (manual)
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.include_cross_method && inputs.base_sha != '' }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
       fail-fast: false
@@ -1064,7 +1064,7 @@ jobs:
   candidate-pilot:
     name: Bounded SAME-SHA candidate screening (manual only)
     if: ${{ (github.event_name == 'workflow_dispatch' && inputs.pilot_only) || (github.event_name == 'pull_request' && github.event.action == 'edited' && (contains(github.event.pull_request.body, '<!-- quprs-codspeed-v3-pilot -->') || contains(github.event.pull_request.body, '<!-- quprs-codspeed-v3-paper-gap -->'))) }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -1139,7 +1139,7 @@ jobs:
   python-core:
     name: SAME-SHA Python native-code CPU (opt-in)
     if: ${{ (github.event_name == 'workflow_dispatch' && inputs.include_python_core && !inputs.pilot_only) || (github.event_name == 'pull_request' && github.event.action == 'edited' && contains(github.event.pull_request.body, '<!-- quprs-codspeed-v3-python-core -->')) }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -1200,7 +1200,7 @@ jobs:
   qpe20-tolerance:
     name: P0 QPE20 RR vs WMC distance tolerance sensitivity (opt-in)
     if: ${{ github.event_name == 'pull_request' && github.event.action == 'edited' && contains(github.event.pull_request.body, '<!-- quprs-qpe20-tolerance -->') }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -1247,7 +1247,7 @@ jobs:
   qpe20-science:
     name: P0 QPE20 independent source and Python/Rust science (opt-in)
     if: ${{ github.event_name == 'pull_request' && github.event.action == 'edited' && contains(github.event.pull_request.body, '<!-- quprs-qpe20-science -->') }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -1294,7 +1294,7 @@ jobs:
   paper-gap-repeatability:
     name: P1 five-case five-round CodSpeed WallTime (opt-in)
     if: ${{ github.event_name == 'pull_request' && github.event.action == 'edited' && contains(github.event.pull_request.body, '<!-- quprs-paper-gap-repeatability -->') }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -1364,7 +1364,7 @@ jobs:
   stage-repeatability:
     name: Same-SHA 4-case RR-vs-GPMC CodSpeed repeatability (one-shot)
     if: ${{ github.event_name == 'pull_request' && github.event.action == 'edited' && contains(github.event.pull_request.body, '<!-- quprs-codspeed-v3-repeatability -->') }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -1446,7 +1446,7 @@ jobs:
     name: P5 SAME-RUNNER 4-case base-HEAD CodSpeed seven-round diagnostic (one-shot)
     # Unlike CPU Simulation, measure complete verifier + GPMC/Ganak elapsed time.
     if: ${{ github.event_name == 'pull_request' && github.event.action == 'edited' && contains(github.event.pull_request.body, '<!-- quprs-codspeed-v3-ab-pilot -->') }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
       BASE_SHA: ${{ github.event.pull_request.base.sha || inputs.base_sha }}
@@ -1584,7 +1584,7 @@ jobs:
     # Opt-in by PR description edit only. Routine ten-pair CI is unchanged.
     if: ${{ github.event_name == 'pull_request' && github.event.action == 'edited' && contains(github.event.pull_request.body, '<!-- quprs-codspeed-v3-abba -->') }}
     name: P5 two-QAOA7 true one-invocation ABBA diagnostics (opt-in)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       RESEARCH_SHA: ${{ github.event.pull_request.head.sha }}

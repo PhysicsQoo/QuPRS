@@ -25,7 +25,7 @@ runs:
       uses: actions/cache/restore@v4
       with:
         path: ${{ runner.temp }}/quprs-codspeed-archive
-        key: quprs-codspeed-cli-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/codspeed-runner-pin.json') }}
+        key: quprs-codspeed-tools-optional-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/codspeed-runner-pin.json') }}
     - name: Restore exact-cohort official instrument cache
       id: cohort
       shell: bash
@@ -60,4 +60,4 @@ runs:
       uses: actions/cache/save@v4
       with:
         path: ${{ runner.temp }}/quprs-codspeed-archive
-        key: quprs-codspeed-cli-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/codspeed-runner-pin.json') }}
+        key: quprs-codspeed-tools-optional-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/codspeed-runner-pin.json') }}

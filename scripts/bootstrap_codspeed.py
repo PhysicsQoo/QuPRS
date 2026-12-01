@@ -54,12 +54,29 @@ def instrument_asset(pin, system=None, machine=None, os_info=None):
     return name, instrument
 
 
+def prefetch_simulation(cache, pin, *, machine=None):
+    """Fetch the complete pinned package set for the consumer architecture.
+
+    ubuntu-latest jobs may use different OS releases in the same run.
+    The producer's own distro must not determine the shared bundle.
+    """
+    arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(machine or platform.machine())
+    if arch is None:
+        raise InfrastructureFailure("unsupported shared Instrument architecture")
+    instrument = pin["simulation_instrument"]
+    names = sorted(name for name in instrument["assets"]
+                   if name.endswith(f"_{arch}.deb"))
+    if not names:
+        raise IntegrityFailure("no pinned Instrument packages for consumer architecture")
+    return [acquire(name, cache, pin=instrument) for name in names]
+
+
 def acquire_verified(name, cache, pin, prefetched):
     if not prefetched:
         return acquire(name, cache, pin=pin)
     archive = cache / pin["version"] / pin["assets"][name]["sha256"] / name
     if not identity(archive, pin["assets"][name]):
-        raise IntegrityFailure("missing or invalid this-run official tool archive")
+        raise IntegrityFailure(f"missing or invalid this-run official tool archive: {name}")
     return archive
 
 
@@ -263,8 +280,8 @@ def main():
             print(cache_cohort(a.mode, json.loads(PIN_PATH.read_text()), archive_name()))
         elif a.operation == "prefetch-simulation":
             pin = json.loads(PIN_PATH.read_text())
-            name, instrument = instrument_asset(pin)
-            print(acquire(name, a.cache, pin=instrument))
+            for package in prefetch_simulation(a.cache, pin):
+                print(package)
         elif a.operation == "prepare":
             prepare(a.mode, a.cache, a.bin_dir, a.instruments, prefetched=a.prefetched)
         else:

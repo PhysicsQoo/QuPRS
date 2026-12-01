@@ -73,6 +73,33 @@ def write(path, row):
         f.write(canonical(row) + b'\n')
 
 
+
+def cmake_compilers(cache):
+    """Read configured languages, not unused -D compiler hints.
+
+    GPMC v1.0.2 enables CXX only. CMake's generated compiler records
+    prove which languages were configured; a cache entry alone does not.
+    """
+    values = {}
+    text = cache.read_text(errors='strict')
+    for language in ('C', 'CXX'):
+        key = 'CMAKE_' + language + '_COMPILER'
+        # Generated files are named CMakeCCompiler.cmake / CMakeCXXCompiler.cmake.
+        records = list(cache.parent.glob('CMakeFiles/*/CMake' + language + 'Compiler.cmake'))
+        if not records:
+            continue
+        require(len(records) == 1, 'ambiguous configured compiler: ' + key)
+        matches = re.findall(r'^set\(' + key + r' "([^"\n]+)"\)$', records[0].read_text(errors='strict'), re.M)
+        require(len(matches) == 1 and Path(matches[0]).is_absolute() and Path(matches[0]).is_file(),
+                'configured compiler identity missing: ' + key)
+        hints = re.findall(r'^' + key + r':(?:FILEPATH|STRING|UNINITIALIZED)=(.+)$', text, re.M)
+        require(len(hints) == 1 and Path(hints[0]).resolve() == Path(matches[0]).resolve(),
+                'CMake compiler cache mismatch: ' + key)
+        values[key] = matches[0]
+    require('CMAKE_CXX_COMPILER' in values, 'CMake CXX compiler identity missing')
+    return values
+
+
 def snapshot(root, kind, cmake_cache=None):
     require(kind in ('wheel', 'sdist'), 'capture kind')
     tools = {'python': tool(sys.executable, '--version'), 'maturin': tool('maturin', '--version')}
@@ -92,12 +119,7 @@ def snapshot(root, kind, cmake_cache=None):
         require(all(details['native_libs'].values()), 'native library version missing')
         details['gpmc_route'] = 'local-pinned-source' if cmake_cache else 'upstream-release'
         if cmake_cache:
-            values = {}
-            for line in cmake_cache.read_text(errors='strict').splitlines():
-                match = re.match(r'(CMAKE_(?:C|CXX)_COMPILER):(?:FILEPATH|STRING)=(.+)$', line)
-                if match:
-                    values[match[1]] = match[2]
-            require(set(values) == {'CMAKE_C_COMPILER', 'CMAKE_CXX_COMPILER'}, 'CMake compiler identity missing')
+            values = cmake_compilers(cmake_cache)
             tools['cmake'] = tool('cmake', '--version')
             for key, name in values.items():
                 tools[key] = tool(name, '--version')
@@ -126,7 +148,7 @@ def bind(raw, root, kind, component, folder):
         require(target.get(component) == capture['details']['target'], 'capture target mismatch')
         require(set(capture['input_sha256']) == {'gpmc', 'ganak', 'gpmc-pin', 'ganak-pin'}, 'capture solver inputs')
         if capture['details']['gpmc_route'] == 'local-pinned-source':
-            require({'cmake', 'CMAKE_C_COMPILER', 'CMAKE_CXX_COMPILER'} <= set(tools), 'capture CMake tool inventory')
+            require({'cmake', 'CMAKE_CXX_COMPILER'} <= set(tools), 'capture CMake tool inventory')
     files = list(folder.glob('*.whl' if kind == 'wheel' else '*.tar.gz'))
     require(len(files) == 1 and files[0].is_file() and not files[0].is_symlink(), 'capture package inventory')
     return dict(schema=1, status='TOOLCHAIN_CAPTURED_ONLY', component=component,

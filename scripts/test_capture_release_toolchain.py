@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
-from capture_release_toolchain import bind, canonical, sha, write, verify_browser_capture, command
+from capture_release_toolchain import bind, canonical, sha, write, verify_browser_capture, command, cmake_compilers
 
 
 class CaptureTests(unittest.TestCase):
@@ -43,7 +43,7 @@ class CaptureTests(unittest.TestCase):
 
     def test_wheel_target_and_compilers(self):
         self.row['kind']='wheel'
-        self.row['tools'].update({n: {'version':'v1'} for n in ('rustc','cargo','cc','ar','pkg-config','cmake','CMAKE_C_COMPILER','CMAKE_CXX_COMPILER')})
+        self.row['tools'].update({n: {'version':'v1'} for n in ('rustc','cargo','cc','ar','pkg-config','cmake','CMAKE_CXX_COMPILER')})
         self.row['details']={'target':'x86_64-unknown-linux-gnu','gpmc_route':'local-pinned-source'}
         self.row['input_sha256']={n:sha(n.encode()) for n in ('gpmc','ganak','gpmc-pin','ganak-pin')}
         (self.root/'quprs-0.18.2.whl').write_bytes(b'wheel')
@@ -65,6 +65,22 @@ class CaptureTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'binary mismatch'): check()
         row['binary_sha256']=bins;del row['tools']['wasm-bindgen']
         with self.assertRaisesRegex(ValueError,'tool inventory'): check()
+
+    def test_cmake_configured_cxx_only_ignores_unused_c_hint(self):
+        cache=self.root/'CMakeCache.txt'
+        compiler=self.root/'c++'; compiler.touch()
+        c=self.root/'cc'; c.touch()
+        cache.write_text(f'CMAKE_C_COMPILER:UNINITIALIZED={c}\nCMAKE_CXX_COMPILER:STRING={compiler}\n')
+        folder=self.root/'CMakeFiles/3.31.6'; folder.mkdir(parents=True)
+        record=folder/'CMakeCXXCompiler.cmake'
+        record.write_text(f'set(CMAKE_CXX_COMPILER "{compiler}")\n')
+        self.assertEqual(cmake_compilers(cache),{'CMAKE_CXX_COMPILER':str(compiler)})
+        (folder/'CMakeCCompiler.cmake').write_text(f'set(CMAKE_C_COMPILER "{c}")\n')
+        self.assertEqual(cmake_compilers(cache),{'CMAKE_C_COMPILER':str(c),'CMAKE_CXX_COMPILER':str(compiler)})
+        cache.write_text(f'CMAKE_C_COMPILER:STRING={c}\nCMAKE_CXX_COMPILER:STRING={c}\n')
+        with self.assertRaisesRegex(ValueError,'cache mismatch'): cmake_compilers(cache)
+        record.unlink()
+        with self.assertRaisesRegex(ValueError,'CXX compiler identity missing'): cmake_compilers(cache)
 
     def test_probe_stderr_does_not_corrupt_sysroot_and_no_stale_jobserver(self):
         program = "import os,sys; assert not any(k in os.environ for k in ('CARGO_MAKEFLAGS','MAKEFLAGS','MFLAGS')); print('jobserver warning',file=sys.stderr); print('/actual/sysroot')"

@@ -649,7 +649,17 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
   }
   const browser=fs.readFileSync('.github/workflows/browser-workbench.yml','utf8');
   assert.equal((browser.match(/sudo sh scripts\/install_linux_deps\.sh --apt-packages libgmp-dev libmpfr-dev zlib1g-dev/g)||[]).length,2);
-  assert.equal((browser.match(/test "\$LEGACY_RELEASE_SOURCE" = true/g)||[]).length,2);
+  // The two APT fallbacks and three capture fallbacks are separate historical routes.
+  for (const [step, fallback] of [
+    ["Build pinned original MPFR GPMC", 2],
+    ["Native upstream unit suite in the default numerical profile", 1],
+    ["Build actual QuPRS core as WebAssembly", 1],
+    ["Verify exact browser toolchain evidence against tested WASM", 1],
+  ]) {
+    const text = browser.split("      - name: "+step+"\n")[1].split(/^      - /m)[0];
+    assert.equal((text.match(/test "\$LEGACY_RELEASE_SOURCE" = true/g)||[]).length, fallback, step);
+    assert.match(text, /LEGACY_RELEASE_SOURCE: \$\{\{ inputs\.release_tag != '' && inputs\.source_sha != '' \}\}/);
+  }
   for(const name of ['codspeed','dev-fast','pytest']) {
     const workflow=fs.readFileSync('.github/workflows/'+name+'.yml','utf8');
     assert.match(workflow,/sudo sh scripts\/install_linux_deps\.sh --apt-packages cmake libgmp-dev libmpfr-dev zlib1g-dev/);

@@ -59,6 +59,11 @@ on:
         type: boolean
         required: false
         default: false
+      include_solver_fairness:
+        description: "Opt-in bounded three-solver API/native control fairness pilot"
+        type: boolean
+        required: false
+        default: false
       include_rust_memory:
         type: boolean
         required: false
@@ -630,12 +635,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        cohort: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.include_solver_cpu && '["rust","python","legacy"]' || '["rust"]') }}
+        cohort: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.include_solver_fairness && (inputs.include_solver_cpu && '["rust","python","legacy","python-fair","rust-api"]' || '["rust","python-fair","rust-api"]') || github.event_name == 'workflow_dispatch' && inputs.include_solver_cpu && '["rust","python","legacy"]' || '["rust"]') }}
     env:
       HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       QUPRS_CODSPEED_EXPORT: ${{ github.workspace }}/solver-cpu.json
       QUPRS_RAWMOCS_MATRIX_BACKEND: ${{ matrix.cohort }}
       QUPRS_RAWMOCS_MATRIX_EXTENDED: ${{ github.event_name == 'workflow_dispatch' && inputs.include_solver_cpu && '1' || '0' }}
+      QUPRS_CODSPEED_FAIRNESS_PILOT: ${{ (matrix.cohort == 'python-fair' || matrix.cohort == 'rust-api' || (matrix.cohort == 'rust' && github.event_name == 'workflow_dispatch' && inputs.include_solver_fairness)) && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -698,10 +704,14 @@ jobs:
             maturin develop --release -E dev
           else
             python scripts/web/rawmocs-release.py check
-            maturin develop --locked --release -E dev
+            if [[ "$QUPRS_RAWMOCS_MATRIX_BACKEND" == rust-api ]]; then
+              maturin develop --locked --release -E dev --features rawmocs-native
+            else
+              maturin develop --locked --release -E dev
+            fi
           fi
       - name: Install exact official RaWMoCS Python source (manual matrix only)
-        if: matrix.cohort == 'python'
+        if: matrix.cohort == 'python' || matrix.cohort == 'python-fair'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

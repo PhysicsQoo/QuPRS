@@ -117,7 +117,15 @@ def audit(sha, artifacts, walltime_base_sha="", output=None, summary=None):
     assert handoff["cases"].keys() == ALL_WALLTIME_CASE_IDS
     native = one(artifacts, "quprs-sha-rawmocs-cpu-rust/**/evidence.json")
     assert native["sha"] == sha and native["status"] == "NATIVE_SIMULATION_OUTPUT_PARITY_PASS"
-    assert native["completed_output_count"] in {14, 22}
+    controls = native.get("ganak_timed_controls", [])
+    assert controls in ([], ["hh1_eq", "t1_neq"])
+    assert native["completed_output_count"] in {14 + len(controls), 22 + len(controls)}
+    for case in controls:
+        row = native["cases"][case]
+        assert row["ganak_e2e_scope"] == "TIMED_CONTROL_PILOT"
+        expected = "equivalent" if case == "hh1_eq" else "not_equivalent"
+        assert all(row["verdicts"][s] == expected for s in ("gpmc", "ganak", "rawmocs"))
+        assert row["ganak_resolution"] == "PASS"
     assert native["simulation_track_subprocess"] is True
     assert native["ganak_version"] == "2.8.0"
     assert native["ganak_printed_count_contract"] == "componentwise_print_interval_overlap_v1"
@@ -155,6 +163,7 @@ def audit(sha, artifacts, walltime_base_sha="", output=None, summary=None):
         "status": "NATIVE_SIMULATION_AND_HEAD_HANDOFF_PASS",
         "native_simulation_completed_output_count": native["completed_output_count"],
         "ganak_e2e_measurement": native["ganak_e2e_measurement"],
+        "ganak_timed_controls": controls,
         "semantic_case_count": len(handoff["cases"]),
         "walltime": "MANUAL_HEAD_PARITY_PASS" if walltime_base_sha else "NOT_REQUESTED",
         "walltime_base_sha": walltime_base_sha or None,

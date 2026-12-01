@@ -32,6 +32,8 @@ from benchmarks.codspeed.printed_count_contract import compare_print_intervals
 CASES = RAWMOCS_MATRIX_SHORT + RAWMOCS_MATRIX_LONG if EXTENDED else RAWMOCS_MATRIX_SHORT
 # Start with the two historically admitted source/precision-limit cases.
 GANAK_CASES = {"vqe4", "grover4"}
+FAIRNESS = os.environ.get("QUPRS_CODSPEED_FAIRNESS_PILOT") == "1"
+GANAK_TIMED_CONTROLS = {"t1_neq", "hh1_eq"} if FAIRNESS else set()
 GANAK = Path(os.environ["QUPRS_GANAK_PATH"]).resolve()
 
 
@@ -138,6 +140,7 @@ def prepare():
               "ganak_solver_only_scope":"same_exact_decimal_weights_distinct_dialect_and_precision",
               "ganak_printed_count_contract":"componentwise_print_interval_overlap_v1",
               "ganak_e2e_measurement":"UNTIMED_SEMANTIC_ONLY",
+              "ganak_timed_controls":sorted(GANAK_TIMED_CONTROLS),
               "ganak_e2e_exclusion_reason":"instrumented_cold_verifier_timeout_46267918126",
               "requested_digits":30, "rawmocs_working_bits":100,
               "simulation_track_subprocess":True,
@@ -185,6 +188,15 @@ def prepare():
                 register(config,f"count-{name}-{solver}",cmd)
             parity(counts["gpmc"],counts["rawmocs"])
             row["counts"] = counts
+        if name in GANAK_TIMED_CONTROLS:
+            cmd = [BIN,"verify","ganak",method,strategy,left,right,expected]
+            stdout = run(cmd)
+            row["verdicts"]["ganak"] = verify_marker(stdout,"ganak")
+            assert row["verdicts"]["ganak"] == row["verdicts"]["gpmc"]
+            row["ganak_resolution"] = ganak_resolution(stdout)
+            assert row["ganak_resolution"] == "PASS"
+            row["ganak_e2e_scope"] = "TIMED_CONTROL_PILOT"
+            register(config,f"e2e-{name}-ganak-fair-v1",cmd)
         if name in GANAK_CASES:
             cmd = [BIN,"verify","ganak",method,strategy,left,right,"ganak-source-positive"]
             stdout = run(cmd)
@@ -234,6 +246,13 @@ def audit():
                 else:
                     assert count_marker(p.read_text(),solver,p)==row["counts"][solver]
                 count+=1
+        if name in GANAK_TIMED_CONTROLS:
+            p=OUT/f"e2e-{name}-ganak-fair-v1.simulation.stdout"
+            assert row["ganak_e2e_scope"] == "TIMED_CONTROL_PILOT"
+            assert verify_marker(p.read_text(),"ganak") == row["verdicts"]["ganak"]
+            assert row["verdicts"]["ganak"] == row["verdicts"]["gpmc"] == row["verdicts"]["rawmocs"]
+            assert ganak_resolution(p.read_text()) == row["ganak_resolution"] == "PASS"
+            count += 1
         if name in GANAK_CASES:
             p=OUT/f"e2e-{name}-ganak.preflight.stdout"
             assert row["ganak_e2e_scope"] == "UNTIMED_SEMANTIC_ONLY"
@@ -248,7 +267,8 @@ def audit():
             assert printed == row["ganak_printed_count"]
             assert compare_print_intervals(row["gpmc_printed_count"],printed) == row["ganak_print_diagnostic"]
             count+=1
-    assert count == (22 if EXTENDED else 14), count
+    assert report["ganak_timed_controls"] == sorted(GANAK_TIMED_CONTROLS)
+    assert count == (22 if EXTENDED else 14) + len(GANAK_TIMED_CONTROLS), count
     report.update(status="NATIVE_SIMULATION_OUTPUT_PARITY_PASS",
                   completed_output_count=count,
                   codspeed_run_id=os.environ.get("CODSPEED_RUN_ID") or None)

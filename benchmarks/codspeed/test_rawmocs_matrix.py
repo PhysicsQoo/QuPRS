@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "benchmarks" / "MQTBench"
 PIN = json.loads((ROOT / "scripts/web/rawmocs-release.json").read_text())
 COHORT = os.environ.get("QUPRS_RAWMOCS_MATRIX_BACKEND", "rust")
-BACKEND = "rust" if COHORT == "rust-api" else COHORT
+BACKEND = {"rust-api": "rust", "python-fair": "python"}.get(COHORT, COHORT)
 EXTENDED = os.environ.get("QUPRS_RAWMOCS_MATRIX_EXTENDED") == "1"
 ARMS = ("gpmc", "rawmocs")
 FAIRNESS = os.environ.get("QUPRS_CODSPEED_FAIRNESS_PILOT") == "1"
@@ -99,6 +99,8 @@ def test_rawmocs_solver_inclusive_matrix(benchmark, case, solver):
         "scope": "solver_inclusive_end_to_end_simulation",
         "classification": "EXTERNAL_GANAK_PRINT_LIMITATION" if precision_limited else "EXPECTED_VERDICT",
         "fairness_pilot": FAIRNESS,
+        "printed_verdict": getattr(result, "wmc_printed_verdict", None),
+        "print_resolution_distance": getattr(result, "wmc_print_resolution_distance", None),
         "timeout_seconds": 120 if EXTENDED and not FAIRNESS else 30,
     }
     benchmark.extra_info.update(row)
@@ -126,6 +128,9 @@ def audit():
                 assert FAIRNESS and solver == "ganak" and case[-1] == "positive"
                 assert r["verdict"] == "not_equivalent"
                 assert r["precision_reason"] == "ganak_point_estimate_resolution_limited"
+                assert r["printed_verdict"] == "unknown"
+                d = r["print_resolution_distance"]
+                assert d is not None and math.isfinite(d) and d > r["requested_distance_tolerance"]
             else:
                 assert r["classification"] == "EXPECTED_VERDICT"
                 assert g["verdict"] == r["verdict"], (case[0], solver, g["verdict"], r["verdict"])

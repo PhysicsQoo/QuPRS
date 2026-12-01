@@ -17,6 +17,49 @@ apt_packages_installed() {
 }
 
 apt_recommends=true
+# GitHub's regional EC2 mirrors can serve valid indexes while individual
+# package downloads stall. Retry via Ubuntu's official archive with a separate
+# signed source list, keeping the same suite/architecture and APT verification.
+# Do not change the runner's system sources, use stale indexes, or retry dpkg.
+ubuntu_official_fallback() (
+    [ "${GITHUB_ACTIONS:-}" = true ] && [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] || exit 100
+    . /etc/os-release
+    [ "${ID:-}" = ubuntu ] || exit 100
+    case "${VERSION_CODENAME:-}" in ''|*[!a-z]*) exit 100 ;; esac
+    arch=$(dpkg --print-architecture)
+    case "$arch" in
+        amd64|i386) archive=https://archive.ubuntu.com/ubuntu; security=https://security.ubuntu.com/ubuntu ;;
+        arm64|armhf|ppc64el|s390x|riscv64) archive=https://ports.ubuntu.com/ubuntu-ports; security=$archive ;;
+        *) exit 100 ;;
+    esac
+    key=/usr/share/keyrings/ubuntu-archive-keyring.gpg
+    [ -s "$key" ] || exit 100
+    temp=$(mktemp -d)
+    trap 'rm -rf "$temp"' EXIT
+    chmod 755 "$temp"
+    mkdir -p "$temp/lists/partial"
+    for suite in "$VERSION_CODENAME" "$VERSION_CODENAME-updates" "$VERSION_CODENAME-backports"; do
+        printf 'deb [arch=%s signed-by=%s] %s %s main restricted universe multiverse\n' "$arch" "$key" "$archive" "$suite"
+    done > "$temp/ubuntu.list"
+    printf 'deb [arch=%s signed-by=%s] %s %s-security main restricted universe multiverse\n' "$arch" "$key" "$security" "$VERSION_CODENAME" >> "$temp/ubuntu.list"
+    echo "APT_OFFICIAL_MIRROR_FALLBACK: $VERSION_CODENAME/$arch"
+    apt_official() {
+        apt-get -o Dir::Etc::sourcelist="$temp/ubuntu.list" -o Dir::Etc::sourceparts=- \
+            -o Dir::State::lists="$temp/lists" -o Acquire::Retries=2 \
+            -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 \
+            -o APT::Install-Recommends="$apt_recommends" "$@"
+    }
+    # Run the bounded network phase under timeout without changing shell policy.
+    timeout -k 10s 120s apt-get -o Dir::Etc::sourcelist="$temp/ubuntu.list" -o Dir::Etc::sourceparts=- \
+        -o Dir::State::lists="$temp/lists" -o Acquire::Retries=2 -o Acquire::https::Timeout=20 \
+        update -o APT::Update::Error-Mode=any || exit 100
+    timeout -k 10s 120s apt-get -o Dir::Etc::sourcelist="$temp/ubuntu.list" -o Dir::Etc::sourceparts=- \
+        -o Dir::State::lists="$temp/lists" -o Acquire::Retries=2 -o Acquire::https::Timeout=20 \
+        -o APT::Keep-Downloaded-Packages=true -o APT::Install-Recommends="$apt_recommends" \
+        --download-only install -y "$@" || exit 100
+    apt_official --no-download install -y "$@"
+)
+
 install_apt_packages() {
     [ "$#" -gt 0 ] || { echo "No APT package names supplied" >&2; return 2; }
     for package in "$@"; do
@@ -35,8 +78,12 @@ install_apt_packages() {
                 break
             fi
             if [ "$attempt" -ge 2 ]; then
-                echo "APT_DOWNLOAD_FAILED: retry budget exhausted" >&2
-                return 100
+                echo "APT_DOWNLOAD_FAILED: regional retry budget exhausted" >&2
+                ubuntu_official_fallback "$@" || return $?
+                # The fallback completes installation using its own signed indexes.
+                apt_packages_installed "$@" || { echo "APT_INSTALL_VERIFICATION_FAILED" >&2; return 1; }
+                dpkg-query -W -f='${Package}\t${Version}\n' "$@"
+                return 0
             fi
             echo "APT_DOWNLOAD_RETRY: refreshing signed indexes" >&2
             sleep 5

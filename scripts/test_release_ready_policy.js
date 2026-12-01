@@ -103,6 +103,21 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
 }
 
  
+// Seal-only dispatch must never impersonate the Required check or allocate the matrix.
+{
+  const release = fs.readFileSync(".github/workflows/release-ready-main.yml", "utf8");
+  const job = name => release.split(new RegExp("^  "+name+":$", "m"))[1].split(/^  [a-z][a-z0-9_-]*:$/m)[0];
+  const full = "if: ${{ github.event_name != 'workflow_dispatch' || (inputs.admission_review_json == '' && inputs.admission_review_sha256 == '') }}";
+  for (const name of ["source-correctness","installed-artifacts","release-parity","policy-negative-tests"]) assert.ok(job(name).includes(full));
+  assert.ok(job("release-ready").includes("if: ${{ always() && (github.event_name != 'workflow_dispatch' || (inputs.admission_review_json == '' && inputs.admission_review_sha256 == '')) }}"));
+  const producer = job("admission-seal");
+  assert.ok(producer.includes("if: ${{ github.event_name == 'workflow_dispatch' && (inputs.admission_review_json != '' || inputs.admission_review_sha256 != '') }}"));
+  assert.match(producer, /REF_PROTECTED" == true/);
+  assert.match(producer, /scripts\/produce_release_seal\.py/);
+  assert.match(producer, /if-no-files-found: error/);
+  assert.doesNotMatch(producer, /contents: write|id-token: write|packages: write|cargo (?:build|publish)/);
+}
+
 // Platform-local smoke must not wait for unrelated wheel builders.
 {
   const common = fs.readFileSync(".github/workflows/platform-wheel-ci.yml", "utf8");
@@ -189,7 +204,7 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.doesNotMatch(preflight, /id-token: write/, "Preflight must not request publishing credentials");
     assert.match(preflight, /CRATES_IO_PUBLISH_ENABLED: \$\{\{ vars\.QUPRS_CRATES_IO_PUBLISH_ENABLED \}\}/);
     assert.match(preflight, /CRATES_IO_PUBLISH_ENABLED" != "true"/);
-    assert.match(preflight, /scripts\/prepare_admitted_release\.py/);
+    assert.match(preflight, /run: python3 scripts\/prepare_admitted_release\.py "\$RUNNER_TEMP\/admitted"/);
     assert.doesNotMatch(preflight, /cargo (?:package|publish)|maturin|cibuildwheel/);
     const gate = getJob(yaml, "verify_release_ref");
     assert.match(gate, /uses: \.\/\.github\/workflows\/release-artifact-ci\.yml/);
@@ -208,7 +223,7 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
       .filter(block => block.startsWith("      - uses: actions/upload-artifact@v4"));
     assert.equal(uploads.length, 3, "Exactly three admitted artifact handoffs");
     for (const name of ["pypi-release-admitted", "release-native-${{ github.sha }}", "release-source-admitted"]) {
-      const blocks = uploads.filter(block => block.includes("          name: " + name + "\n"));
+      const blocks = uploads.filter(block => block.includes("          name: " + name + "-attempt-${{ github.run_attempt }}\n"));
       assert.equal(blocks.length, 1, "Missing or duplicate admitted artifact " + name);
       assert.match(blocks[0], /^          retention-days: 90$/m, "Retention must independently cover " + name);
       assert.match(blocks[0], /^          if-no-files-found: error$/m);
@@ -285,20 +300,29 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.match(rust, /CARGO_REGISTRY_TOKEN: \$\{\{ steps\.crates_io_auth\.outputs\.token \}\}/);
     assert.match(rust, /cargo publish --manifest-path "\$RUNNER_TEMP\/quprs-crate\/Cargo\.toml" --registry crates-io --locked --no-verify/);
     assert.match(rust, /cmp "quprs-\$version\.crate"/);
-    assert.match(rust, /static\.crates\.io/);
-    assert.match(release, /release-source-admitted/);
+    assert.match(rust, /scripts\/reconcile_crate\.py plan/);
+    assert.match(rust, /scripts\/reconcile_crate\.py verify/);
+    assert.match(rust, /steps\.crate_plan\.outputs\.publish_required == 'true'/);
+    assert.match(release, /scripts\/reconcile_github_release\.py --directory/);
+    assert.doesNotMatch(release, /--clobber|action-gh-release/);
+    for (const [block, partition] of [[python,"python"],[rust,"native"],[release,"python"],[release,"native"],[release,"source"]]) {
+      assert.ok(block.includes("artifact-ids: ${{ needs.rust_preflight.outputs."+partition+"_artifact_id }}"),"Missing exact handoff ID: "+partition);
+      assert.ok(block.includes("scripts/prepare_admitted_release.py --verify-handoff "+partition+" "), "Missing seal handoff verification: "+partition);
+      assert.doesNotMatch(block, /pattern: pypi-release-\*/);
+    }
+    for (const partition of ["python","native","source"]) {
+      assert.ok(preflight.includes(partition+"_artifact_id: ${{ steps.admitted_"+partition+".outputs.artifact-id }}"));
+    }
     assert.match(release, /needs: \[verify_release_ref, rust_preflight, publish, publish_crates_io\]/,
       "GitHub Release must wait for successful publication to both registries");
-    assert.match(release, /softprops\/action-gh-release@v2/);
-    assert.match(release, /pattern: pypi-release-\*/);
-    assert.match(release, /release-native-/);
+
     assert.match(release, /sha256sum -c SHA256SUMS/,
       "GitHub release must attach the checked immutable crate");
     assert.match(release, /cp "\$RUNNER_TEMP\/rust-dist\/\$crate" "\$RUNNER_TEMP\/release-assets\/\$crate"/);
     assert.doesNotMatch(release, /static\.crates\.io/,
       "GitHub release must not depend on a second registry CDN request");
     assert.match(release, /SHA256SUMS.txt/);
-    assert.match(release, /release-assets\/\*/);
+    assert.match(release, /--directory "\$RUNNER_TEMP\/release-assets"/);
     assert.match(release, /https:\/\/pypi\.org\/project\/QuPRS\//);
     assert.match(release, /https:\/\/crates\.io\/crates\/quprs\//);
   }
@@ -317,13 +341,13 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
       /(  rust_preflight:[\s\S]*?github\.event_name == )'push'/,
       "$1'workflow_dispatch'")],
     ["shorten original Rust archive retention", x => x.replace(
-      /(name: release-native-\$\{\{ github\.sha \}\}[\s\S]*?retention-days: )90/, (_match, prefix) => prefix + "7")],
+      /(name: release-native-\$\{\{ github\.sha \}\}-attempt-\$\{\{ github\.run_attempt \}\}[\s\S]*?retention-days: )90/, (_match, prefix) => prefix + "7")],
     ["shorten admitted Python retention", x => x.replace(
       /(name: pypi-release-admitted[\s\S]*?retention-days: )90/, (_match, prefix) => prefix + "7")],
     ["shorten admitted source retention", x => x.replace(
       /(name: release-source-admitted[\s\S]*?retention-days: )90/, (_match, prefix) => prefix + "7")],
     ["preflight skips exact artifact admission", x => x.replace(
-      "scripts/prepare_admitted_release.py", "scripts/unchecked.py")],
+      'run: python3 scripts/prepare_admitted_release.py "$RUNNER_TEMP/admitted"', 'run: python3 scripts/unchecked.py "$RUNNER_TEMP/admitted"')],
     ["Rust publish recompiles admitted crate", x => x.replace(
       'cargo publish --manifest-path "$RUNNER_TEMP/quprs-crate/Cargo.toml" --registry crates-io --locked --no-verify',
       'cargo publish --manifest-path "$RUNNER_TEMP/quprs-crate/Cargo.toml" --registry crates-io --locked')],
@@ -349,6 +373,11 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     ["Rust waits for PyPI instead of publishing independently", x => x.replace(
       "needs: [verify_release_ref, rust_preflight]",
       "needs: [verify_release_ref, rust_preflight, publish]")],
+    ["Python downloads mutable artifact names", x => x.replace("artifact-ids: ${{ needs.rust_preflight.outputs.python_artifact_id }}", "pattern: pypi-release-*")],
+    ["Python skips seal handoff", x => x.replace("--verify-handoff python dist", "--unchecked python dist")],
+    ["Rust registry plan bypassed", x => x.replace("scripts/reconcile_crate.py plan", "scripts/unchecked.py plan")],
+    ["Rust registry verification bypassed", x => x.replace("scripts/reconcile_crate.py verify", "scripts/unchecked.py verify")],
+    ["GitHub Release bypasses reconciliation", x => x.replace("scripts/reconcile_github_release.py --directory", "scripts/unchecked.py --directory")],
     ["Rust package digest is not checked", x => x.replace(
       "sha256sum -c SHA256SUMS", "echo skip-checksum")],
     ["Rust publishes workspace directly", x => x.replace(
@@ -620,7 +649,17 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
   }
   const browser=fs.readFileSync('.github/workflows/browser-workbench.yml','utf8');
   assert.equal((browser.match(/sudo sh scripts\/install_linux_deps\.sh --apt-packages libgmp-dev libmpfr-dev zlib1g-dev/g)||[]).length,2);
-  assert.equal((browser.match(/test "\$LEGACY_RELEASE_SOURCE" = true/g)||[]).length,2);
+  // The two APT fallbacks and three capture fallbacks are separate historical routes.
+  for (const [step, fallback] of [
+    ["Build pinned original MPFR GPMC", 2],
+    ["Native upstream unit suite in the default numerical profile", 1],
+    ["Build actual QuPRS core as WebAssembly", 1],
+    ["Verify exact browser toolchain evidence against tested WASM", 1],
+  ]) {
+    const text = browser.split("      - name: "+step+"\n")[1].split(/^      - /m)[0];
+    assert.equal((text.match(/test "\$LEGACY_RELEASE_SOURCE" = true/g)||[]).length, fallback, step);
+    assert.match(text, /LEGACY_RELEASE_SOURCE: \$\{\{ inputs\.release_tag != '' && inputs\.source_sha != '' \}\}/);
+  }
   for(const name of ['codspeed','dev-fast','pytest']) {
     const workflow=fs.readFileSync('.github/workflows/'+name+'.yml','utf8');
     assert.match(workflow,/sudo sh scripts\/install_linux_deps\.sh --apt-packages cmake libgmp-dev libmpfr-dev zlib1g-dev/);

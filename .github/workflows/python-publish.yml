@@ -39,6 +39,18 @@ on:
     paths:
       - '.github/workflows/python-publish.yml'
       - 'scripts/release_artifact_smoke.py'
+      - 'scripts/reconcile_crate.py'
+      - 'scripts/test_reconcile_crate.py'
+      - 'scripts/reconcile_github_release.py'
+      - 'scripts/test_reconcile_github_release.py'
+      - 'scripts/capture_release_toolchain.py'
+      - 'scripts/test_capture_release_toolchain.py'
+      - 'rust/quprs/build.rs'
+      - 'scripts/produce_release_seal.py'
+      - 'scripts/test_produce_release_seal.py'
+      - 'scripts/release_seal.py'
+      - 'scripts/test_release_seal.py'
+      - 'scripts/prepare_admitted_release.py'
       - 'scripts/seal_sdist_lock.py'
       - 'scripts/stage_native_wheel_source.py'
       - 'scripts/seal_native_wheel_notices.py'
@@ -82,6 +94,10 @@ jobs:
     permissions:
       contents: read
       actions: read
+    outputs:
+      python_artifact_id: ${{ steps.admitted_python.outputs.artifact-id }}
+      native_artifact_id: ${{ steps.admitted_native.outputs.artifact-id }}
+      source_artifact_id: ${{ steps.admitted_source.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -97,20 +113,23 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/prepare_admitted_release.py "$RUNNER_TEMP/admitted"
       - uses: actions/upload-artifact@v4
+        id: admitted_python
         with:
-          name: pypi-release-admitted
+          name: pypi-release-admitted-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/admitted/python/
           if-no-files-found: error
           retention-days: 90
       - uses: actions/upload-artifact@v4
+        id: admitted_native
         with:
-          name: release-native-${{ github.sha }}
+          name: release-native-${{ github.sha }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/admitted/native/
           if-no-files-found: error
           retention-days: 90
       - uses: actions/upload-artifact@v4
+        id: admitted_source
         with:
-          name: release-source-admitted
+          name: release-source-admitted-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/admitted/source/
           if-no-files-found: error
           retention-days: 90
@@ -126,6 +145,7 @@ jobs:
     permissions:
       id-token: write
       contents: read
+      actions: read
     steps:
       - name: Check out immutable source for PyPI artifact reconciliation
         uses: actions/checkout@v4
@@ -135,9 +155,14 @@ jobs:
       - name: Download verified Python distributions
         uses: actions/download-artifact@v4
         with:
-          pattern: pypi-release-*
+          artifact-ids: ${{ needs.rust_preflight.outputs.python_artifact_id }}
           path: dist
           merge-multiple: true
+
+      - name: Verify sealed Python handoff
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/prepare_admitted_release.py --verify-handoff python dist
 
       - name: Verify distribution inventory
         shell: bash
@@ -225,6 +250,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
+      actions: read
     steps:
       - name: Checkout immutable release ref
         uses: actions/checkout@v4
@@ -258,10 +284,28 @@ jobs:
       - name: Download exact admitted crate and toolchain
         uses: actions/download-artifact@v4
         with:
-          name: release-native-${{ github.sha }}
+          artifact-ids: ${{ needs.rust_preflight.outputs.native_artifact_id }}
+          merge-multiple: true
           path: ${{ runner.temp }}/quprs-native-assets
 
+      - name: Verify sealed Rust handoff
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/prepare_admitted_release.py --verify-handoff native "$RUNNER_TEMP/quprs-native-assets"
+
+      - name: Reconcile exact crate before any registry upload
+        id: crate_plan
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          assets="$RUNNER_TEMP/quprs-native-assets"
+          expected="$(python3 -c 'import json; print(json.load(open("releases/stable-request.json"))["crate"]["sha256"])')"
+          python3 scripts/reconcile_crate.py plan --version "$version" \
+            --crate "$assets/quprs-$version.crate" --sha256 "$expected" --github-output "$GITHUB_OUTPUT"
+
       - name: Repackage without compilation and compare to admitted bytes
+        if: steps.crate_plan.outputs.publish_required == 'true'
         shell: bash
         env:
           QUPRS_SOLVER_PROVISION: external
@@ -282,10 +326,14 @@ jobs:
           cmp "quprs-$version.crate" "$assets/quprs-$version.crate"
 
       - name: Obtain crates.io Trusted Publishing token
+        if: steps.crate_plan.outputs.publish_required == 'true'
         id: crates_io_auth
         uses: rust-lang/crates-io-auth-action@c6f97d42243bad5fab37ca0427f495c86d5b1a18 # v1.0.5
 
       - name: Publish native crate with Cargo
+        if: steps.crate_plan.outputs.publish_required == 'true'
+        id: crate_publish
+        continue-on-error: true
         shell: bash
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.crates_io_auth.outputs.token }}
@@ -293,10 +341,17 @@ jobs:
         run: |
           set -euo pipefail
           cargo publish --manifest-path "$RUNNER_TEMP/quprs-crate/Cargo.toml" --registry crates-io --locked --no-verify
+
+      - name: Reconcile published crate bytes even after ambiguous upload result
+        if: ${{ !cancelled() && steps.crate_plan.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
-          expected="$(cut -d" " -f1 "$RUNNER_TEMP/quprs-native-assets/SHA256SUMS")"
-          curl --fail --silent --show-error --retry 5 --retry-all-errors --retry-delay 3 "https://static.crates.io/crates/quprs/quprs-$version.crate" -o "$RUNNER_TEMP/published.crate"
-          echo "$expected  $RUNNER_TEMP/published.crate" | sha256sum -c -
+          assets="$RUNNER_TEMP/quprs-native-assets"
+          expected="$(python3 -c 'import json; print(json.load(open("releases/stable-request.json"))["crate"]["sha256"])')"
+          python3 scripts/reconcile_crate.py verify --version "$version" \
+            --crate "$assets/quprs-$version.crate" --sha256 "$expected"
 
   github_release:
     name: Create GitHub Release after both registries publish
@@ -308,25 +363,40 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Download verified Python release distributions
         uses: actions/download-artifact@v4
         with:
-          pattern: pypi-release-*
+          artifact-ids: ${{ needs.rust_preflight.outputs.python_artifact_id }}
           path: ${{ runner.temp }}/python-dist
           merge-multiple: true
 
       - name: Download verified native Rust archive
         uses: actions/download-artifact@v4
         with:
-          name: release-native-${{ github.sha }}
+          artifact-ids: ${{ needs.rust_preflight.outputs.native_artifact_id }}
+          merge-multiple: true
           path: ${{ runner.temp }}/rust-dist
 
       - name: Download admitted corresponding source
         uses: actions/download-artifact@v4
         with:
-          name: release-source-admitted
+          artifact-ids: ${{ needs.rust_preflight.outputs.source_artifact_id }}
+          merge-multiple: true
           path: ${{ runner.temp }}/source-dist
+
+      - name: Verify all sealed release handoffs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 scripts/prepare_admitted_release.py --verify-handoff python "$RUNNER_TEMP/python-dist"
+          python3 scripts/prepare_admitted_release.py --verify-handoff native "$RUNNER_TEMP/rust-dist"
+          python3 scripts/prepare_admitted_release.py --verify-handoff source "$RUNNER_TEMP/source-dist"
 
       - name: Verify staged release archives and prepare attachments
         id: prepare
@@ -348,27 +418,26 @@ jobs:
           cp "$RUNNER_TEMP/source-dist/"* "$RUNNER_TEMP/release-assets/"
           compgen -G "$RUNNER_TEMP/release-assets/*.whl" >/dev/null
           compgen -G "$RUNNER_TEMP/release-assets/*.tar.gz" >/dev/null
-          (cd "$RUNNER_TEMP/release-assets" && sha256sum -- *.whl *.tar.gz *.crate *.zip release-request.json final-delivery-candidate.json source-delivery-url.txt source-guide-url.txt > SHA256SUMS.txt)
+          (
+            cd "$RUNNER_TEMP/release-assets"
+            sha256sum -- *.whl *.tar.gz *.crate *.zip release-request.json final-delivery-candidate.json source-delivery-url.txt source-guide-url.txt > SHA256SUMS.txt
+            if [[ -f admission-seal.json ]]; then sha256sum -- admission-seal.json >> SHA256SUMS.txt; fi
+          )
 
-      - name: Create GitHub Release with Python and Rust artifacts
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ github.ref_name }}
-          name: Release ${{ github.ref_name }}
-          prerelease: ${{ contains(github.ref_name, '-') }}
-          make_latest: ${{ contains(github.ref_name, '-') && 'false' || 'true' }}
-          body: |
-            ## QuPRS ${{ github.ref_name }}
-
-            Python: [QuPRS on PyPI](https://pypi.org/project/QuPRS/${{ steps.prepare.outputs.python_version }}/) — install with `pip install QuPRS==${{ steps.prepare.outputs.python_version }}`.
-
-            Rust: [quprs on crates.io](https://crates.io/crates/quprs/${{ steps.prepare.outputs.version }}) — install with `cargo add quprs@${{ steps.prepare.outputs.version }}`. Native Hybrid/WMC execution requires an external GPMC or Ganak solver.
-
-            [Changelog](https://github.com/PhysicsQoo/QuPRS/blob/${{ github.ref_name }}/CHANGELOG.md).
-
-            This release includes the exact reviewed Python wheels, Python source distribution, corresponding-source archive, matching Rust .crate and SHA-256 checksums.
-          files: ${{ runner.temp }}/release-assets/*
-          fail_on_unmatched_files: true
+      - name: Reconcile GitHub Release by exact asset bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/release-notes.md" <<'NOTES'
+          ## QuPRS ${{ github.ref_name }}
+          Python: [QuPRS on PyPI](https://pypi.org/project/QuPRS/${{ steps.prepare.outputs.python_version }}/) — install with `pip install QuPRS==${{ steps.prepare.outputs.python_version }}`.
+          Rust: [quprs on crates.io](https://crates.io/crates/quprs/${{ steps.prepare.outputs.version }}) — install with `cargo add quprs@${{ steps.prepare.outputs.version }}`. Native Hybrid/WMC execution requires an external GPMC or Ganak solver.
+          [Changelog](https://github.com/PhysicsQoo/QuPRS/blob/${{ github.ref_name }}/CHANGELOG.md).
+          This release includes the exact reviewed Python wheels, Python source distribution, corresponding-source archive, matching Rust .crate and SHA-256 checksums.
+          NOTES
+          python3 scripts/reconcile_github_release.py --directory "$RUNNER_TEMP/release-assets" --notes "$RUNNER_TEMP/release-notes.md"
 
 
   # Exceptional recovery uses the same crates.io Trusted Publishing identity.
@@ -406,6 +475,13 @@ jobs:
           set -euo pipefail
           [[ "$CRATES_IO_PUBLISH_ENABLED" == true ]]
           [[ "$RECOVERY_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]
+          # Legacy Rust-only recovery cannot publish a new sealed release.
+          python3 - "$RECOVERY_TAG" <<'PY'
+          import re, sys
+          match = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.]+)?", sys.argv[1])
+          if tuple(map(int, match.groups())) >= (0, 18, 2):
+              raise SystemExit("New stable release requires full exact-byte recovery, not legacy Rust-only recovery")
+          PY
           [[ "$SOURCE_RUN_ID" =~ ^[0-9]+$ ]]
           tag_sha="$(git -C release-source rev-parse HEAD)"
           [[ "$(git -C release-source cat-file -t "refs/tags/$RECOVERY_TAG")" == tag ]]
@@ -534,3 +610,4 @@ jobs:
             This release includes Python wheels, Python source distribution, the matching published Rust .crate and SHA-256 checksums.
           files: ${{ runner.temp }}/release-assets/*
           fail_on_unmatched_files: true
+          overwrite_files: false

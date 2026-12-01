@@ -41,6 +41,27 @@ def native_hashes(z):
     return result
 
 
+
+CAPTURE_FILES = {"toolchain-environment.json", "toolchain-receipt.json"}
+
+
+def verify_capture(z, base, kind, component, revision, tree, binaries):
+    names = set(z.namelist())
+    require(names == base or names == base | CAPTURE_FILES, "producer capture ZIP inventory")
+    if names == base:
+        return None  # Historical archives predate capture; never enough for a fresh Seal.
+    raw = z.read("toolchain-environment.json")
+    require(len(raw) <= 1024*1024, "oversized toolchain environment")
+    env = load(raw)
+    row = json_member(z, "toolchain-receipt.json")
+    require(env["schema"] == 1 and env["status"] == "PRODUCER_ENVIRONMENT_CAPTURED_ONLY" and env["kind"] == kind
+            and (env["revision"], env["tree"]) == (revision, tree), "toolchain environment identity")
+    expected = dict(schema=1, status="TOOLCHAIN_CAPTURED_ONLY", component=component, revision=revision, tree=tree,
+                    binary_sha256=binaries, tools={**{k:sha(canonical(v)) for k,v in env["tools"].items()}, "producer-environment":sha(raw)})
+    require(row == expected, "toolchain receipt mismatch")
+    return dict(environment_sha256=sha(raw), receipt_sha256=sha(z.read("toolchain-receipt.json")))
+
+
 def verify_native_chain(folder, request, trusted_request_sha):
     matrix = verify_matrix(folder, request, trusted_request_sha)
     acquisition = load((folder / "acquisition-receipt.json").read_bytes())
@@ -75,7 +96,8 @@ def verify_native_chain(folder, request, trusted_request_sha):
                 and digest(r["lock_sha256"]) and isinstance(r["rustc"], str) and r["rustc"].strip()
                 and isinstance(r["rawmocs_version"], str) and r["rawmocs_version"], "source receipt identity")
         name = "quprs-native-rust-source-candidate.tar.gz"
-        require(set(z.namelist()) == {name, "source-candidate.json"} and r["archive"]["name"] == name, "source ZIP inventory")
+        require(r["archive"]["name"] == name, "source ZIP inventory")
+        sdist_capture = verify_capture(z, {name, "source-candidate.json"}, "sdist", "sdist", revision, tree, {sdist["name"]:sdist["sha256"]})
         source_sha = hash_member(z, name)
         require(r["archive"]["sha256"] == source_sha, "source archive mismatch")
         with z.open(name) as stream, archive(sdist_row) as original:
@@ -113,7 +135,7 @@ def verify_native_chain(folder, request, trusted_request_sha):
                 embedded = {n.removeprefix(prefix):hash_member(inner,n) for n in inner.namelist() if n.startswith(prefix + "third-party/registry/")}
                 require(embedded == notices, "wheel embedded notices mismatch")
         with archive(link) as z:
-            require(set(z.namelist()) == {"native-linkage.json", "registry-notice-receipt.json"}, "linkage ZIP inventory")
+            wheel_capture = verify_capture(z, {"native-linkage.json", "registry-notice-receipt.json"}, "wheel", "wheel-"+os, revision, tree, {wheel["name"]:wheel["sha256"]})
             repack = json_member(z, "registry-notice-receipt.json")
             expected = dict(schema=1, status="REGISTRY_NOTICE_REPACK_PASS", tree=tree, wheel=wheel["name"],
                             original_sha256=provenance["original_wheel_sha256"], sha256=wheel["sha256"],
@@ -127,7 +149,7 @@ def verify_native_chain(folder, request, trusted_request_sha):
             require(w["wheel"] == wheel["name"] and w["sha256"] == wheel["sha256"]
                     and len(members) == len(native) and {m["member"]:m["sha256"] for m in members} == native
                     and all(m["format"].strip() and m["dynamic_linkage"].strip() for m in members), "native linkage inventory mismatch")
-        wheels[os] = dict(wheel=wheel["name"], sha256=wheel["sha256"], native=native, linkage_artifact_id=link["id"])
+        wheels[os] = dict(wheel=wheel["name"], sha256=wheel["sha256"], native=native, linkage_artifact_id=link["id"], toolchain_capture=wheel_capture)
     crate = selected("quprs-crate-admission")
     with archive(crate) as z:
         cr = json_member(z, "crate-admission.json")
@@ -140,7 +162,7 @@ def verify_native_chain(folder, request, trusted_request_sha):
                 and z.getinfo(name).file_size > 0 and hash_member(z, name) == cr["sha256"], "crate receipt mismatch")
     return dict(schema=1, status="NATIVE_CHAIN_VERIFIED_ONLY", matrix_sha256=sha(canonical(matrix)),
                 acquisition_sha256=matrix["acquisition_sha256"], revision=revision, tree=tree,
-                source=dict(artifact_id=source["id"], sha256=source_sha, lock_sha256=r["lock_sha256"]),
+                source=dict(artifact_id=source["id"], sha256=source_sha, lock_sha256=r["lock_sha256"], toolchain_capture=sdist_capture),
                 notice=dict(artifact_id=notice["id"], sha256=notice_sha, count=len(notices)), wheels=wheels,
                 crate=dict(artifact_id=crate["id"], name=name, sha256=cr["sha256"], rust_toolchain=cr["rust_toolchain"]),
                 distribution_authorized=False, publication_authorized=False)

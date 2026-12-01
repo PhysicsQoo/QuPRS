@@ -31,7 +31,33 @@ jobs:
           curl --fail --location --silent --show-error             -o "$RUNNER_TEMP/actionlint.tar.gz"             'https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz'
           printf '%s  %s\n'             '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8'             "$RUNNER_TEMP/actionlint.tar.gz" | sha256sum --check
           tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
+          # actionlint 1.7.12 predates the documented concurrency.queue key.
+          # Validate the exact supported queue shape first, then ignore ONLY
+          # that parser diagnostic (upstream rhysd/actionlint#657).
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          expected = {
+              'docs-release-publish.yml': 2, 'rust-api-docs.yml': 2,
+              'website-deploy.yml': 1, 'website-publish.yml': 2,
+          }
+          for p in Path('.github/workflows').glob('*.yml'):
+              text = p.read_text()
+              matches = list(re.finditer(r'^([ ]*)queue: max[ ]*$', text, re.M))
+              if p.name in expected:
+                  assert len(matches) == expected[p.name], p
+                  for m in matches:
+                      indent = m.group(1)
+                      prefix = text[:m.start()].splitlines()
+                      assert prefix[-1] == indent + 'cancel-in-progress: false', p
+                      assert prefix[-2].startswith(indent + 'group: '), p
+                      assert prefix[-3] == indent[:-2] + 'concurrency:', p
+              # The ignored key must not hide typos in the linted workflow set.
+              if p.name in expected or p.name in {'docs-versioning-poc.yml','docs-check.yml','website-ci.yml','site-homepage.yml','browser-workbench.yml'}:
+                  assert len(re.findall(r'^[ ]*queue[ ]*:',text,re.M)) == len(matches) == expected.get(p.name,0), p
+          PY
           "$RUNNER_TEMP/actionlint" \
+            -ignore '^unexpected key "queue" for "concurrency" section\. expected one of "cancel-in-progress", "group"$' \
             .github/workflows/docs-release-publish.yml \
             .github/workflows/docs-versioning-poc.yml \
             .github/workflows/rust-api-docs.yml \

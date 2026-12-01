@@ -5,7 +5,7 @@ import zipfile
 from pathlib import Path
 
 from release_evidence import DIMENSIONS, canonical, identity, sha
-from release_seal import seal
+from release_seal import seal, verify_staged_delivery, verify_publisher_partition
 
 
 class Fixture:
@@ -160,6 +160,80 @@ class SealTests(unittest.TestCase):
         f.policy["assets"] = {}
         with self.assertRaises(ValueError): f.run()
 
+
+
+class DeliverySealTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
+        self.out = Path(tmp.name); self.version = '0.18.2'
+        self.wheels = [f'quprs-0.18.2-{p}.whl' for p in ('a','b','c','d')]
+        files = {'python': self.wheels + ['quprs-0.18.2.tar.gz'],
+                 'native': ['quprs-0.18.2.crate'],
+                 'source': ['quprs-v0.18.2-'+n for n in ('source-only-candidate.tar.gz','source-delivery.zip','browser-delivery-candidate.zip')]}
+        assets = {}
+        for folder, names in files.items():
+            (self.out/folder).mkdir()
+            for name in names:
+                b=name.encode(); (self.out/folder/name).write_bytes(b)
+                assets[name] = dict(sha256=sha(b), bytes=len(b), member=['delivery', 7, name])
+        for folder, names in {'native':['SHA256SUMS','rust-toolchain.txt'], 'source':['release-request.json','final-delivery-candidate.json']}.items():
+            for name in names: (self.out/folder/name).write_text('auxiliary')
+        self.receipt = dict(schema=1,status='ADMISSION_SEALED',repository='PhysicsQoo/QuPRS',head_sha='a'*40,tree_sha='b'*40,
+                            policy_sha256=sha(b'policy'),assets=assets,components={'native':{'mode':'FRESH'}},distribution_authorized=False,publication_authorized=False)
+        self.pin = dict(artifact_id=7,run_id=11,zip_sha256=sha(b'zip'),policy_sha256=self.receipt['policy_sha256'],sha256=sha(canonical(self.receipt)))
+    def check(self):
+        return verify_staged_delivery(self.receipt,self.pin,'PhysicsQoo/QuPRS','a'*40,'b'*40,self.version,self.out,self.wheels)
+    def repin(self): self.pin['sha256']=sha(canonical(self.receipt))
+    def test_positive(self):
+        r=self.check(); self.assertEqual(r['assets'],9); self.assertFalse(r['publication_authorized'])
+    def test_bad_pin(self):
+        self.pin['sha256']='0'*64
+        with self.assertRaisesRegex(ValueError,'approved seal digest'): self.check()
+    def test_wrong_tree(self):
+        self.receipt['tree_sha']='c'*40;self.repin()
+        with self.assertRaisesRegex(ValueError,'seal source'): self.check()
+    def test_wrong_policy(self):
+        self.receipt['policy_sha256']='0'*64;self.repin()
+        with self.assertRaisesRegex(ValueError,'seal source'): self.check()
+    def test_missing_asset(self):
+        self.receipt['assets'].pop(self.wheels[0]);self.repin()
+        with self.assertRaisesRegex(ValueError,'sealed delivery inventory'): self.check()
+    def test_changed_file(self):
+        p=self.out/'python'/self.wheels[0];p.write_bytes(b'x'*p.stat().st_size)
+        with self.assertRaisesRegex(ValueError,'sealed asset digest'): self.check()
+    def test_extra_file(self):
+        (self.out/'python'/'extra.whl').write_bytes(b'extra')
+        with self.assertRaisesRegex(ValueError,'staged delivery inventory'): self.check()
+    def test_candidate_cannot_grant_authority(self):
+        self.receipt['publication_authorized']=True;self.repin()
+        with self.assertRaisesRegex(ValueError,'seal source'): self.check()
+    def test_wrong_version(self):
+        self.version='0.18.3'
+        with self.assertRaisesRegex(ValueError,'sealed delivery inventory'): self.check()
+
+
+    def check_handoff(self, partition='python'):
+        return verify_publisher_partition(self.receipt,self.pin,'PhysicsQoo/QuPRS',self.version,self.out/partition,partition)
+    def test_handoff_python(self):
+        self.assertEqual(self.check_handoff(),5)
+    def test_handoff_native(self):
+        self.assertEqual(self.check_handoff('native'),1)
+    def test_handoff_source(self):
+        for n in ('admission-seal.json','source-guide-url.txt','source-delivery-url.txt'):
+            (self.out/'source'/n).write_text('auxiliary')
+        self.assertEqual(self.check_handoff('source'),3)
+    def test_handoff_tamper(self):
+        p=self.out/'python'/self.wheels[0];p.write_bytes(b'x'*p.stat().st_size)
+        with self.assertRaisesRegex(ValueError,'publisher asset digest'):self.check_handoff()
+    def test_handoff_extra(self):
+        (self.out/'python'/'extra.whl').write_text('extra')
+        with self.assertRaisesRegex(ValueError,'partition inventory'):self.check_handoff()
+    def test_handoff_pin(self):
+        self.pin['policy_sha256']='0'*64
+        with self.assertRaisesRegex(ValueError,'seal digest or policy'):self.check_handoff()
+    def test_handoff_missing(self):
+        (self.out/'native'/'SHA256SUMS').unlink()
+        with self.assertRaisesRegex(ValueError,'partition inventory'):self.check_handoff('native')
 
 if __name__ == "__main__":
     unittest.main()

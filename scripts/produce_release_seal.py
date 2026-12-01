@@ -1,0 +1,229 @@
+"""Produce a non-authorizing seal from an independently pinned review request.
+
+The review request and acquisition policies are trust inputs from a protected
+caller, never generated from unreviewed candidate artifacts. This initial
+production route requires fresh evidence, not automatic historical reuse.
+"""
+import argparse
+from pathlib import Path
+import re
+import subprocess
+import hashlib
+from contextlib import contextmanager
+import tempfile
+
+from release_evidence import canonical, digest, load, require, sha
+
+REPO = 'PhysicsQoo/QuPRS'
+PLATFORMS = ('ubuntu-latest', 'ubuntu-24.04-arm', 'macos-15-intel', 'macos-15')
+PYTHONS = ('3.11', '3.12', '3.13', '3.14')
+CHECKS = {'source-matrix', 'installed-matrix', 'native-chain', 'final-delivery',
+          'toolchain', 'license', 'corresponding-source', 'relink', 'policy'}
+RECIPE = {'.github/workflows/release-ready-main.yml', '.github/workflows/release-artifact-ci.yml',
+          '.github/workflows/platform-wheel-ci.yml', '.github/workflows/pytest.yml',
+          'pyproject.toml', 'uv.lock', 'rust/Cargo.lock', 'rust/Cargo.toml',
+          'rust/quprs/build.rs', 'scripts/capture_release_toolchain.py', 'scripts/fetch_gpmc_wheel_source.sh',
+          'scripts/install_gpmc_release.py', 'src/QuPRS/utils/gpmc-release.txt', 'src/QuPRS/utils/ganak-release.txt',
+          '.github/workflows/browser-workbench.yml', 'scripts/web/build-counter.sh', 'scripts/web/rawmocs-release.json'}
+
+
+def validate_review(request, pin):
+    require(digest(pin) and sha(canonical(request)) == pin, 'independent review request pin')
+    require(set(request) == {'schema', 'version', 'policy', 'acquisition_policies', 'ready_request', 'delivery'}
+            and type(request['schema']) is int and request['schema'] == 1, 'review request schema')
+    require(re.fullmatch(r'\d+\.\d+\.\d+', request['version']), 'stable version')
+    p, ready, delivery = request['policy'], request['ready_request'], request['delivery']
+    require(p['repository'] == REPO and p['head_sha'] == ready['revision'] == ready['head_sha']
+            and p['tree_sha'] == ready['tree'] and p['historical'] is None, 'exact fresh engineering identity')
+    require(delivery['version'] == request['version'] and delivery['distribution_authorized'] is False
+            and delivery['publication_authorized'] is False, 'delivery candidate authority')
+    require(set(p['acquisitions']) == set(request['acquisition_policies']) and 'ready' in p['acquisitions']
+            and p['acquisitions']['ready'] == ready['acquisition_sha256'], 'review acquisition inventory')
+    for label, policy in request['acquisition_policies'].items():
+        require(re.fullmatch(r'[a-z][a-z0-9_-]*', label) and policy['repository'] == REPO
+                and policy['head_sha'] == p['head_sha'], 'review acquisition identity')
+    require(set(p['components']) == {'release'}, 'required release component')
+    component = p['components']['release']; closure = component['closure']
+    require(set(component['checks']) == CHECKS and len(component['checks']) == len(CHECKS)
+            and component['fresh_witness'] is not None, 'required fresh reviewed checks')
+    require(set(closure) == {'binary', 'source', 'recipe', 'toolchain', 'policy'}, 'five dimensions required')
+    require(closure['binary'] == p['assets'], 'complete final binary inventory')
+    require({'sdist', 'native-source', 'registry-notices', 'corresponding-source', 'relink-witness'} <= set(closure['source']), 'source closure incomplete')
+    require(RECIPE <= set(closure['recipe']), 'recipe closure incomplete')
+    toolchain = {f'wheel-{os}' for os in PLATFORMS} | {f'source-{os}-{py}' for os in PLATFORMS for py in PYTHONS} | {'sdist', 'crate', 'browser-core', 'browser-counter', 'browser-rawmocs', 'gpmc', 'ganak'}
+    toolchain |= {f'wheel-{os}-environment' for os in PLATFORMS} | {'sdist-environment'}
+    require(toolchain <= set(closure['toolchain']), 'toolchain closure incomplete')
+    checks = {'reviewed-policy', 'release-request', 'final-delivery', 'license-review', 'source-review', 'relink-review'}
+    checks |= {f'junit-{os}-{py}' for os in PLATFORMS for py in PYTHONS}
+    checks |= {f'wheel-smoke-{os}-{py}' for os in PLATFORMS for py in PYTHONS}
+    checks |= {f'sdist-smoke-{os}' for os in ('ubuntu-latest', 'macos-15')}
+    require(checks <= set(closure['policy']), 'policy/evidence closure incomplete')
+    capture_names = {f'wheel-{os}' for os in PLATFORMS} | {'sdist', 'browser-core', 'browser-counter', 'browser-rawmocs', 'gpmc', 'ganak'}
+    require(len({tuple(closure['toolchain'][n]) for n in capture_names}) == len(capture_names), 'duplicate toolchain capture')
+    return p
+
+
+def verify_toolchain_record(row, name, revision, tree, binaries):
+    require(set(row) == {'schema', 'status', 'component', 'revision', 'tree', 'binary_sha256', 'tools'}
+            and type(row['schema']) is int and row['schema'] == 1 and row['status'] == 'TOOLCHAIN_CAPTURED_ONLY'
+            and row['component'] == name and (row['revision'], row['tree']) == (revision, tree), 'toolchain capture identity')
+    require(binaries and row['binary_sha256'] == binaries and all(digest(h) for h in binaries.values()), 'toolchain binary binding')
+    require(isinstance(row['tools'], dict) and row['tools'] and all(isinstance(k, str) and k and digest(v) for k,v in row['tools'].items()), 'toolchain tool inventory')
+
+
+def ready_bindings(policy, receipt):
+    """Prohibit replacing any required source/smoke evidence with another slot."""
+    from release_candidate_policy import transport_name
+    closure = policy['components']['release']['closure']
+    def ref(logical, member):
+        rows = [r for r in receipt['artifacts'] if r['name'] == transport_name(logical, r['producer_attempt'])]
+        require(len(rows) == 1, 'missing ready slot: ' + logical)
+        return ['ready', rows[0]['id'], member]
+    for os in PLATFORMS:
+        for py in PYTHONS:
+            logical = f'pytest-results-xml-{os}-{py}'
+            require(closure['policy'][f'junit-{os}-{py}'] == ref(logical, 'pytest-results.xml'), 'JUnit closure mismatch')
+            require(closure['toolchain'][f'source-{os}-{py}'] == ref(logical, 'native-matrix-evidence.json'), 'source toolchain closure mismatch')
+            require(closure['policy'][f'wheel-smoke-{os}-{py}'] == ref(f'quprs-wheel-smoke-{os}-{py}', 'package-smoke.json'), 'wheel smoke closure mismatch')
+    for os in ('ubuntu-latest', 'macos-15'):
+        require(closure['policy'][f'sdist-smoke-{os}'] == ref(f'quprs-sdist-smoke-{os}-3.12', 'package-smoke.json'), 'sdist smoke closure mismatch')
+    require(closure['source']['native-source'] == ref('quprs-native-rust-source-candidate', 'quprs-native-rust-source-candidate.tar.gz')
+            and closure['source']['registry-notices'] == ref('quprs-registry-notice-payload', 'notices.zip')
+            and closure['toolchain']['crate'] == ref('quprs-crate-admission', 'crate-admission.json'), 'native source/toolchain closure mismatch')
+    for component, logical in [('sdist', 'quprs-native-rust-source-candidate')] + [(f'wheel-{os}', f'quprs-wheel-linkage-{os}') for os in PLATFORMS]:
+        require(closure['toolchain'][component] == ref(logical, 'toolchain-receipt.json')
+                and closure['toolchain'][component+'-environment'] == ref(logical, 'toolchain-environment.json'), 'toolchain producer closure mismatch')
+    for logical, name in [('all-builds-dist-sdist', 'sdist'), ('quprs-crate-admission', 'crate')]:
+        suffix = '.tar.gz' if name == 'sdist' else '.crate'
+        assets = [n for n in policy['assets'] if n.startswith('quprs-') and not n.startswith('quprs-v') and n.endswith(suffix)]
+        require(len(assets) == 1 and policy['assets'][assets[0]] == ref(logical, assets[0]), 'ready distribution closure mismatch')
+        if name == 'sdist':
+            require(closure['source']['sdist'] == policy['assets'][assets[0]], 'sdist source closure mismatch')
+
+
+def produce(request, pin, folder, output):
+    from release_acquire import GitHubReadOnly, collect
+    from release_candidate_policy import verify_release_ready_replay
+    from release_seal import seal, verify_staged_assets
+    from release_collect import open_zip
+    from prepare_admitted_release import read_request, collect_inputs, successful_run
+    from release_delivery import stage_delivery
+    p = validate_review(request, pin)
+    revision = subprocess.check_output(['git','rev-parse','HEAD'], text=True).strip()
+    tree = subprocess.check_output(['git','rev-parse','HEAD^{tree}'], text=True).strip()
+    require((revision, tree) == (p['head_sha'], p['tree_sha']), 'review requires exact engineering checkout')
+    require(not subprocess.check_output(['git','status','--porcelain','--untracked-files=no']), 'dirty engineering checkout')
+    folder.mkdir(parents=True, exist_ok=True)
+    acquired = {}
+    api = GitHubReadOnly()
+    for label, policy in request['acquisition_policies'].items():
+        target = folder / label
+        if not target.exists():
+            collect(api, policy, target)
+        receipt = load((target/'acquisition-receipt.json').read_bytes())
+        require(sha(canonical(receipt)) == p['acquisitions'][label]
+                and receipt['policy_sha256'] == sha(canonical(policy)), 'acquisition review pin')
+        acquired[label] = target
+    @contextmanager
+    def local_archive(pin, _root, label):
+        rows = [(acquired[name], row, receipt['run_id']) for name in acquired
+                for receipt in [load((acquired[name]/'acquisition-receipt.json').read_bytes())]
+                for row in receipt['artifacts'] if row['id'] == pin['artifact_id']]
+        require(len(rows) == 1, 'delivery input not uniquely acquired: ' + label)
+        directory, row, run_id = rows[0]
+        require(row['zip_sha256'] == pin['zip_sha256'] and run_id == pin['run_id'], 'delivery input pin mismatch')
+        with (directory/f"{row['id']}.zip").open('rb') as stream:
+            require(hashlib.file_digest(stream,'sha256').hexdigest() == pin['zip_sha256'], 'delivery ZIP changed')
+            stream.seek(0)
+            with open_zip(stream) as z:
+                yield z
+
+    ready = request['ready_request']
+    facts = verify_release_ready_replay(acquired['ready'], ready, sha(canonical(ready)), require_complete_science=False)
+    require(facts['status'] == 'RELEASE_READY_REPLAY_VERIFIED_ONLY' and len(facts['source']) == 16, 'full Release-Ready replay required')
+    ready_bindings(p, load((acquired['ready']/'acquisition-receipt.json').read_bytes()))
+    # Existing independent witness checks and five-dimensional hashing remain the
+    # sole seal algorithm. No candidate-generated PASS is synthesized here.
+    result = seal(p, sha(canonical(p)), acquired)
+    # Recipe bytes must be the actual tracked inputs of the engineering tree.
+    for path in RECIPE:
+        require(result['components']['release']['identity']['recipe'][path] == sha(Path(path).read_bytes()), 'recipe byte mismatch: ' + path)
+    a = request['delivery']
+    with tempfile.TemporaryDirectory(prefix='quprs-seal-delivery-') as tmp:
+        root = Path(tmp); stage = root/'stage'
+        r = read_request(a, root, archive_reader=local_archive)
+        require(r['revision'] == revision and r['engineering_tree'] == tree and r['producer_run'] == ready['run_id'], 'delivery request/ready identity')
+        native = facts['native_chain']
+        require(native['source']['toolchain_capture'] and all(row['toolchain_capture'] for row in native['wheels'].values()), 'fresh build toolchain capture required')
+        require({n: row['sha256'] for n,row in r['wheels'].items()} == {row['wheel']:row['sha256'] for row in native['wheels'].values()}
+                and a['crate']['sha256'] == native['crate']['sha256'], 'delivery does not use admitted native bytes')
+        closure = p['components']['release']['closure']
+        def bound(ref, aid, member):
+            require(ref[1:] == [aid, member], 'reviewed delivery closure mismatch: ' + member)
+        bound(closure['policy']['release-request'], a['request']['artifact_id'], f"v{a['version']}-release-request-candidate.json")
+        bound(closure['policy']['final-delivery'], a['delivery']['artifact_id'], 'final-delivery-candidate.json')
+        bound(closure['source']['corresponding-source'], r['inputs']['source']['artifact_id'], r['source_archive']['name'])
+        bound(closure['source']['relink-witness'], r['inputs']['relink']['artifact_id'], 'relink-witness.json')
+        collect_inputs(a, r, stage, root, archive_reader=local_archive)
+        successful_run(a['delivery']['run_id'])
+        with local_archive(a['delivery'], root, 'final-delivery') as z:
+            delivery_receipt = stage_delivery(a, r, z, stage)
+        verify_staged_assets(result, request['version'], stage, list(r['wheels']))
+        expected_captures = {f'wheel-{os}': {row['wheel']:row['sha256']} for os,row in native['wheels'].items()}
+        expected_captures['sdist'] = {r['sdist']['name']:r['sdist']['sha256']}
+        # Bind actual browser producer records to the final site's WASM, not
+        # a post-hoc compiler claim about the assembled delivery ZIP.
+        from capture_release_toolchain import verify_browser_capture
+        wasm = delivery_receipt['browser']['wasm']
+        def wasm_sha(suffix):
+            rows = [h for n,h in wasm.items() if n == suffix or n.endswith('/'+suffix)]
+            require(len(rows) == 1, 'browser WASM inventory: '+suffix)
+            return rows[0]
+        def capture_member(name):
+            label, aid, member = closure['toolchain'][name]
+            with open_zip(acquired[label]/f'{aid}.zip') as z:
+                require(z.getinfo(member).file_size <= 1024*1024, 'toolchain record size')
+                raw = z.read(member)
+            require(sha(raw) == result['components']['release']['identity']['toolchain'][name], 'toolchain capture changed')
+            return raw
+        for component, names in [('browser-core', ['pkg/quprs_web_bg.wasm']),
+                                 ('browser-counter', ['engines/gpmc.wasm','engines/phase.wasm'])]:
+            verify_browser_capture(load(capture_member(component)), component, r['dev_revision'], tree,
+                                   {n:wasm_sha(n) for n in names})
+        raw_pin = load(Path('scripts/web/rawmocs-release.json').read_bytes())
+        provenance = capture_member('browser-rawmocs')
+        require(sha(provenance) == raw_pin['assets']['wasm-provenance.json']['sha256'], 'upstream browser provenance pin')
+        upstream = load(provenance)
+        require(upstream['version'] == raw_pin['version'] and upstream['revision'] == raw_pin['revision']
+                and upstream['distribution_sha256']['rawmocs.wasm'] == wasm_sha('rawmocs.wasm'), 'upstream browser WASM identity')
+        for solver in ('gpmc','ganak'):
+            binaries = {f'{os}/{n}': h for os,row in native['wheels'].items() for n,h in row['native'].items() if Path(n).name == solver}
+            require(len(binaries) == len(PLATFORMS), 'solver binary inventory: ' + solver)
+            expected_captures[solver] = binaries
+        for name, binaries in expected_captures.items():
+            label, aid, member = closure['toolchain'][name]
+            with open_zip(acquired[label]/f'{aid}.zip') as z:
+                require(z.getinfo(member).file_size <= 1024*1024, 'toolchain record size')
+                raw = z.read(member)
+            require(sha(raw) == result['components']['release']['identity']['toolchain'][name], 'toolchain capture changed')
+            verify_toolchain_record(load(raw), name, revision, tree, binaries)
+    result['release_ready_replay_sha256'] = sha(canonical(facts))
+    result['source_science'] = {slot: {'status': row['science_status'], 'counts': row['science_counts']} for slot,row in facts['source'].items()}
+    with output.open('xb') as stream:
+        stream.write(canonical(result) + b'\n')
+    print('ADMISSION_SEALED_ONLY', sha(canonical(result)), flush=True)
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--request', type=Path, required=True)
+    parser.add_argument('--request-sha256', required=True)
+    parser.add_argument('--directory', type=Path, required=True)
+    parser.add_argument('--output', type=Path, required=True)
+    args = parser.parse_args()
+    produce(load(args.request.read_bytes()), args.request_sha256, args.directory, args.output)
+
+
+if __name__ == '__main__':
+    main()

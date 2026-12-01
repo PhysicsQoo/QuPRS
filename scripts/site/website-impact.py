@@ -158,15 +158,120 @@ def git_changed(base: str, head: str) -> list[str]:
     return sorted(p.decode("utf-8") for p in data.split(b"\0") if p)
 
 
+
+DEV_LANES = {
+    "homepage": "index.html",
+    "browser": "playground/dev/source-sha.txt",
+    "docs_reference": "docs/dev/source-sha.txt",
+}
+
+
+def revision_marker(lane, text):
+    import re
+    if lane == "homepage":
+        markers = re.findall(r'<meta\s+name="quprs-source-revision"\s+content="([0-9a-f]{40})"\s*/?>', text)
+        if len(markers) != 1:
+            raise ValueError("Invalid homepage source marker")
+        return markers[0]
+    value = text.strip()
+    if not re.fullmatch(r"[0-9a-f]{40}", value):
+        raise ValueError("Invalid source marker: " + lane)
+    return value
+
+
+def checkpoint_routes(head, latest, markers, changed, ancestor, public_marker, classify):
+    """Select each lane against its published source, not the last push."""
+    result = dict.fromkeys(DEV_LANES, False)
+    if head != latest:
+        return result, {lane: "SUPERSEDED" for lane in DEV_LANES}
+    if set(markers) != set(DEV_LANES):
+        raise ValueError("Incomplete Pages checkpoint inventory")
+    reasons = {}
+    for lane in DEV_LANES:
+        base = markers[lane]
+        if base is None:
+            result[lane], reasons[lane] = True, "MISSING_CHECKPOINT"
+            continue
+        if not ancestor(base, head):
+            raise ValueError("Published checkpoint is not an ancestor: " + lane)
+        paths = changed(base, head)
+        if paths and classify(paths)[lane]:
+            result[lane], reasons[lane] = True, "UNPUBLISHED_INPUT_CHANGE"
+        elif public_marker(lane) != base:
+            result[lane], reasons[lane] = True, "PUBLIC_READBACK_DIVERGED"
+        else:
+            reasons[lane] = "UP_TO_DATE"
+    return result, reasons
+
+
+def reconcile_dev_pages(head, pages, latest):
+    """Read GitHub Pages branch provenance and the public source markers."""
+    import re
+    import time
+    import urllib.error
+    import urllib.request
+    for value in (head, pages, latest):
+        if not re.fullmatch(r"[0-9a-f]{40}", value):
+            raise ValueError("Expected full checkpoint commit SHA")
+    if head != latest:
+        return dict.fromkeys(DEV_LANES, False), {lane: "SUPERSEDED" for lane in DEV_LANES}
+    markers = {}
+    for lane, path in DEV_LANES.items():
+        found = subprocess.check_output(["git", "ls-tree", "--name-only", pages, "--", path], text=True).strip()
+        markers[lane] = revision_marker(lane, subprocess.check_output(["git", "show", f"{pages}:{path}"], text=True)) if found else None
+
+    def ancestor(base, tip):
+        status = subprocess.run(["git", "merge-base", "--is-ancestor", base, tip], check=False).returncode
+        if status not in (0, 1):
+            raise ValueError("Cannot establish Pages source ancestry")
+        return status == 0
+
+    def public_marker(lane):
+        url = "https://physicsqoo.github.io/QuPRS/" + DEV_LANES[lane] + "?verify=" + head
+        for attempt in range(2):
+            try:
+                request = urllib.request.Request(url, headers={"Cache-Control": "no-cache"})
+                with urllib.request.urlopen(request, timeout=10) as response:
+                    if response.status != 200 or not response.geturl().startswith("https://physicsqoo.github.io/QuPRS/"):
+                        raise ValueError("Unexpected Pages public origin")
+                    data = response.read(1024 * 1024 + 1)
+                    if len(data) > 1024 * 1024:
+                        raise ValueError("Pages marker exceeds bound")
+                    return revision_marker(lane, data.decode("utf-8"))
+            except urllib.error.HTTPError as error:
+                if error.code == 404:
+                    return None
+                if attempt == 1 or error.code not in (408, 429, 500, 502, 503, 504):
+                    raise
+            except (urllib.error.URLError, TimeoutError):
+                if attempt == 1:
+                    raise
+            time.sleep(1)
+        raise ValueError("Public Pages checkpoint unavailable")
+
+    return checkpoint_routes(head, latest, markers, git_changed, ancestor, public_marker, classify_dev)
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
-    p.add_argument("--base", required=True)
+    p.add_argument("--base")
+    p.add_argument("--published-pages")
+    p.add_argument("--latest-dev")
     p.add_argument("--head", required=True)
     p.add_argument("--github-output", required=True)
     p.add_argument("--dev-publication", action="store_true")
     a = p.parse_args()
-    paths = git_changed(a.base, a.head)
-    result = classify_dev(paths) if a.dev_publication else classify(paths)
+    if a.published_pages or a.latest_dev:
+        if not a.dev_publication or a.base or not a.published_pages or not a.latest_dev:
+            p.error("Published checkpoints require dev mode and both commit pins")
+        result, reasons = reconcile_dev_pages(a.head, a.published_pages, a.latest_dev)
+        paths = []
+        print(json.dumps({"checkpoint_reasons": reasons}, sort_keys=True))
+    else:
+        if not a.base:
+            p.error("PR routing requires --base")
+        paths = git_changed(a.base, a.head)
+        result = classify_dev(paths) if a.dev_publication else classify(paths)
     with open(a.github_output, "a", encoding="utf-8") as output:
         for key, value in result.items():
             output.write(f"{key}={'true' if value else 'false'}\n")

@@ -106,3 +106,43 @@ def test_override_path_remains_authoritative(monkeypatch, tmp_path):
         assert found == p
     with get_gpmc_path() as found:
         assert found == p
+
+
+def test_expired_redirect_refreshes_canonical_url(monkeypatch):
+    from urllib.error import HTTPError
+    url = release.RELEASE_URL + "/v1.0.2/pinned.tar.gz"
+    requests = []
+    def open_(request, timeout):
+        requests.append(request)
+        if len(requests) == 1:
+            raise HTTPError("https://release-assets.githubusercontent.com/expired", 618, "jwt:expired", {}, None)
+        return io.BytesIO(b"archive")
+    monkeypatch.setattr(release, "urlopen", open_)
+    monkeypatch.setattr(release.time, "sleep", lambda _: None)
+    assert release.download(url) == b"archive"
+    assert requests[0].full_url == url
+    assert requests[1].full_url.startswith(url + "?quprs-retry=")
+    assert requests[1].get_header("Cache-control") == "no-cache"
+
+
+def test_cache_hit_and_atomic_recovery(monkeypatch, tmp_path):
+    data = fake_archive()
+    name = "pinned.tar.gz"
+    monkeypatch.setattr(release, "read_pins", lambda: {("linux", "x86_64"): (name, release.sha256(data))})
+    calls = []
+    monkeypatch.setattr(release, "download", lambda url: calls.append(url) or data)
+    cache = tmp_path / "cache"
+    dest = tmp_path / "gpmc"
+    def install():
+        return release.install(dest=dest, cache_dir=cache, system="linux", machine="x86_64")
+    install()
+    assert len(calls) == 1
+    assert (cache / name).read_bytes() == data
+    install()
+    assert len(calls) == 1
+    (cache / name).write_bytes(b"corrupt")
+    install()
+    assert len(calls) == 2
+    assert (cache / name).read_bytes() == data
+    assert list(cache.iterdir()) == [cache / name]
+    assert dest.read_bytes().startswith(b"\x7fELF")

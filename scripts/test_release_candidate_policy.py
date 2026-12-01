@@ -6,7 +6,7 @@ import zipfile
 from pathlib import Path
 
 from release_candidate_policy import (REPOSITORY, REPOSITORY_ID, WORKFLOW, acquire_candidate,
-                                      artifact_pages, compile_policy, required_inventory, transport_name)
+                                      artifact_pages, compile_policy, required_inventory, transport_name, verify_source_slot)
 from release_evidence import canonical, sha
 
 
@@ -131,5 +131,41 @@ class PolicyTests(unittest.TestCase):
         api = API(); api.artifacts.append(api.artifacts[0])
         with self.assertRaises(ValueError): api.compile()
 
+
+
+class SourceReplayTests(unittest.TestCase):
+    def setUp(self):
+        self.tree='b'*40;self.revision='a'*40;self.contract=sha(b'policy')
+        self.xml=b'<testsuites><testsuite tests="2" skipped="1" failures="0" errors="0"><testcase name="pass"/><testcase name="skip"><skipped/></testcase></testsuite></testsuites>'
+        self.env=dict(runner_os='Linux',runner_arch='X64',python='3.12.1',image_os='ubuntu24',image_version='20261201.1',rustc_sha256=sha(b'rust'),pip_sha256=sha(b'pip'),native_libs={'gmp':'6','mpfr':'4'})
+        self.witness=dict(schema=1,slot='3.12|ubuntu-latest',job_step_status='success',complete=True,reuse_decision='NOT_CERTIFIED',source=dict(tree=self.tree,contract_sha256=self.contract,submodule_sha256=sha(b''),command_contract='native-16-python-4-rust-source-v3'),environment=self.env)
+        self.report=dict(provenance=dict(github_sha=self.revision,runner_os='Linux',runner_arch='X64',python='3.12.1',runner_image='ubuntu24',runner_image_version='20261201.1'),status='COMPLETE',expected=32,observed=32,counts={'PASS':32},ganak_distribution='PASS',problems=[])
+    def check(self,audit=None):return verify_source_slot(self.xml,self.report,self.witness,'ubuntu-latest','3.12',self.tree,self.revision,self.contract,audit or (lambda raw:self.report))
+    def test_positive(self):self.assertEqual(self.check()['tests'],2)
+    def test_incomplete_not_reusable(self):
+        self.report['status']='INCONCLUSIVE_RESOURCE'
+        with self.assertRaisesRegex(ValueError,'not reusable'):self.check()
+    def test_fresh_resource_inconclusive_is_not_failure_or_pass(self):
+        self.report['status']='INCONCLUSIVE_RESOURCE'
+        self.report['counts']={'PASS':31,'INCONCLUSIVE_RESOURCE':1,'FAIL':0,'ERROR':0,'SKIP':0}
+        result=verify_source_slot(self.xml,self.report,self.witness,'ubuntu-latest','3.12',self.tree,self.revision,self.contract,lambda raw:self.report,require_complete_science=False)
+        self.assertEqual(result['science_status'],'INCONCLUSIVE_RESOURCE')
+        self.assertEqual(result['science_counts']['PASS'],31)
+        with self.assertRaisesRegex(ValueError,'not reusable'):self.check()
+
+    def test_wrong_tree(self):
+        self.witness['source']['tree']='c'*40
+        with self.assertRaisesRegex(ValueError,'contract mismatch'):self.check()
+    def test_wrong_environment(self):
+        self.env['python']='3.13.1'
+        with self.assertRaisesRegex(ValueError,'environment mismatch'):self.check()
+    def test_mismatched_report(self):
+        with self.assertRaisesRegex(ValueError,'differs from JUnit'):self.check(lambda raw:dict(self.report,status='BLOCKED'))
+    def test_failed_junit(self):
+        self.xml=self.xml.replace(b'<testcase name="pass"/>',b'<testcase name="pass"><failure/></testcase>')
+        with self.assertRaisesRegex(ValueError,'JUnit result mismatch'):self.check()
+    def test_wrong_provenance(self):
+        self.report['provenance']['github_sha']='d'*40
+        with self.assertRaisesRegex(ValueError,'provenance mismatch'):self.check()
 
 if __name__ == "__main__": unittest.main()

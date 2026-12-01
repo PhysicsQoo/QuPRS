@@ -43,10 +43,22 @@ case "$*" in
 esac
 """)
             env = dict(os.environ, PATH=str(root)+os.pathsep+os.environ["PATH"],
-                       MODE=mode, LOG=str(log), STATE=str(root/"installed"))
+                       MODE=mode, LOG=str(log), STATE=str(root/"installed"),
+                       GITHUB_ACTIONS="false", RUNNER_ENVIRONMENT="test")
             result = subprocess.run(["sh", str(SCRIPT), option, *packages],
                                     env=env, text=True, capture_output=True, timeout=10)
             return result, log.read_text().splitlines()
+
+    def test_official_fallback_contract(self):
+        # The real Ubuntu signed archive path is hosted-only. The local fake
+        # package manager must not make a network call or modify host sources.
+        source = SCRIPT.read_text()
+        for marker in ("https://archive.ubuntu.com/ubuntu", "https://security.ubuntu.com/ubuntu",
+                       "https://ports.ubuntu.com/ubuntu-ports", "signed-by=%s", "Dir::State::lists=",
+                       "APT_OFFICIAL_MIRROR_FALLBACK", "ubuntu-archive-keyring.gpg"):
+            self.assertIn(marker, source)
+        self.assertNotIn("allow-unauthenticated", source)
+        self.assertNotIn("trusted=yes", source)
 
     def test_installed_skips_network(self):
         r, log = self.run_policy("installed", "libmpfr-dev")

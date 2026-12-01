@@ -112,3 +112,117 @@ def acquire_candidate(api, request, trusted_request_sha, output):
     """Discover immutable IDs then recheck original jobs/logs and ZIP bytes."""
     policy = compile_policy(api, request, trusted_request_sha)
     return collect(api, policy, output)
+
+
+def verify_source_slot(raw_xml, report, witness, os_name, python, tree, revision, contract_sha, audit_xml, *, require_complete_science=True):
+    """Replay actual JUnit and environment facts, never promote partial science to PASS."""
+    import xml.etree.ElementTree as ET
+    expected_os = 'Linux' if os_name.startswith('ubuntu') else 'macOS'
+    expected_arch = 'ARM64' if os_name in ('ubuntu-24.04-arm', 'macos-15') else 'X64'
+    require(witness['schema'] == 1 and witness['slot'] == f'{python}|{os_name}'
+            and witness['job_step_status'] == 'success' and witness['complete'] is True
+            and witness['reuse_decision'] == 'NOT_CERTIFIED', 'source slot witness incomplete')
+    source, env = witness['source'], witness['environment']
+    require(source['tree'] == tree and source['contract_sha256'] == contract_sha
+            and source['submodule_sha256'] == sha(b'')
+            and source['command_contract'] == 'native-16-python-4-rust-source-v3', 'source contract mismatch')
+    require(env['runner_os'] == expected_os and env['runner_arch'] == expected_arch
+            and env['python'].startswith(python + '.') and env['image_os'] and env['image_version']
+            and digest(env['rustc_sha256']) and digest(env['pip_sha256'])
+            and all(env['native_libs'].get(n) for n in ('gmp','mpfr')), 'source environment mismatch')
+    prov = report['provenance']
+    require(prov['github_sha'] == revision and prov['runner_os'] == expected_os and prov['runner_arch'] == expected_arch
+            and prov['python'] == env['python'] and prov['runner_image'] == env['image_os']
+            and prov['runner_image_version'] == env['image_version'], 'JUnit producer provenance mismatch')
+    root = ET.fromstring(raw_xml)
+    suites = [root] if root.tag == 'testsuite' else list(root.findall('testsuite'))
+    require(suites, 'missing JUnit suite')
+    cases = list(root.iter('testcase'))
+    skipped = sum(c.find('skipped') is not None for c in cases)
+    require(len(cases) > skipped and all(c.find('failure') is None and c.find('error') is None for c in cases)
+            and sum(int(s.attrib['tests']) for s in suites) == len(cases)
+            and sum(int(s.attrib['skipped']) for s in suites) == skipped
+            and all(int(s.attrib['failures']) == int(s.attrib['errors']) == 0 for s in suites), 'JUnit result mismatch')
+    recomputed = audit_xml(raw_xml)
+    require({k:v for k,v in report.items() if k != 'provenance'} == {k:v for k,v in recomputed.items() if k != 'provenance'}, 'science report differs from JUnit')
+    counts = report['counts']
+    require(report['expected'] == report['observed'] == 32 and report['ganak_distribution'] == 'PASS'
+            and not report['problems'], 'source science evidence incomplete')
+    if require_complete_science:
+        require(report['status'] == 'COMPLETE' and counts['PASS'] == 32, 'source science not reusable')
+    else:
+        require(report['status'] in ('COMPLETE','INCONCLUSIVE_RESOURCE','PARTIAL_SKIP')
+                and not counts.get('FAIL', 0) and not counts.get('ERROR', 0)
+                and sum(counts.get(k, 0) for k in ('PASS','INCONCLUSIVE_RESOURCE','SKIP')) == 32,
+                'source correctness evidence blocked')
+    return dict(tests=len(cases), skipped=skipped, junit_sha256=sha(raw_xml), environment_sha256=sha(canonical(env)),
+                science_status=report['status'], science_counts=counts)
+
+
+def verify_release_ready_replay(folder, request, trusted_request_sha, *, require_complete_science=True):
+    """Read-only replay of an original complete Release-Ready producer, no skip authority."""
+    import hashlib
+    from pathlib import Path
+    import subprocess
+    import tempfile
+    from check_benchmark_evidence import audit
+    from release_collect import open_zip
+    from release_native_chain import verify_native_chain
+    from release_evidence import load
+    current_tree = subprocess.check_output(['git','rev-parse','HEAD^{tree}'], text=True).strip()
+    require(current_tree == request['tree'], 'Release-Ready replay requires exact source tree')
+    contract_sha = sha(Path('.github/workflows/pytest.yml').read_bytes())
+    native = verify_native_chain(folder, request, trusted_request_sha)
+    receipt = load((folder/'acquisition-receipt.json').read_bytes())
+    require(sha(canonical(receipt)) == request['acquisition_sha256'], 'acquisition changed')
+    slots = {}
+    with tempfile.TemporaryDirectory(prefix='quprs-ready-replay-') as tmp:
+        junit = Path(tmp)/'junit.xml'
+        def audit_xml(raw):
+            junit.write_bytes(raw)
+            return audit(junit, Path('test/_benchmark_cases.py'), require_ganak_distribution=True)
+        for os_name in PLATFORMS:
+            for python in PYTHONS:
+                logical = f'pytest-results-xml-{os_name}-{python}'
+                found = [r for r in receipt['artifacts'] if r['name'] == transport_name(logical, r['producer_attempt'])]
+                require(len(found) == 1, 'missing source slot')
+                row = found[0]
+                with (folder/f"{row['id']}.zip").open('rb') as stream:
+                    require(hashlib.file_digest(stream,'sha256').hexdigest() == row['zip_sha256'], 'source ZIP changed')
+                    stream.seek(0)
+                    with open_zip(stream) as z:
+                        require(set(z.namelist()) == {'pytest-results.xml','benchmark-evidence.json','native-matrix-evidence.json'}, 'source ZIP inventory')
+                        require(all(z.getinfo(n).file_size <= 64*1024*1024 for n in z.namelist()), 'source evidence size')
+                        facts = verify_source_slot(z.read('pytest-results.xml'),load(z.read('benchmark-evidence.json')),
+                                                   load(z.read('native-matrix-evidence.json')),os_name,python,current_tree,
+                                                   request['revision'],contract_sha,audit_xml, require_complete_science=require_complete_science)
+                slots[f'{python}|{os_name}'] = dict(facts, artifact_id=row['id'], job_id=row['job_id'], attempt=row['producer_attempt'])
+    return dict(schema=1,status='RELEASE_READY_REPLAY_VERIFIED_ONLY',tree=current_tree,revision=request['revision'],
+                run_id=request['run_id'],run_attempt=request['run_attempt'],acquisition_sha256=request['acquisition_sha256'],
+                source=slots,native_chain=native,native_chain_sha256=sha(canonical(native)),distribution_authorized=False,publication_authorized=False)
+
+
+def main():
+    import argparse
+    from pathlib import Path
+    from release_acquire import GitHubReadOnly
+    from release_evidence import load
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('command', choices=('acquire','verify-ready'))
+    parser.add_argument('--request', required=True, type=Path)
+    parser.add_argument('--request-sha256', required=True)
+    parser.add_argument('--directory', required=True, type=Path)
+    parser.add_argument('--output', type=Path)
+    args = parser.parse_args()
+    request = load(args.request.read_bytes())
+    if args.command == 'acquire':
+        acquire_candidate(GitHubReadOnly(), request, args.request_sha256, args.directory)
+    else:
+        require(args.output is not None, 'replay output required')
+        result = verify_release_ready_replay(args.directory, request, args.request_sha256)
+        with args.output.open('xb') as f:
+            f.write(canonical(result) + b'\n')
+
+
+if __name__ == '__main__':
+    main()

@@ -6,6 +6,17 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      admission_review_json:
+        description: Independently reviewed canonical request (leave empty for full Release-Ready)
+        required: false
+        type: string
+        default: ''
+      admission_review_sha256:
+        description: Independently fixed SHA256 of canonical review request
+        required: false
+        type: string
+        default: ''
 
 # Never publish on this workflow. Called package builder publishes only on v* tag pushes.
 permissions:
@@ -15,16 +26,19 @@ permissions:
 jobs:
   source-correctness:
     name: Source correctness
+    if: ${{ github.event_name != 'workflow_dispatch' || (inputs.admission_review_json == '' && inputs.admission_review_sha256 == '') }}
     uses: ./.github/workflows/pytest.yml
 
   installed-artifacts:
     name: Installed artifacts
+    if: ${{ github.event_name != 'workflow_dispatch' || (inputs.admission_review_json == '' && inputs.admission_review_sha256 == '') }}
     # Independent source and built-artifact suites start together; the final
     # fail-closed aggregator still requires both full matrices to pass.
     uses: ./.github/workflows/release-artifact-ci.yml
 
   release-parity:
     name: Release builder/drift parity
+    if: ${{ github.event_name != 'workflow_dispatch' || (inputs.admission_review_json == '' && inputs.admission_review_sha256 == '') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -35,6 +49,7 @@ jobs:
 
   policy-negative-tests:
     name: Release policy negative tests
+    if: ${{ github.event_name != 'workflow_dispatch' || (inputs.admission_review_json == '' && inputs.admission_review_sha256 == '') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -43,7 +58,7 @@ jobs:
 
   release-ready:
     name: Release-Ready / Required
-    if: ${{ always() }}
+    if: ${{ always() && (github.event_name != 'workflow_dispatch' || (inputs.admission_review_json == '' && inputs.admission_review_sha256 == '')) }}
     needs: [source-correctness, installed-artifacts, release-parity, policy-negative-tests]
     runs-on: ubuntu-latest
     permissions:
@@ -135,3 +150,48 @@ jobs:
             } else {
               core.info('Release-Ready complete: exact source and installed artifact matrices passed.');
             }
+
+  admission-seal:
+    name: Admission Seal / read-only replay
+    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.admission_review_json != '' || inputs.admission_review_sha256 != '') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Require protected engineering source and independent request pins
+        env:
+          REF_PROTECTED: ${{ github.ref_protected }}
+          REVIEW_JSON: ${{ inputs.admission_review_json }}
+          REVIEW_SHA256: ${{ inputs.admission_review_sha256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == PhysicsQoo/QuPRS && "$REF_PROTECTED" == true ]]
+          [[ "$GITHUB_REF" == refs/heads/dev || "$GITHUB_REF" == refs/heads/main ]]
+          [[ -n "$REVIEW_JSON" && "$REVIEW_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s' "$REVIEW_JSON" > "$RUNNER_TEMP/admission-review.json"
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Replay independently reviewed exact evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEW_SHA256: ${{ inputs.admission_review_sha256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 scripts/produce_release_seal.py \
+            --request "$RUNNER_TEMP/admission-review.json" \
+            --request-sha256 "$REVIEW_SHA256" \
+            --directory "$RUNNER_TEMP/acquired-evidence" \
+            --output "$RUNNER_TEMP/admission-seal.json"
+      - name: Retain exact non-authorizing admission seal
+        uses: actions/upload-artifact@v4
+        with:
+          name: quprs-admission-seal-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/admission-seal.json
+          if-no-files-found: error
+          retention-days: 90

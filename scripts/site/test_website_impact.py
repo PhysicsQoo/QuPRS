@@ -129,7 +129,9 @@ class WebsiteImpactTests(unittest.TestCase):
         self.assertIn("--dev-publication", dev)
         self.assertNotIn("--dev-publication", ci)
         ci_paths = event_paths(ci, "pull_request")
-        dev_paths = event_paths(dev, "push")
+        self.assertNotIn("\n    paths:", dev)
+        self.assertIn("--published-pages", dev)
+        self.assertIn("--latest-dev", dev)
         cases = (
             ("homepage HTML", "website/index.html", {"homepage"}, {"homepage"}, {"homepage"}),
             ("homepage validation", "scripts/site/test_homepage.py", {"homepage"}, {"homepage"}, set()),
@@ -145,8 +147,6 @@ class WebsiteImpactTests(unittest.TestCase):
             with self.subTest(change=label, path=path):
                 self.assertTrue(any(fnmatchcase(path, p) for p in ci_paths),
                                 f"PR trigger misses {path}")
-                self.assertTrue(any(fnmatchcase(path, p) for p in dev_paths),
-                                f"dev-push trigger misses {path}")
                 routes = selected(path)
                 dev_routes = {key for key, value in routing.classify_dev([path]).items() if value}
                 self.assertEqual(routes, expected_routes)
@@ -282,11 +282,13 @@ class WebsiteImpactTests(unittest.TestCase):
         builder = (workflows / "browser-workbench.yml").read_text(encoding="utf-8")
         shared = (workflows / "website-publish.yml").read_text(encoding="utf-8")
         release = (workflows / "docs-release-publish.yml").read_text(encoding="utf-8")
-        # These trigger paths cover the actual Rust core and WebAssembly adapter,
-        # while unrelated Python-only/native CLI edits need not rebuild the counter.
-        for pattern in ("rust/quprs/**", "rust/web/**", "rust/Cargo.toml",
-                        "rust/Cargo.lock", "web/**", "scripts/web/**"):
-            self.assertIn("'" + pattern + "'", publisher)
+        # Every dev push reconciles prior publication gaps, but only changed
+        # lane inputs should cause an actual browser build.
+        self.assertNotIn("\n    paths:", publisher)
+        for path in ("rust/quprs/src/lib.rs", "rust/web/src/lib.rs", "rust/Cargo.toml",
+                     "rust/Cargo.lock", "web/worker.js", "scripts/web/build-counter.sh"):
+            self.assertTrue(routing.classify_dev([path])["browser"])
+        self.assertFalse(routing.classify_dev(["CHANGELOG.md"])["browser"])
         self.assertNotIn("\n  push:\n", builder,
                          "The publisher is the only dev-push Browser build owner")
         self.assertIn("  workflow_call:\n", builder)
@@ -351,6 +353,43 @@ class WebsiteImpactTests(unittest.TestCase):
     def test_unrelated_code_is_not_treated_as_website(self) -> None:
         self.assertEqual(selected("CHANGELOG.md"), set())
         self.assertEqual(selected("test/test_quantum.py"), set())
+
+
+class CheckpointTests(unittest.TestCase):
+    def setUp(self):
+        self.markers = dict.fromkeys(routing.DEV_LANES, 'A')
+        self.diffs = {'A': ['website/index.html', 'web/worker.js', 'CHANGELOG.md'],
+                      'B': ['web/worker.js', 'CHANGELOG.md'], 'C': []}
+        self.public = dict(self.markers)
+    def run_routes(self, latest='C'):
+        return routing.checkpoint_routes('C', latest, self.markers, lambda base, head:self.diffs[base],
+            lambda base, head:base in self.diffs, lambda lane:self.public[lane], routing.classify_dev)
+    def test_unrelated_third_push_recovers_lost_siblings(self):
+        routes,_=self.run_routes();self.assertEqual(routes,dict(homepage=True,browser=True,docs_reference=False))
+    def test_one_lane_already_published(self):
+        self.markers['homepage']='B';self.public['homepage']='B';routes,_=self.run_routes()
+        self.assertEqual(routes,dict(homepage=False,browser=True,docs_reference=False))
+    def test_all_current_no_build(self):
+        self.markers=dict.fromkeys(routing.DEV_LANES,'C');self.public=dict(self.markers)
+        self.assertFalse(any(self.run_routes()[0].values()))
+    def test_public_readback_diverged(self):
+        self.markers=dict.fromkeys(routing.DEV_LANES,'C');self.public=dict(self.markers);self.public['browser']='B'
+        routes,reasons=self.run_routes();self.assertTrue(routes['browser']);self.assertEqual(reasons['browser'],'PUBLIC_READBACK_DIVERGED')
+    def test_missing_checkpoint(self):
+        self.markers['docs_reference']=None;self.assertTrue(self.run_routes()[0]['docs_reference'])
+    def test_stale_queued_run(self):
+        self.markers={};routes,reasons=self.run_routes('D');self.assertFalse(any(routes.values()));self.assertEqual(set(reasons.values()),{'SUPERSEDED'})
+    def test_unknown_ancestor(self):
+        self.markers['homepage']='X'
+        with self.assertRaisesRegex(ValueError,'not an ancestor'):self.run_routes()
+    def test_missing_lane(self):
+        self.markers.pop('browser')
+        with self.assertRaisesRegex(ValueError,'inventory'):self.run_routes()
+    def test_exact_revision_marker(self):
+        h='a'*40;self.assertEqual(routing.revision_marker('homepage',f'<meta name="quprs-source-revision" content="{h}">'),h)
+        self.assertEqual(routing.revision_marker('browser',h+'\n'),h)
+        with self.assertRaises(ValueError):routing.revision_marker('browser','bad')
+        with self.assertRaises(ValueError):routing.revision_marker('homepage','<html>no marker</html>')
 
 if __name__ == "__main__":
     unittest.main()

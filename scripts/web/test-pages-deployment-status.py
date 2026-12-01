@@ -163,7 +163,10 @@ class PagesDeploymentTests(unittest.TestCase):
         self.assertNotIn("if: steps.rust-cache.outputs.cache-hit", browser)
         deploy = (ROOT / ".github/workflows/website-deploy.yml").read_text()
         self.assertIn("Summarize exactly selected dev publication lanes", deploy)
-        self.assertIn("Select changed site subsystems from the exact protected push", deploy)
+        self.assertIn("Reconcile unpublished site lanes from actual Pages checkpoints", deploy)
+        for marker in ("--published-pages", "--latest-dev", "--dev-publication", "queue: max"):
+            self.assertIn(marker, deploy)
+        self.assertNotIn("Select changed site subsystems from the exact protected push", deploy)
 
     def test_publication_script_keeps_fail_closed_guards(self):
         source = (ROOT / "scripts/web/publish-stable-pages.sh").read_text()

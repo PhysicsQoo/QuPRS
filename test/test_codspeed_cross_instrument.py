@@ -297,6 +297,19 @@ def test_solver_inclusive_migration_is_fail_closed(tmp_path, monkeypatch):
         module.validate_simulation(tmp_path, SHA, require_solver_inclusive=True)
     manifest.write_bytes(saved_manifest)
     payload.write_bytes(saved_payload)
+    def limited(d):
+        row = next(iter(d["quprs_verification"].values()))
+        row.update(quprs_verdict="Timeout", quprs_completion="RESOURCE_LIMITED",
+                   quprs_completed_verification_sample=False, quprs_solver_invoked=None)
+    rewrite(0, mutate_payload=limited)
+    outcomes = {}
+    assert len(module.validate_simulation(tmp_path, SHA, require_solver_inclusive=True, outcomes=outcomes)) == 44
+    assert sum(row["classification"]=="RESOURCE_LIMITED" for row in outcomes.values()) == 1
+    rewrite(0, mutate_payload=lambda d: next(iter(d["quprs_verification"].values())).update(quprs_completed_verification_sample=True))
+    with pytest.raises(ValueError, match="invalid completion classification"):
+        module.validate_simulation(tmp_path, SHA, require_solver_inclusive=True)
+    manifest.write_bytes(saved_manifest)
+    payload.write_bytes(saved_payload)
     rewrite(0, mutate_manifest=lambda m: m.update(schema="quprs-codspeed-sha-v2"))
     with pytest.raises(ValueError, match="mixed Simulation measurement scopes"):
         module.validate_simulation(tmp_path, SHA, require_solver_inclusive=True)

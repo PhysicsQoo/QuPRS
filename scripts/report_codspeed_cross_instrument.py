@@ -63,9 +63,10 @@ def load_provenance(folder, family, *, expected_sha, mode=None, count=1):
 
 
 from benchmarks.codspeed.solver_inclusive_scope import SUITE_ID as SOLVER_INCLUSIVE_SUITE, canonical_uri
+from benchmarks.codspeed.outcome import classify
 
 
-def validate_simulation(folder, sha, *, require_solver_inclusive=False, ci_costs=None, adaptive_plans=None):
+def validate_simulation(folder, sha, *, require_solver_inclusive=False, ci_costs=None, adaptive_plans=None, outcomes=None):
     entries = load_provenance(folder, "simulation-shard", expected_sha=sha, count=5)
     scopes = {normalize_manifest(entry)["suite_id"] for entry in entries}
     if len(scopes) != 1:
@@ -106,15 +107,23 @@ def validate_simulation(folder, sha, *, require_solver_inclusive=False, ci_costs
             if not isinstance(metadata, dict) or set(metadata) != expected:
                 raise ValueError("missing per-case solver invocation receipts")
             for uri, row in metadata.items():
-                if type(row.get("quprs_solver_invoked")) is not bool:
+                verdict = row.get("quprs_verdict")
+                classification = classify(verdict)
+                if "quprs_solver_invoked" not in row:
                     raise ValueError(f"{uri}: missing solver invocation classification")
+                invoked = row["quprs_solver_invoked"]
+                if type(invoked) is not bool and not (invoked is None and classification != "DECISIVE"):
+                    raise ValueError(f"{uri}: missing solver invocation classification")
+                # Accept old decisive receipts for historical replay, but never
+                # admit an incomplete outcome without explicit new provenance.
+                if classification != "DECISIVE" or "quprs_completion" in row or "quprs_completed_verification_sample" in row:
+                    if (row.get("quprs_completion") != classification or
+                            row.get("quprs_completed_verification_sample") is not (classification == "DECISIVE")):
+                        raise ValueError(f"{uri}: invalid completion classification")
                 if row.get("quprs_requested_solver") not in {"none", "gpmc", "ganak"}:
                     raise ValueError(f"{uri}: invalid solver identity")
                 if row["quprs_solver_invoked"] and row["quprs_requested_solver"] == "none":
                     raise ValueError(f"{uri}: untracked solver identity")
-                verdict = row.get("quprs_verdict")
-                if verdict not in {"equivalent", "equivalent*", "not_equivalent"}:
-                    raise ValueError(f"{uri}: no decisive verification result")
                 # Match the declared solver to the original collected identity.
                 original = canonical_uri(uri)
                 if original.startswith("test/test_Feynman.py::"):
@@ -137,6 +146,11 @@ def validate_simulation(folder, sha, *, require_solver_inclusive=False, ci_costs
                         "vqe_nativegates_ibm_qiskit_opt0_4")))
                 if verdict == "not_equivalent" and not limited:
                     raise ValueError(f"{uri}: unqualified negative verification result")
+                if outcomes is not None:
+                    outcomes[uri] = {"verdict": verdict, "classification": classification,
+                                     "solver_invoked": invoked,
+                                     "completed_verification_sample": classification == "DECISIVE" and not limited,
+                                     "known_external_print_limitation": limited}
         for result in decoded["benchmarks"]:
             uri = result.get("uri")
             if not isinstance(uri, str) or not uri.startswith((
@@ -290,7 +304,7 @@ def validate_optional_export(folder, family, mode, sha, suffix, expected):
     return values
 
 
-def cross_rows(simulation, walltime):
+def cross_rows(simulation, walltime, outcomes=None):
     labels = CROSS_INSTRUMENT_MATCH
     joined = []
     for row in walltime["cases"]:
@@ -303,6 +317,8 @@ def cross_rows(simulation, walltime):
         if len(matching) != 1:
             raise ValueError(f"missing/ambiguous same-SHA CPU and WallTime case {case}")
         observed = simulation[matching[0]]
+        comparable = row["performance_comparable"] and (
+            not outcomes or outcomes[matching[0]]["completed_verification_sample"])
         # Do not fabricate CPU seconds from an unrecognised instrument schema.
         joined.append({
             "case": case,
@@ -312,7 +328,8 @@ def cross_rows(simulation, walltime):
             "walltime_head_median_ms": row["head_median_ms"],
             "walltime_delta_percent": row["change_percent"],
             "verdict_base": row["verdict_base"], "verdict_head": row["verdict_head"],
-            "comparable_verdict": row["performance_comparable"],
+            "comparable_verdict": comparable,
+            "simulation_outcome": outcomes.get(matching[0]) if outcomes else None,
             "scope_note": ("Simulation includes child CPU; WallTime includes process startup, wait and Solver" if "_solver_inclusive_v1[" in matching[0] else "Simulation host CPU excludes subprocess; WallTime includes process startup and Solver"),
         })
     if len(joined) != 3:
@@ -325,8 +342,9 @@ def produce(folder, sha, base_sha, *, require_solver_cpu=False, require_memory=F
             require_ci_elapsed=False, require_cost_partition=False):
     ci_costs = {} if require_ci_elapsed else None
     adaptive_plans = {} if require_cost_partition else None
+    outcomes = {}
     sim = validate_simulation(folder, sha, require_solver_inclusive=require_solver_inclusive,
-                              ci_costs=ci_costs, adaptive_plans=adaptive_plans)
+                              ci_costs=ci_costs, adaptive_plans=adaptive_plans, outcomes=outcomes)
     native = load_provenance(folder, "rust-core", expected_sha=sha, mode="simulation")[0]
     if len(native.get("expected_ids", [])) != NATIVE_CASES:
         raise ValueError("native Rust core IDs must equal its versioned manifest inventory")
@@ -346,7 +364,9 @@ def produce(folder, sha, base_sha, *, require_solver_cpu=False, require_memory=F
         validate_optional_export(folder, "cross-method", "walltime", sha,
                                  "cross-method-walltime.json", 48)
     wall = validate_walltime(folder, sha, base_sha) if base_sha else None
-    rows = cross_rows(sim, wall) if wall else []
+    rows = cross_rows(sim, wall, outcomes) if wall else []
+    incomplete = {uri: row for uri, row in outcomes.items()
+                  if row["classification"] != "DECISIVE"}
     scientific_status = ("BASELINE_ONLY" if wall is None else
                          "PRECISION_LIMITED" if wall["status"] == "PRECISION_LIMITED" else wall["status"])
     report = {
@@ -357,6 +377,11 @@ def produce(folder, sha, base_sha, *, require_solver_cpu=False, require_memory=F
         "five_shard_canonical_count": 32,
         "qasm261_addon_count": len(sim) - 32,
         "simulation_total_count": len(sim),
+        "simulation_completed_verification_count": (sum(row["completed_verification_sample"] for row in outcomes.values()) if outcomes else None),
+        "simulation_incomplete_count": len(incomplete) if outcomes else None,
+        "simulation_print_limited_count": (sum(row["known_external_print_limitation"] for row in outcomes.values()) if outcomes else None),
+        "simulation_incomplete_cases": incomplete,
+        "simulation_outcomes": outcomes,
         "native_core_expected_count": NATIVE_CASES,
         "native_core_metrics": "CodSpeed service only; no fabricated local numeric result",
         "walltime_registered_cases": WALLTIME_CASES if wall else 0,

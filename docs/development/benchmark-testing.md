@@ -65,3 +65,16 @@ python scripts/profile_benchmark_resources.py \
 `sampled_peak_tree_rss_mib` is a sampled process-tree total, **not**
 a guaranteed instantaneous peak or an exact memory limit. An incomplete
 resource experiment never licenses a positive scientific claim.
+
+## Resource-limited benchmark outcomes
+
+A normal verifier response of Timeout/MemoryOut or unknown is an incomplete
+scientific outcome, not an execution failure. Recurring solver-inclusive
+Simulation and API fairness retain its exact case identity, resource status,
+solver invocation evidence and scheduling cost. Reports mark it as ineligible
+for completed-verification/solve comparisons; incomplete pairs cannot establish
+solver speedup. CodSpeed may still store instrument cost for the attempted
+invocation: consult the outcome receipt before interpreting dashboard values.
+Incorrect decisive verdicts, execution failures and missing evidence remain
+hard failures. Independent correctness, native output-parity and release
+qualification gates are not waived by this performance reporting policy.

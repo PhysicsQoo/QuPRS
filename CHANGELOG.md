@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## v0.18.2 — Unified release admission and CI reliability (candidate)
+
+- Consolidate candidate evidence, protected Release-Ready replay, Admission Seal and exact-byte publication; retain independent license, corresponding-source, relink and owner approval gates.
+- Harden artifact acquisition and bounded recovery, registry reconciliation, Pages publication checkpoints, and Docker digest promotion.
+- Use adaptive CodSpeed sharding and a bounded three-solver comparison with routine Native E2E-only simulation. Retain numerical diagnostics outside timing and preserve explicit resource-inconclusive outcomes.
+- Retire unused pytest benchmark/reporting dependencies; retain the admitted solver pins and verifier semantics.
+
+This is a versioned source candidate only. Formal Release-Ready, Final Delivery, reviewed upstream toolchain closure, Admission Seal, explicit owner approval and signed-tag publication remain pending.
+
 ## v0.18.1 — Pages publication reliability and solver-inclusive CI (candidate)
 
 - Serialize and replay reviewed owned-path Pages updates with bounded non-force retries, preserve unrelated publication trees, and fail closed on conflicting owned-tree changes. Add immutable reviewed Docs artifact replay across trusted runs, deployment readback, and rollback checks.

@@ -47,7 +47,9 @@ CAPTURE_FILES = {"toolchain-environment.json", "toolchain-receipt.json"}
 
 def verify_capture(z, base, kind, component, revision, tree, binaries):
     names = set(z.namelist())
-    require(names == base or names == base | CAPTURE_FILES, "producer capture ZIP inventory")
+    from release_solver_chain import ARCHIVE
+    extra = {ARCHIVE} if kind == "wheel" and component in ("wheel-macos-15", "wheel-macos-15-intel") and ARCHIVE in names else set()
+    require(names == base or names == base | CAPTURE_FILES | extra, "producer capture ZIP inventory")
     if names == base:
         return None  # Historical archives predate capture; never enough for a fresh Seal.
     raw = z.read("toolchain-environment.json")

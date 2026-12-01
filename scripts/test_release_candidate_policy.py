@@ -6,7 +6,7 @@ import zipfile
 from pathlib import Path
 
 from release_candidate_policy import (REPOSITORY, REPOSITORY_ID, WORKFLOW, acquire_candidate,
-                                      artifact_pages, compile_policy, required_inventory, transport_name, verify_source_slot)
+                                      artifact_pages, compile_policy, required_inventory, transport_name, verify_source_slot, verify_resolved_dependencies)
 from release_evidence import canonical, sha
 
 
@@ -58,10 +58,10 @@ class PolicyTests(unittest.TestCase):
     def test_inventory_and_acquisition(self):
         api = API(); p = api.compile()
         self.assertEqual(len(p["required_jobs"]), 44)
-        self.assertEqual(len(p["artifacts"]), 46)
+        self.assertEqual(len(p["artifacts"]), 47)
         with tempfile.TemporaryDirectory() as tmp:
             r = acquire_candidate(api, api.request, sha(canonical(api.request)), Path(tmp)/"out")
-            self.assertEqual(len(r["artifacts"]), 46)
+            self.assertEqual(len(r["artifacts"]), 47)
             self.assertFalse(r["publication_authorized"] or r["distribution_authorized"])
 
     def test_wrong_attempt_suffix_rejected(self):
@@ -76,10 +76,10 @@ class PolicyTests(unittest.TestCase):
 
     def test_every_required_slot_is_attempt_scoped(self):
         _, inventory = required_inventory()
-        self.assertEqual(len(inventory), 46)
+        self.assertEqual(len(inventory), 47)
         first = {transport_name(name, 1) for name in inventory}
         second = {transport_name(name, 2) for name in inventory}
-        self.assertEqual(len(first), 46)
+        self.assertEqual(len(first), 47)
         self.assertTrue(first.isdisjoint(second))
         for invalid in (0, -1, True, "2"):
             with self.assertRaises(ValueError): transport_name("quprs-crate-admission", invalid)
@@ -142,6 +142,56 @@ class SourceReplayTests(unittest.TestCase):
         self.report=dict(provenance=dict(github_sha=self.revision,runner_os='Linux',runner_arch='X64',python='3.12.1',runner_image='ubuntu24',runner_image_version='20261201.1'),status='COMPLETE',expected=32,observed=32,counts={'PASS':32},ganak_distribution='PASS',problems=[])
     def check(self,audit=None):return verify_source_slot(self.xml,self.report,self.witness,'ubuntu-latest','3.12',self.tree,self.revision,self.contract,audit or (lambda raw:self.report))
     def test_positive(self):self.assertEqual(self.check()['tests'],2)
+    def fresh(self):
+        return verify_source_slot(self.xml,self.report,self.witness,'ubuntu-latest','3.12',self.tree,self.revision,self.contract,lambda raw:self.report,require_resolved_dependencies=True)
+    def inventory(self):
+        rows=[dict(name=n,version='1.0') for n in ('maturin','pip','pytest','quprs')]
+        self.env.update(resolved_python_packages=rows,resolved_python_packages_sha256=sha(canonical(rows)))
+        self.report['provenance']['checkout_sha']=self.revision
+    def test_fresh_dependency_evidence(self):
+        self.inventory()
+        self.assertEqual(self.fresh()['tests'],2)
+    def test_historical_dependency_evidence_not_fresh(self):
+        self.assertEqual(self.check()['tests'],2)
+        with self.assertRaisesRegex(ValueError,'dependency inventory'):self.fresh()
+    def test_main_pr_checkout_provenance(self):
+        self.inventory();self.report['provenance']['github_sha']='c'*40
+        self.assertEqual(self.fresh()['tests'],2)
+        self.report['provenance']['checkout_sha']='d'*40
+        with self.assertRaisesRegex(ValueError,'checkout provenance mismatch'):self.fresh()
+    def test_wrong_event_provenance(self):
+        self.inventory()
+        with self.assertRaisesRegex(ValueError,'event SHA mismatch'):
+            verify_source_slot(self.xml,self.report,self.witness,'ubuntu-latest','3.12',self.tree,self.revision,self.contract,lambda raw:self.report,require_resolved_dependencies=True,expected_event_sha='c'*40)
+    def test_fresh_missing_checkout_provenance(self):
+        self.inventory();self.report['provenance'].pop('checkout_sha')
+        with self.assertRaisesRegex(ValueError,'checkout provenance mismatch'):self.fresh()
+    def test_dependency_digest_drift(self):
+        self.inventory();self.env['resolved_python_packages'][0]['version']='2.0'
+        with self.assertRaisesRegex(ValueError,'digest mismatch'):self.fresh()
+    def test_dependency_noncanonical(self):
+        self.inventory();self.env['resolved_python_packages'].reverse()
+        self.env['resolved_python_packages_sha256']=sha(canonical(self.env['resolved_python_packages']))
+        with self.assertRaisesRegex(ValueError,'noncanonical'):self.fresh()
+    def test_dependency_duplicate(self):
+        self.inventory();self.env['resolved_python_packages'].append(dict(name='quprs',version='2.0'))
+        self.env['resolved_python_packages_sha256']=sha(canonical(self.env['resolved_python_packages']))
+        with self.assertRaisesRegex(ValueError,'noncanonical'):self.fresh()
+    def test_dependency_required_package(self):
+        self.inventory();self.env['resolved_python_packages'].pop()
+        self.env['resolved_python_packages_sha256']=sha(canonical(self.env['resolved_python_packages']))
+        with self.assertRaisesRegex(ValueError,'required packages'):self.fresh()
+    def test_dependency_version_mismatch(self):
+        self.inventory()
+        with self.assertRaisesRegex(ValueError,'installed source version mismatch'):verify_resolved_dependencies(self.env,'0.18.2')
+        verify_resolved_dependencies(self.env,'1.0')
+    def test_editable_path_omitted(self):
+        from ci_native_matrix_fingerprint import resolved_packages
+        self.assertEqual(resolved_packages('[{"name":"QuPRS","version":"0.18.2","editable_project_location":"/private/path"}]'),[dict(name='quprs',version='0.18.2')])
+    def test_dependency_url_not_inventory(self):
+        from ci_native_matrix_fingerprint import resolved_packages
+        self.assertEqual(resolved_packages('[{"name":"QuPRS","version":"https://example.invalid/token"}]'),[])
+        self.assertEqual(resolved_packages('[{"name":"My_Pkg","version":"1.2.3"}]'),[dict(name='my-pkg',version='1.2.3')])
     def test_incomplete_not_reusable(self):
         self.report['status']='INCONCLUSIVE_RESOURCE'
         with self.assertRaisesRegex(ValueError,'not reusable'):self.check()

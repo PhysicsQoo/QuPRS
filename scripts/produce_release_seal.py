@@ -21,7 +21,14 @@ CHECKS = {'source-matrix', 'installed-matrix', 'native-chain', 'final-delivery',
           'toolchain', 'license', 'corresponding-source', 'relink', 'policy'}
 RECIPE = {'.github/workflows/release-ready-main.yml', '.github/workflows/release-artifact-ci.yml',
           '.github/workflows/platform-wheel-ci.yml', '.github/workflows/pytest.yml',
-          'pyproject.toml', 'uv.lock', 'rust/Cargo.lock', 'rust/Cargo.toml',
+          'pyproject.toml', 'rust/Cargo.lock', 'rust/Cargo.toml',
+          'rust/quprs/Cargo.lock', 'scripts/ci_native_matrix_fingerprint.py',
+          'scripts/release_candidate_policy.py', 'scripts/release_solver_chain.py',
+          'scripts/verify_release_checkout.py', 'scripts/check_benchmark_evidence.py',
+          'scripts/produce_release_seal.py', 'scripts/release_native_chain.py',
+          'scripts/release_acquire.py', 'scripts/release_package_matrix.py', 'scripts/release_seal.py',
+          'scripts/release_version.py',
+          'releases/upstream-gpmc-toolchain.json', 'releases/upstream-ganak-toolchain.json',
           'rust/quprs/build.rs', 'scripts/capture_release_toolchain.py', 'scripts/fetch_gpmc_wheel_source.sh',
           'scripts/install_gpmc_release.py', 'src/QuPRS/utils/gpmc-release.txt', 'src/QuPRS/utils/ganak-release.txt',
           '.github/workflows/browser-workbench.yml', 'scripts/web/build-counter.sh', 'scripts/web/rawmocs-release.json'}
@@ -49,11 +56,13 @@ def validate_review(request, pin):
     require(set(closure) == {'binary', 'source', 'recipe', 'toolchain', 'policy'}, 'five dimensions required')
     require(closure['binary'] == p['assets'], 'complete final binary inventory')
     require({'sdist', 'native-source', 'registry-notices', 'corresponding-source', 'relink-witness'} <= set(closure['source']), 'source closure incomplete')
+    from release_solver_chain import MACS
+    require({f'gpmc-upstream-{os}' for os in MACS} <= set(closure['source']), 'GPMC archive source closure incomplete')
     require(RECIPE <= set(closure['recipe']), 'recipe closure incomplete')
     toolchain = {f'wheel-{os}' for os in PLATFORMS} | {f'source-{os}-{py}' for os in PLATFORMS for py in PYTHONS} | {'sdist', 'crate', 'browser-core', 'browser-counter', 'browser-rawmocs', 'gpmc', 'ganak'}
     toolchain |= {f'wheel-{os}-environment' for os in PLATFORMS} | {'sdist-environment'}
     require(toolchain <= set(closure['toolchain']), 'toolchain closure incomplete')
-    checks = {'reviewed-policy', 'release-request', 'final-delivery', 'license-review', 'source-review', 'relink-review'}
+    checks = {'reviewed-policy', 'release-request', 'final-delivery', 'license-review', 'source-review', 'relink-review', 'promotion-checkout'}
     checks |= {f'junit-{os}-{py}' for os in PLATFORMS for py in PYTHONS}
     checks |= {f'wheel-smoke-{os}-{py}' for os in PLATFORMS for py in PYTHONS}
     checks |= {f'sdist-smoke-{os}' for os in ('ubuntu-latest', 'macos-15')}
@@ -79,6 +88,11 @@ def ready_bindings(policy, receipt):
         rows = [r for r in receipt['artifacts'] if r['name'] == transport_name(logical, r['producer_attempt'])]
         require(len(rows) == 1, 'missing ready slot: ' + logical)
         return ['ready', rows[0]['id'], member]
+    require(closure['policy']['promotion-checkout'] == ref('quprs-release-recipe','promotion-checkout.json'), 'promotion proof producer mismatch')
+    for path in RECIPE:
+        require(closure['recipe'][path] == ref('quprs-release-recipe', path), 'tracked recipe producer mismatch')
+    for solver in ('gpmc','ganak'):
+        require(closure['toolchain'][solver] == ref('quprs-release-recipe', f'releases/upstream-{solver}-toolchain.json'), 'upstream reviewed recipe producer mismatch')
     for os in PLATFORMS:
         for py in PYTHONS:
             logical = f'pytest-results-xml-{os}-{py}'
@@ -93,6 +107,9 @@ def ready_bindings(policy, receipt):
     for component, logical in [('sdist', 'quprs-native-rust-source-candidate')] + [(f'wheel-{os}', f'quprs-wheel-linkage-{os}') for os in PLATFORMS]:
         require(closure['toolchain'][component] == ref(logical, 'toolchain-receipt.json')
                 and closure['toolchain'][component+'-environment'] == ref(logical, 'toolchain-environment.json'), 'toolchain producer closure mismatch')
+    from release_solver_chain import MACS, ARCHIVE
+    for os in MACS:
+        require(closure['source'][f'gpmc-upstream-{os}'] == ref(f'quprs-wheel-linkage-{os}', ARCHIVE), 'GPMC upstream archive closure mismatch')
     for logical, name in [('all-builds-dist-sdist', 'sdist'), ('quprs-crate-admission', 'crate')]:
         suffix = '.tar.gz' if name == 'sdist' else '.crate'
         assets = [n for n in policy['assets'] if n.startswith('quprs-') and not n.startswith('quprs-v') and n.endswith(suffix)]
@@ -139,7 +156,7 @@ def produce(request, pin, folder, output):
                 yield z
 
     ready = request['ready_request']
-    facts = verify_release_ready_replay(acquired['ready'], ready, sha(canonical(ready)), require_complete_science=False)
+    facts = verify_release_ready_replay(acquired['ready'], ready, sha(canonical(ready)), require_complete_science=False, require_resolved_dependencies=True)
     require(facts['status'] == 'RELEASE_READY_REPLAY_VERIFIED_ONLY' and len(facts['source']) == 16, 'full Release-Ready replay required')
     ready_bindings(p, load((acquired['ready']/'acquisition-receipt.json').read_bytes()))
     # Existing independent witness checks and five-dimensional hashing remain the
@@ -196,10 +213,32 @@ def produce(request, pin, folder, output):
         upstream = load(provenance)
         require(upstream['version'] == raw_pin['version'] and upstream['revision'] == raw_pin['revision']
                 and upstream['distribution_sha256']['rawmocs.wasm'] == wasm_sha('rawmocs.wasm'), 'upstream browser WASM identity')
+        from release_solver_chain import verify_inputs, verify_historical_review, MACS, ARCHIVE
+        solver_facts = {}
+        ready_receipt = load((acquired['ready']/'acquisition-receipt.json').read_bytes())
+        for os, wheel in native['wheels'].items():
+            aid = wheel['linkage_artifact_id']
+            rows = [row for row in ready_receipt['artifacts'] if row['id'] == aid]
+            require(len(rows) == 1, 'solver linkage producer missing')
+            row = rows[0]
+            log = api.get(f"repos/{REPO}/actions/jobs/{row['job_id']}/logs")
+            require(sha(log) == row['job_log_sha256'], 'solver repair log changed')
+            with (acquired['ready']/f'{aid}.zip').open('rb') as stream:
+                require(hashlib.file_digest(stream, 'sha256').hexdigest() == row['zip_sha256'], 'solver linkage ZIP changed')
+            with open_zip(acquired['ready']/f'{aid}.zip') as z:
+                upstream_archive = None
+                if os in MACS:
+                    require(ARCHIVE in z.namelist() and z.getinfo(ARCHIVE).file_size <= 20_000_000, 'GPMC original archive missing or oversized')
+                    upstream_archive = z.read(ARCHIVE)
+                    require(sha(upstream_archive) == result['components']['release']['identity']['source'][f'gpmc-upstream-{os}'], 'GPMC upstream archive changed')
+                solver_facts[os] = verify_inputs(os, load(z.read('toolchain-environment.json')), wheel['native'],
+                                                  load(z.read('native-linkage.json')), log, Path('.'), upstream_archive)
+        require(set(solver_facts) == set(PLATFORMS), 'solver platform inventory')
         for solver in ('gpmc','ganak'):
-            binaries = {f'{os}/{n}': h for os,row in native['wheels'].items() for n,h in row['native'].items() if Path(n).name == solver}
-            require(len(binaries) == len(PLATFORMS), 'solver binary inventory: ' + solver)
-            expected_captures[solver] = binaries
+            raw = capture_member(solver)
+            require(sha(raw) == sha(Path(f'releases/upstream-{solver}-toolchain.json').read_bytes()), 'upstream reviewed record differs from tracked source')
+            verify_historical_review(load(raw), solver, solver_facts)
+        result['solver_chain'] = solver_facts
         for name, binaries in expected_captures.items():
             label, aid, member = closure['toolchain'][name]
             with open_zip(acquired[label]/f'{aid}.zip') as z:

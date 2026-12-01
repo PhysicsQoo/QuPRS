@@ -269,3 +269,15 @@ assert.equal((workflow.match(/uses: \.\/\.github\/actions\/run-codspeed/g)||[]).
 assert.doesNotMatch(workflow,/uses: CodSpeedHQ\/action|CURL_HOME/);
 assert.match(workflow,/Acquire official pinned CodSpeed CLI once/);
 assert.match(workflow,/simulation-track-subprocess: 'true'/);
+
+// Transport artifacts are not measurement evidence. Same-run retries retain
+// immutable attempt names and may restore earlier pinned bytes; every consumer
+// must still perform the existing digest check before using either archive.
+assert.match(workflow,/name: quprs-ganak-2-8-0-linux-x64-attempt-\$\{\{ github\.run_attempt \}\}/);
+assert.match(workflow,/name: quprs-codspeed-cli-linux-x64-attempt-\$\{\{ github\.run_attempt \}\}/);
+assert.equal((workflow.match(/pattern: quprs-ganak-2-8-0-linux-x64-attempt-\*\s+merge-multiple: true/g)||[]).length,4);
+assert.doesNotMatch(workflow,/name: quprs-ganak-2-8-0-linux-x64\s*\n/);
+const prepareTransport = require('node:fs').readFileSync(
+  require('node:path').resolve(__dirname,'../actions/prepare-codspeed/action.yml'),'utf8');
+assert.match(prepareTransport,/pattern: quprs-codspeed-cli-linux-x64-attempt-\*\s+merge-multiple: true/);
+assert.match(prepareTransport,/bootstrap_codspeed\.py prepare/);

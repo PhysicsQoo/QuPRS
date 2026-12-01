@@ -224,10 +224,11 @@ jobs:
           echo "$expected  $archive" | sha256sum --check
       - uses: actions/upload-artifact@v4
         with:
-          name: quprs-ganak-2-8-0-linux-x64
+          # Retry attempts may coexist; never delete a prior transport artifact.
+          name: quprs-ganak-2-8-0-linux-x64-attempt-${{ github.run_attempt }}
           path: rust/target/ganak-release-cache/
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 14
 
       - name: Restore pinned CodSpeed CLI archive cache
         uses: actions/cache@v4
@@ -243,10 +244,10 @@ jobs:
       - name: Publish immutable CLI archive for this run
         uses: actions/upload-artifact@v4
         with:
-          name: quprs-codspeed-cli-linux-x64
+          name: quprs-codspeed-cli-linux-x64-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/quprs-codspeed-archive/
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 14
 
   codspeed:
     needs: [ci-impact, ganak-prefetch]
@@ -300,7 +301,9 @@ jobs:
       - name: Restore this-run pinned Ganak archive
         uses: actions/download-artifact@v4
         with:
-          name: quprs-ganak-2-8-0-linux-x64
+          # Same-run transport only; the exact archive digest is checked below.
+          pattern: quprs-ganak-2-8-0-linux-x64-attempt-*
+          merge-multiple: true
           path: rust/target/ganak-release-cache
       - name: Fail closed on an invalid Ganak archive
         run: |
@@ -437,7 +440,9 @@ jobs:
       - name: Restore this-run pinned Ganak archive
         uses: actions/download-artifact@v4
         with:
-          name: quprs-ganak-2-8-0-linux-x64
+          # Same-run transport only; the exact archive digest is checked below.
+          pattern: quprs-ganak-2-8-0-linux-x64-attempt-*
+          merge-multiple: true
           path: rust/target/ganak-release-cache
       - name: Fail closed on an invalid Ganak archive
         run: |
@@ -578,7 +583,9 @@ jobs:
       - name: Restore this-run pinned Ganak archive
         uses: actions/download-artifact@v4
         with:
-          name: quprs-ganak-2-8-0-linux-x64
+          # Same-run transport only; the exact archive digest is checked below.
+          pattern: quprs-ganak-2-8-0-linux-x64-attempt-*
+          merge-multiple: true
           path: rust/target/ganak-release-cache
       - name: Fail closed on an invalid Ganak archive
         run: |
@@ -710,7 +717,9 @@ jobs:
         if: matrix.cohort == 'rust'
         uses: actions/download-artifact@v4
         with:
-          name: quprs-ganak-2-8-0-linux-x64
+          # Same-run transport only; the exact archive digest is checked below.
+          pattern: quprs-ganak-2-8-0-linux-x64-attempt-*
+          merge-multiple: true
           path: rust/target/ganak-release-cache
       - name: Build locked Rust native verifier and provision pinned C++ solvers
         if: matrix.cohort == 'rust'

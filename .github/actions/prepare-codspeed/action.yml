@@ -15,7 +15,9 @@ runs:
       if: inputs.prefetched == 'true'
       uses: actions/download-artifact@v4
       with:
-        name: quprs-codspeed-cli-linux-x64
+        # Prior successful attempts remain usable; bootstrap verifies pinned bytes.
+        pattern: quprs-codspeed-cli-linux-x64-attempt-*
+        merge-multiple: true
         path: ${{ runner.temp }}/quprs-codspeed-archive
     - name: Restore pinned CLI archive cache for optional jobs
       id: cli-cache

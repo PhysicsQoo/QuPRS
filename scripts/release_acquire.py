@@ -6,6 +6,7 @@ are corroborating provenance, not cryptographic attestations or authorization.
 import argparse
 import re
 import subprocess
+from datetime import datetime
 from pathlib import Path
 
 from release_collect import checked_zip
@@ -85,27 +86,65 @@ def upload_receipt(log, artifact):
     require(matches == [(artifact["name"], artifact["id"], artifact["zip_sha256"])], "upload receipt mismatch")
 
 
+def timestamp(value):
+    require(isinstance(value, str) and value.endswith("Z"), "execution timestamp")
+    return datetime.fromisoformat(value[:-1] + "+00:00")
+
+
+def select_jobs(policy, attempts):
+    """Same execution-interval rule as codspeed-attempt-evidence.cjs."""
+    require(len(attempts) == policy["run_attempt"], "incomplete attempt inventory")
+    selected = {}
+    for name in policy["required_jobs"]:
+        prior = None
+        seen = set()
+        for number, rows in enumerate(attempts, 1):
+            matches = [j for j in rows if j["name"] == name]
+            require(len(matches) == 1, "missing or ambiguous job: " + name)
+            j = matches[0]
+            require(positive(j["id"]) and j["run_id"] == policy["run_id"]
+                    and j["run_attempt"] == number and j["head_sha"] == policy["head_sha"]
+                    and j["status"] == "completed", "job identity: " + name)
+            start, end = timestamp(j["started_at"]), timestamp(j["completed_at"])
+            require(start <= end, "invalid execution interval: " + name)
+            if prior:
+                old_start, old_end = timestamp(prior["started_at"]), timestamp(prior["completed_at"])
+                if (start, end) == (old_start, old_end):
+                    require(j["conclusion"] == prior["conclusion"], "carried conclusion changed: " + name)
+                    seen.add(j["id"])
+                    continue
+                require(start > old_end and j["id"] not in seen, "ambiguous rerun: " + name)
+            prior = j
+            seen.add(j["id"])
+        require(prior is not None and prior["conclusion"] == "success", "latest producer not successful: " + name)
+        selected[name] = prior
+    return selected
+
+
+def run_identity(run, p, attempt, final):
+    require(run["id"] == p["run_id"] and run["run_attempt"] == attempt
+            and run["workflow_id"] == p["workflow_id"] and run["event"] == p["event"]
+            and run["head_sha"] == p["head_sha"] and run["path"] == p["workflow_path"]
+            and run["status"] == "completed", "run identity")
+    if final:
+        require(run["conclusion"] == "success", "final attempt not successful")
+    for k in ("repository", "head_repository"):
+        require(run[k]["id"] == p["repository_id"] and run[k]["full_name"] == p["repository"], "run repository")
+
+
 def collect(api, policy, output):
     validate_policy(policy)
     p = policy
     base = f"repos/{p['repository']}/actions"
-    endpoint = f"{base}/runs/{p['run_id']}/attempts/{p['run_attempt']}"
-    run = api.json(endpoint)
-    require(run["id"] == p["run_id"] and run["run_attempt"] == p["run_attempt"]
-            and run["workflow_id"] == p["workflow_id"] and run["event"] == p["event"]
-            and run["head_sha"] == p["head_sha"] and run["path"] == p["workflow_path"]
-            and run["status"] == "completed" and run["conclusion"] == "success", "run identity")
-    for k in ("repository", "head_repository"):
-        require(run[k]["id"] == p["repository_id"] and run[k]["full_name"] == p["repository"], "run repository")
-    all_jobs = attempt_jobs(api, endpoint)
-    jobs = {}
-    for name in p["required_jobs"]:
-        found = [j for j in all_jobs if j["name"] == name]
-        require(len(found) == 1, "missing or ambiguous job: " + name)
-        job = found[0]
-        require(positive(job["id"]) and job["run_id"] == p["run_id"] and job["head_sha"] == p["head_sha"]
-                and job["status"] == "completed" and job["conclusion"] == "success", "job not successful: " + name)
-        jobs[name] = job
+    root = f"{base}/runs/{p['run_id']}"
+    run = api.json(root)
+    run_identity(run, p, p["run_attempt"], True)
+    attempts = []
+    for number in range(1, p["run_attempt"] + 1):
+        endpoint = f"{root}/attempts/{number}"
+        run_identity(api.json(endpoint), p, number, number == p["run_attempt"])
+        attempts.append(attempt_jobs(api, endpoint))
+    jobs = select_jobs(p, attempts)
     # No overwrite or receipt on failure. An incomplete directory is not admissible.
     output.mkdir(parents=True, exist_ok=False)
     selected, logs = [], {}
@@ -122,12 +161,19 @@ def collect(api, policy, output):
         endpoint_art = f"{base}/artifacts/{a['id']}"
         metadata = api.json(endpoint_art)
         require(metadata["name"] == a["name"], "artifact name")
+        require(timestamp(job["started_at"]) <= timestamp(metadata["created_at"])
+                <= timestamp(job["completed_at"]), "artifact outside producer interval")
         target = output / f"{a['id']}.zip"
         api.get(endpoint_art + "/zip", target)
         pin = {"artifact_id": a["id"], "run_id": p["run_id"], "zip_sha256": a["zip_sha256"]}
         with checked_zip(target, pin, metadata, run, p["repository"], producer) as z:
             require(z.testzip() is None, "ZIP CRC")
-        selected.append(dict(a, job_id=job["id"], job_log_sha256=sha(log)))
+        selected.append(dict(a, job_id=job["id"], producer_attempt=job["run_attempt"],
+                             producer_started_at=job["started_at"], producer_completed_at=job["completed_at"],
+                             job_log_sha256=sha(log)))
+    # Reject a rerun started while bytes were being fetched. The final successful
+    # run is used for same-run identity; historical producer success is per-job.
+    run_identity(api.json(root), p, p["run_attempt"], True)
     receipt = {"schema": 1, "status": "ACQUIRED_ONLY", "policy_sha256": sha(canonical(p)),
                "repository": p["repository"], "head_sha": p["head_sha"], "run_id": p["run_id"],
                "run_attempt": p["run_attempt"], "workflow_id": p["workflow_id"],

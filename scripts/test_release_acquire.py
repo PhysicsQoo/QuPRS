@@ -5,7 +5,7 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from release_acquire import attempt_jobs, collect, upload_receipt
+from release_acquire import attempt_jobs, collect, select_jobs, upload_receipt
 from release_evidence import sha
 
 
@@ -26,9 +26,13 @@ class FakeAPI:
                         path=self.policy["workflow_path"], repository=r, head_repository=copy.deepcopy(r),
                         status="completed", conclusion="success")
         self.jobs = [dict(id=i, name=n, run_id=11, head_sha="a"*40, status="completed", conclusion="success",
+                          run_attempt=2, started_at="2026-01-01T00:02:00Z", completed_at="2026-01-01T00:03:00Z",
                           steps=[dict(name="Upload wheels", status="completed", conclusion="success")])
                      for i, n in [(5, "build"), (6, "verify")]]
-        self.artifact = dict(id=19, name="wheel-attempt-2", expired=False, digest="sha256:"+self.h,
+        self.first = [dict(j, id=j["id"]+20, run_attempt=1, conclusion="failure",
+                           started_at="2026-01-01T00:00:00Z", completed_at="2026-01-01T00:01:00Z")
+                      for j in self.jobs]
+        self.artifact = dict(created_at="2026-01-01T00:02:30Z", id=19, name="wheel-attempt-2", expired=False, digest="sha256:"+self.h,
                              workflow_run=dict(id=11, head_sha="a"*40, repository_id=7, head_repository_id=7))
         self.log = (f"SHA256 digest of uploaded artifact zip is {self.h}\n"
                     "Artifact wheel-attempt-2.zip successfully finalized. Artifact ID is 19\n").encode()
@@ -37,8 +41,11 @@ class FakeAPI:
     def json(self, path):
         self.calls.append(path)
         if "/jobs?" in path:
-            return dict(total_count=len(self.jobs), jobs=self.jobs)
-        if "/attempts/2" in path:
+            jobs = self.first if "/attempts/1/" in path else self.jobs
+            return dict(total_count=len(jobs), jobs=jobs)
+        if path.endswith("/attempts/1"):
+            return dict(self.run, run_attempt=1, conclusion="failure")
+        if "/attempts/2" in path or path.endswith("/runs/11"):
             return self.run
         if path.endswith("/artifacts/19"):
             return self.artifact
@@ -93,7 +100,7 @@ class AcquisitionTests(unittest.TestCase):
                 self.run_collect(api, True)
 
     def test_wrong_artifact_or_bytes(self):
-        for kind in ("name", "digest", "expired", "bytes", "repo"):
+        for kind in ("name", "digest", "expired", "bytes", "repo", "timestamp"):
             with self.subTest(kind=kind):
                 api = FakeAPI()
                 if kind == "name": api.artifact["name"] = "other"
@@ -101,6 +108,7 @@ class AcquisitionTests(unittest.TestCase):
                 if kind == "expired": api.artifact["expired"] = True
                 if kind == "bytes": api.data += b"tamper"
                 if kind == "repo": api.artifact["workflow_run"]["head_repository_id"] = 8
+                if kind == "timestamp": api.artifact["created_at"] = "2026-01-01T00:00:30Z"
                 self.run_collect(api, True)
 
     def test_upload_transaction(self):
@@ -120,6 +128,44 @@ class AcquisitionTests(unittest.TestCase):
         self.assertEqual(len(attempt_jobs(API(), "run")), 101)
         api = FakeAPI(); api.jobs = [dict(id=1), dict(id=1)]
         with self.assertRaises(ValueError): attempt_jobs(api, "run")
+
+    def test_carried_job_keeps_original_id(self):
+        api = FakeAPI()
+        old = api.first[0]
+        old["conclusion"] = "success"
+        api.jobs[0] = dict(old, id=5, run_attempt=2)
+        selected = select_jobs(api.policy, [api.first, api.jobs])
+        self.assertEqual(selected["build"]["id"], 25)
+        self.assertEqual(selected["verify"]["run_attempt"], 2)
+        api.artifact["created_at"] = "2026-01-01T00:00:30Z"
+        original_get = api.get
+        api.get = lambda path, output=None: api.log if path.endswith("/jobs/25/logs") else original_get(path, output)
+        with tempfile.TemporaryDirectory() as d:
+            receipt = collect(api, api.policy, Path(d)/"result")
+            self.assertEqual(receipt["artifacts"][0]["producer_attempt"], 1)
+            self.assertEqual(receipt["artifacts"][0]["job_id"], 25)
+            self.assertNotIn("repos/owner/repo/actions/jobs/5/logs", api.calls)
+
+    def test_latest_execution_only(self):
+        for kind in ("failed_rerun", "changed_conclusion", "overlap", "reused_id", "wrong_attempt", "missing_attempt"):
+            with self.subTest(kind=kind):
+                api = FakeAPI(); old = api.first[0]; old["conclusion"] = "success"
+                if kind == "failed_rerun": api.jobs[0]["conclusion"] = "failure"
+                if kind == "changed_conclusion": api.jobs[0] = dict(old, id=5, run_attempt=2, conclusion="failure")
+                if kind == "overlap": api.jobs[0]["started_at"] = old["completed_at"]
+                if kind == "reused_id": api.jobs[0]["id"] = old["id"]
+                if kind == "wrong_attempt": api.jobs[0]["run_attempt"] = 1
+                if kind == "missing_attempt": api.first.pop(0)
+                self.run_collect(api, True)
+
+    def test_rerun_during_acquisition_rejected(self):
+        api = FakeAPI(); get = api.get
+        def changed(path, output=None):
+            result = get(path, output)
+            if output is not None: api.run["run_attempt"] = 3
+            return result
+        api.get = changed
+        self.run_collect(api, True)
 
     def test_invalid_repository(self):
         for name in ("../repo", "owner/..", "owner/repo/other"):

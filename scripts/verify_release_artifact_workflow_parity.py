@@ -51,9 +51,10 @@ def validate(candidate, publisher, wheel):
     if "uses: ./.github/workflows/platform-wheel-ci.yml" not in c["platform_wheels"]:
         raise ValueError("Missing single platform builder")
     for name in ("Verify reproducible locked native crate archives without publishing",
-                 "Retain the verified original crate archive"):
+                 "Retain the verified original crate archive",
+                 "Verify integrated release evidence contracts before native build"):
         if f"      - name: {name}\n{NON_TAG_STEP}\n" not in c["verify_release_ref"]:
-            raise ValueError("Tag-time crate build/upload not forbidden")
+            raise ValueError("Tag-time candidate-only step not forbidden: " + name)
     if "RAWMOCS_NATIVE_DISTRIBUTION_HOLD" not in c["verify_release_ref"]:
         raise ValueError("Missing immutable approval preflight")
     if any(token in candidate + wheel for token in ("id-token: write", "contents: write", "pypi-release-sdist", "pypi-release-wheels")):
@@ -72,11 +73,17 @@ def main():
             (a.replace(NO_TAG, "    if: true", 1), b, c),
             (a, b.replace("uses: ./.github/workflows/release-artifact-ci.yml", "runs-on: ubuntu-latest", 1), c),
             (a, b + "\n  build_sdist:\n    runs-on: ubuntu-latest\n", c),
-            (a.replace(NON_TAG_STEP, "        if: true", 1), b, c),
+            *[(a.replace(f"      - name: {name}\n{NON_TAG_STEP}\n",
+                         f"      - name: {name}\n        if: true\n", 1), b, c)
+              for name in ("Verify reproducible locked native crate archives without publishing",
+                           "Retain the verified original crate archive",
+                           "Verify integrated release evidence contracts before native build")],
             (a, b, c.replace("contents: read", "contents: write", 1)),
             (a.replace("RAWMOCS_NATIVE_DISTRIBUTION_HOLD", "no-approval", 1), b, c),
         ]
         for mutated in mutations:
+            if mutated == texts:
+                raise AssertionError("Negative mutation did not change input")
             try:
                 validate(*mutated)
             except ValueError:

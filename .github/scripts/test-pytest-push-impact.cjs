@@ -181,7 +181,11 @@ async function tests(){
     'Retain the slowest-test diagnosis after successful pytest runs');
   assert.match(workflow, /\n  build:\n[\s\S]*?\n    timeout-minutes: 60\n/,
     'Only a generous job-level resource ceiling may stop a stuck runner');
-  assert.match(pythonStep[1], /--cov=src\/QuPRS --cov-report=xml --cov-report=html/);
+  assert.match(pythonStep[1], /--cov=src\/QuPRS --cov-report=xml/);
+  assert.doesNotMatch(workflow, /--cov-report=html|--self-contained-html|pytest-results-html|--html=pytest-results\.html/);
+  assert.match(workflow, /--junitxml=pytest-results\.xml/);
+  assert.match(workflow, /check_coverage_xml\.py coverage\.xml/);
+  assert.match(workflow, /codecov\/codecov-action@v5/);
   assert.doesNotMatch(pythonStep[1], /matrix\.python-version == '3\.12'/,
     'Python test/coverage must never be reduced to the Rust canonical slot');
 

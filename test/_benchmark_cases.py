@@ -1,4 +1,4 @@
-"""CI-sized benchmark selection shared by pytest-benchmark and CodSpeed.
+"""CI-sized benchmark selection shared by correctness pytest and CodSpeed.
 
 Each tuple is (QASM filename, reduction strategy, reverse-input order).
 Preserve order and values unless intentionally updating performance baselines:

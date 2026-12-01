@@ -93,6 +93,13 @@ def approval(path):
             and a.get("relink_review")=="PASS","RAWMOCS_NATIVE_DISTRIBUTION_HOLD: review not approved")
     require(isinstance(a.get("review_reference"),str) and a["review_reference"].strip(),"review reference missing")
     require(re.fullmatch(r"\d+\.\d+\.\d+",a["version"]) is not None,"stable version required")
+    # Historical signed releases predate the seal format; new releases cannot
+    # fall back to that format when a seal is absent.
+    if tuple(map(int, a["version"].split("."))) >= (0, 18, 2) or "admission_seal" in a:
+        seal_pin = a.get("admission_seal")
+        require(isinstance(seal_pin, dict) and set(seal_pin) == {"artifact_id", "run_id", "zip_sha256", "sha256", "policy_sha256"}
+                and all(type(seal_pin[k]) is int and seal_pin[k] > 0 for k in ("artifact_id", "run_id"))
+                and all(hex_digest(seal_pin[k]) for k in ("zip_sha256", "sha256", "policy_sha256")), "approved admission seal required")
     require(hex_digest(a["request"]["sha256"]) and hex_digest(a["crate"]["sha256"]),"request/crate digest")
     require(re.fullmatch(r"\d+\.\d+\.\d+",a["crate"]["rust_toolchain"]) is not None,"exact Rust toolchain required")
     require(a["source_delivery_url"].startswith("https://"),"public HTTPS source delivery required")
@@ -211,6 +218,18 @@ def prepare(a,out,root):
     with archive(a["delivery"],root,"final-delivery") as z:
         stage_delivery(a,r,z,out)
     source=out/"source"
+    if "admission_seal" in a:
+        from release_evidence import load, canonical
+        from release_seal import verify_staged_delivery
+        pin = a["admission_seal"]
+        successful_run(pin["run_id"])
+        with archive(pin, root, "admission-seal") as z:
+            require(z.namelist() == ["admission-seal.json"], "seal archive inventory")
+            receipt = load(read(z, "admission-seal.json"))
+        result = verify_staged_delivery(receipt, pin, REPO, r["revision"], r["engineering_tree"],
+                                        a["version"], out, list(r["wheels"]))
+        (source / "admission-seal.json").write_bytes(canonical(receipt) + b"\n")
+        print(result["status"], result["seal_sha256"], flush=True)
     source_delivery(a["source_delivery_url"],r["source_archive"]["sha256"])
     source_delivery(a["source_guide_url"],a["delivery"]["guide_sha256"])
     (source/"source-guide-url.txt").write_text(a["source_guide_url"]+"\n")

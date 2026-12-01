@@ -30,7 +30,9 @@ runs:
         MODE: ${{ inputs.mode }}
       run: |
         set -euo pipefail
-        echo "key=$(python3 scripts/bootstrap_codspeed.py cohort --mode "$MODE")" >> "$GITHUB_OUTPUT"
+        key="$(python3 scripts/bootstrap_codspeed.py cohort --mode "$MODE")"
+        test -n "$key"
+        echo "key=$key" >> "$GITHUB_OUTPUT"
     - uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7
       with:
         path: ~/.cache/codspeed-action

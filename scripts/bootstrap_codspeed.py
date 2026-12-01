@@ -134,7 +134,10 @@ def run_measurement(mode, bin_dir, instruments, command, config, cycle, exclude,
     pin = json.loads(PIN_PATH.read_text())
     cli = bin_dir / "codspeed"
     receipt = json.loads((bin_dir / "preflight.json").read_text())
-    if (receipt["status"] != "PREFLIGHT_PASS" or receipt["mode"] != mode
+    if (receipt["schema"] != "quprs-codspeed-preflight-v1"
+            or receipt["archive"] != archive_name()
+            or receipt["archive_sha256"] != pin["assets"][archive_name()]["sha256"]
+            or receipt["status"] != "PREFLIGHT_PASS" or receipt["mode"] != mode
             or receipt["version"] != pin["version"]
             or receipt["cohort"] != cache_cohort(mode, pin, archive_name())):
         raise IntegrityFailure("missing or mismatched preflight identity")
@@ -156,13 +159,16 @@ def run_measurement(mode, bin_dir, instruments, command, config, cycle, exclude,
     if command:
         args += ["--", command]
     # Exactly the upstream action's command argument convention and default OIDC.
+    output = Path(os.environ["GITHUB_OUTPUT"])
+    before = output.read_text() if output.exists() else ""
     result = subprocess.run(args)
     if result.returncode:
         print("MEASUREMENT_EXECUTION_FAILURE: inspect official CLI log; no performance pass")
         return result.returncode if result.returncode > 0 else 1
-    output = Path(os.environ["GITHUB_OUTPUT"])
+    after = output.read_text() if output.exists() else ""
+    new_output = after[len(before):] if after.startswith(before) else ""
     if not any(line.startswith("run-id=") and line[7:].strip()
-               for line in output.read_text().splitlines()):
+               for line in new_output.splitlines()):
         print("EVIDENCE_INCOMPLETE: official CodSpeed run-id missing")
         return 1
     return 0

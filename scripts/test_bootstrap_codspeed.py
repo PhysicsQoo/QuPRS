@@ -1,5 +1,9 @@
 """Offline archive and measurement argument integrity tests."""
 import hashlib
+import json
+import os
+from types import SimpleNamespace
+from unittest.mock import patch
 from io import BytesIO
 from pathlib import Path
 import tarfile
@@ -59,3 +63,60 @@ class BootstrapContract(unittest.TestCase):
         pin["sha256"] = "a" * 64
         with self.assertRaises(IntegrityFailure):
             b.extract_cli(path, self.root / "bin/codspeed", pin)
+
+    def prepared(self):
+        pin = json.loads(b.PIN_PATH.read_text())
+        name = b.archive_name()
+        dest = self.root / "codspeed"
+        dest.write_bytes(b"fixture executable")
+        (self.root / "preflight.json").write_text(json.dumps({
+            "schema": "quprs-codspeed-preflight-v1", "status": "PREFLIGHT_PASS",
+            "mode": "simulation", "version": pin["version"], "archive": name,
+            "archive_sha256": pin["assets"][name]["sha256"],
+            "executable_sha256": hashlib.sha256(dest.read_bytes()).hexdigest(),
+            "cohort": b.cache_cohort("simulation", pin, name),
+        }))
+        return dest
+
+    def measure(self, run, output):
+        with patch.object(b.subprocess, "run", side_effect=run), patch.dict(os.environ, {"GITHUB_OUTPUT":str(output)}):
+            return b.run_measurement("simulation", self.root, self.root / "cache",
+                                     "python -m pytest --codspeed", "", "true", "false", "true")
+
+    def test_official_args_and_fresh_run_id(self):
+        cli = self.prepared()
+        output = self.root / "output"
+        def run(args):
+            self.assertEqual(args, [str(cli), "run", "--mode=simulation",
+                f"--setup-cache-dir={self.root / 'cache'}", "--cycle-estimation=true",
+                "--exclude-allocations=false", "--simulation-track-subprocess",
+                "--", "python -m pytest --codspeed"])
+            output.write_text("run-id=official-fixture\n")
+            return SimpleNamespace(returncode=0)
+        self.assertEqual(self.measure(run, output), 0)
+
+    def test_stale_run_id_rejected(self):
+        self.prepared()
+        output = self.root / "output"
+        output.write_text("run-id=stale\n")
+        self.assertEqual(self.measure(lambda _: SimpleNamespace(returncode=0), output), 1)
+
+    def test_measurement_failure_not_retried(self):
+        self.prepared()
+        calls = []
+        def run(args):
+            calls.append(args)
+            return SimpleNamespace(returncode=3)
+        self.assertEqual(self.measure(run, self.root / "output"), 3)
+        self.assertEqual(len(calls), 1)
+
+    def test_changed_binary_rejected(self):
+        cli = self.prepared()
+        cli.write_bytes(b"modified executable")
+        with self.assertRaises(IntegrityFailure):
+            self.measure(lambda _: self.fail("must not execute changed binary"), self.root / "output")
+
+    def test_prefetch_missing_fails_without_download(self):
+        with patch.object(b, "acquire", side_effect=AssertionError("must not re-download")):
+            with self.assertRaises(IntegrityFailure):
+                b.prepare("simulation", self.root / "missing", self.root / "bin", self.root / "cache", prefetched=True)

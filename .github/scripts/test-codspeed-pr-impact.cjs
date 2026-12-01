@@ -289,3 +289,13 @@ assert.doesNotMatch(workflow,/pattern: quprs-sha-\*/);
 assert.match(workflow,/artifact-ids: \$\{\{ steps\.resolve-evidence\.outputs\.artifact_ids \}\}/);
 assert.match(workflow,/filter:'all'/);
 assert.match(workflow,/attempt-selection-receipt\.json/);
+
+// Curated E2E uses the existing exclusive candidate job and instrument.
+const candidateJob = workflow.split('  candidate-pilot:\n')[1].split('  python-core:\n')[0];
+assert.match(workflow,/options: \[legacy_eight, paper_gap, curated_e2e\]/);
+assert.match(candidateJob,/needs: \[ci-impact\]/);
+assert.equal((candidateJob.match(/uses: \.\/\.github\/actions\/prepare-codspeed/g)||[]).length,1);
+assert.equal((candidateJob.match(/uses: \.\/\.github\/actions\/run-codspeed/g)||[]).length,1);
+assert.match(candidateJob,/for backend in python rust/);
+assert.match(candidateJob,/audit_codspeed_curated_e2e\.py/);
+assert.match(candidateJob,/steps\.candidate_measurement\.outputs\.run-id/);

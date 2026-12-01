@@ -1,4 +1,4 @@
-"""Opt-in exact-HEAD E2E candidate Simulation, separate from legacy IDs."""
+"""Opt-in same-run curated E2E Simulation for both Python API backends."""
 from __future__ import annotations
 
 import hashlib
@@ -10,26 +10,23 @@ import subprocess
 import pytest
 
 from benchmarks.codspeed.curated_qualification import OPTIONS, SUITE, route
-from benchmarks.codspeed.curated_plan import build_plan
+from benchmarks.codspeed.curated_export import BACKENDS, load_plans, uri
 from benchmarks.codspeed.suite_compat import candidate_source_hashes, load_catalog
 
-RECEIPT = os.environ.get("QUPRS_CURATED_QUALIFICATION_RECEIPT")
-if not RECEIPT:
-    pytest.skip("Explicit qualified candidate receipt required", allow_module_level=True)
+EVIDENCE = os.environ.get("QUPRS_CURATED_EVIDENCE_DIR")
+if not EVIDENCE:
+    pytest.skip("Explicit qualified candidate receipts required", allow_module_level=True)
 
 ROOT = Path(__file__).resolve().parents[2]
 SUITE_SPEC = next(s for s in load_catalog()["suites"] if s["suite_id"] == SUITE)
 CASES = {c["id"]: c for c in SUITE_SPEC["candidates"]}
-RECEIPT_BYTES = Path(RECEIPT).read_bytes()
-RECEIPT_SHA256 = hashlib.sha256(RECEIPT_BYTES).hexdigest()
-DOC = json.loads(RECEIPT_BYTES)
 HEAD = subprocess.check_output(["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True).strip()
 TREE = subprocess.check_output(["git", "-C", str(ROOT), "rev-parse", "HEAD^{tree}"], text=True).strip()
-BACKEND = os.environ["QUPRS_CURATED_BACKEND"]
 if HEAD != os.environ["HEAD_SHA"]:
     raise ValueError("benchmark checkout is not requested HEAD")
-PLAN = build_plan(DOC, SUITE_SPEC, candidate_source_hashes(SUITE_SPEC, ROOT),
-                  sha=HEAD, tree=TREE, backend=BACKEND)
+PLANS, RECEIPT_HASHES = load_plans(EVIDENCE, SUITE_SPEC,
+    candidate_source_hashes(SUITE_SPEC, ROOT), head=HEAD, tree=TREE)
+PLAN = [arm for backend in BACKENDS for arm in PLANS[backend]]
 
 
 @pytest.mark.parametrize("arm", PLAN, ids=[
@@ -53,8 +50,12 @@ def test_curated_e2e_simulation(codspeed_benchmark, arm):
     assert result.tool_name == arm["solver"]
     assert str(result.equivalent) == arm["verdict"]
     assert route(observed) == arm["route"]
-    metadata = dict(arm, **observed, suite_id=SUITE, source_sha=HEAD,
-                    qualification_receipt_sha256=RECEIPT_SHA256,
+    metadata = dict(arm, **observed, uri=uri(arm), suite_id=SUITE, source_sha=HEAD,
+                    qualification_receipt_sha256=RECEIPT_HASHES[arm["backend"]],
+                    observed_verdict=str(result.equivalent), observed_route=route(observed),
                     measurement_scope="verification_cpu_subprocess_included",
                     performance_certified=False)
     codspeed_benchmark.extra_info.update(metadata)
+    # Outside the instrumented call. Do not reconstruct the original export.
+    with (Path(EVIDENCE) / "outcomes.jsonl").open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps(metadata, sort_keys=True, allow_nan=False) + "\n")

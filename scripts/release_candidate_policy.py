@@ -29,6 +29,8 @@ def required_inventory():
         "quprs-native-rust-source-candidate": (SDIST_JOB, "Upload shared native Rust source candidate"),
         "quprs-registry-notice-payload": (SDIST_JOB, "Upload shared registry notice payload"),
     }
+    for os in ("ubuntu-latest", "macos-15"):
+        artifacts[f"quprs-sdist-smoke-{os}-3.12"] = (f"Installed artifacts / Sdist smoke ({os}, py3.12)", "Upload exact sdist smoke receipt")
     for os in PLATFORMS:
         builder = wheel_prefix(os) + "Build wheels on " + os
         jobs.append(builder)
@@ -38,7 +40,15 @@ def required_inventory():
             source = f"Source correctness / build ({py}, {os})"
             jobs.extend((source, wheel_prefix(os) + f"Wheel smoke ({os}, py{py})"))
             artifacts[f"pytest-results-xml-{os}-{py}"] = (source, "Upload pytest XML results")
+            artifacts[f"quprs-wheel-smoke-{os}-{py}"] = (wheel_prefix(os) + f"Wheel smoke ({os}, py{py})", "Upload exact wheel smoke receipt")
     return sorted(jobs), artifacts
+
+
+def transport_name(logical, attempt):
+    # Other historical evidence keeps its names until its own producer is migrated.
+    if logical.startswith(("all-builds-dist-", "quprs-wheel-smoke-", "quprs-sdist-smoke-")):
+        return f"{logical}-attempt-{attempt}"
+    return logical
 
 
 def artifact_pages(api, endpoint):
@@ -78,8 +88,9 @@ def compile_policy(api, request, trusted_request_sha):
         attempts.append(attempt_jobs(api, endpoint))
     selected = select_jobs(p, attempts)
     rows = artifact_pages(api, root)
-    for name, (job_name, upload_step) in sorted(artifacts.items()):
+    for logical, (job_name, upload_step) in sorted(artifacts.items()):
         job = selected[job_name]
+        name = transport_name(logical, job["run_attempt"])
         # Previous executions may leave immutable artifacts. Only this producer's
         # actual interval is eligible; ambiguity is never resolved by newest ID.
         eligible = [a for a in rows if a["name"] == name and

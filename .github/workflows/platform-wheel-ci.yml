@@ -10,12 +10,17 @@ on:
       arch:
         required: true
         type: string
+    outputs:
+      wheel_artifact_id:
+        value: ${{ jobs.build_wheels.outputs.wheel_artifact_id }}
 permissions:
   contents: read
 jobs:
   build_wheels:
     name: Build wheels on ${{ inputs.os }}
     runs-on: ${{ inputs.os }}
+    outputs:
+      wheel_artifact_id: ${{ steps.wheel_upload.outputs.artifact-id }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -80,11 +85,17 @@ jobs:
           path: ${{ runner.temp }}/quprs-wheel-linkage/
           if-no-files-found: error
 
+      - name: Bind built wheel to exact checkout and bytes
+        run: python scripts/release_package_receipt.py build --kind wheel --platform "${{ inputs.os }}" --folder wheelhouse
+
       - name: Upload wheel artifacts (for all builds - general purpose)
+        id: wheel_upload
         uses: actions/upload-artifact@v4
         with:
-          name: all-builds-dist-wheels-${{ inputs.os }}
-          path: ./wheelhouse/*.whl
+          name: all-builds-dist-wheels-${{ inputs.os }}-attempt-${{ github.run_attempt }}
+          path: |
+            ./wheelhouse/*.whl
+            ./wheelhouse/build-receipt.json
           if-no-files-found: error
 
   artifact_install:
@@ -112,10 +123,24 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y libgmp10 libmpfr6 zlib1g
           fi
+      - name: Require exact producer artifact ID
+        env:
+          PRODUCER_ARTIFACT_ID: ${{ needs.build_wheels.outputs.wheel_artifact_id }}
+        shell: bash
+        run: '[[ "$PRODUCER_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]'
       - uses: actions/download-artifact@v4
         with:
-          name: all-builds-dist-wheels-${{ inputs.os }}
+          artifact-ids: ${{ needs.build_wheels.outputs.wheel_artifact_id }}
+          merge-multiple: true
           path: ${{ runner.temp }}/candidate-wheels
+      - name: Verify exact wheel install input
+        env:
+          PRODUCER_ARTIFACT_ID: ${{ needs.build_wheels.outputs.wheel_artifact_id }}
+        run: >-
+          python scripts/release_package_receipt.py before --kind wheel
+          --platform "${{ inputs.os }}" --python "${{ matrix.python-version }}"
+          --artifact-id "$PRODUCER_ARTIFACT_ID" --folder "$RUNNER_TEMP/candidate-wheels"
+          --output "$RUNNER_TEMP/package-before.json"
       - name: Install compatible wheel from this run, never PyPI QuPRS
         shell: bash
         run: |
@@ -183,3 +208,19 @@ jobs:
           set -euo pipefail
           cd "$RUNNER_TEMP"
           python "$GITHUB_WORKSPACE/scripts/check_docs_examples.py" --installed
+
+      - name: Bind successful installed wheel smoke to exact input
+        env:
+          PRODUCER_ARTIFACT_ID: ${{ needs.build_wheels.outputs.wheel_artifact_id }}
+        run: >-
+          python scripts/release_package_receipt.py finish --kind wheel
+          --platform "${{ inputs.os }}" --python "${{ matrix.python-version }}"
+          --artifact-id "$PRODUCER_ARTIFACT_ID" --folder "$RUNNER_TEMP/candidate-wheels"
+          --initial "$RUNNER_TEMP/package-before.json" --output "$RUNNER_TEMP/package-smoke.json"
+      - name: Upload exact wheel smoke receipt
+        uses: actions/upload-artifact@v4
+        with:
+          name: quprs-wheel-smoke-${{ inputs.os }}-${{ matrix.python-version }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/package-smoke.json
+          if-no-files-found: error
+          retention-days: 90

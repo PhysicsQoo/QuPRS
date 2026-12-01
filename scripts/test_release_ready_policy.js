@@ -112,6 +112,10 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.match(text, /\n  artifact_install:\n[\s\S]*?    needs: build_wheels\n/);
     assert.match(text, /name: all-builds-dist-wheels-\$\{\{ inputs\.os \}\}/);
     assert.doesNotMatch(text, /pattern: all-builds-dist-wheels-\*/);
+    assert.match(text, /artifact-ids: \$\{\{ needs\.build_wheels\.outputs\.wheel_artifact_id \}\}/);
+    assert.match(text, /merge-multiple: true/);
+    assert.match(text, /release_package_receipt\.py before/);
+    assert.match(text, /release_package_receipt\.py finish/);
     assert.match(text, /CIBW_ARCHS: \$\{\{ inputs\.arch \}\}/);
     assert.match(text, /CIBW_BUILD: 'cp311-\*'/);
     assert.doesNotMatch(text, /CIBW_TEST_(?:COMMAND|EXTRAS)/,
@@ -136,6 +140,7 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     ["duplicate builder test suite", x => x.replace("CIBW_BUILD: 'cp311-*'", "CIBW_BUILD: 'cp311-*'\n          CIBW_TEST_COMMAND: pytest")],
     ["lost single ABI3 build", x => x.replace("CIBW_BUILD: 'cp311-*'", "CIBW_BUILD: 'cp3*'")],
     ["lost local build dependency", x => x.replace("needs: build_wheels", "needs: build_sdist")],
+    ["missing immutable wheel ID", x => x.replace("artifact-ids: ${{ needs.build_wheels.outputs.wheel_artifact_id }}", "name: untrusted-wheel")],
     ["cross-platform wheel download", x => x.replace("name: all-builds-dist-wheels-${{ inputs.os }}", "pattern: all-builds-dist-wheels-*")],
   ]) {
     const changed = mutate(common);

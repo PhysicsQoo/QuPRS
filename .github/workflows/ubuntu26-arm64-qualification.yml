@@ -143,9 +143,15 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Require exact producer artifact ID
+        env:
+          PRODUCER_ARTIFACT_ID: ${{ needs.released-wheel-workflow.outputs.wheel_artifact_id }}
+        shell: bash
+        run: '[[ "$PRODUCER_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]'
       - uses: actions/download-artifact@v4
         with:
-          name: all-builds-dist-wheels-ubuntu-26.04-arm
+          artifact-ids: ${{ needs.released-wheel-workflow.outputs.wheel_artifact_id }}
+          merge-multiple: true
           path: ${{ runner.temp }}/candidate-wheels
       - name: Verify exactly one matching wheel with the original manylinux floor
         shell: bash

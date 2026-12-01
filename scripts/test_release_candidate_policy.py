@@ -6,7 +6,7 @@ import zipfile
 from pathlib import Path
 
 from release_candidate_policy import (REPOSITORY, REPOSITORY_ID, WORKFLOW, acquire_candidate,
-                                      artifact_pages, compile_policy, required_inventory)
+                                      artifact_pages, compile_policy, required_inventory, transport_name)
 from release_evidence import canonical, sha
 
 
@@ -25,6 +25,7 @@ class API:
         by_name = {j["name"]: j for j in self.jobs}
         self.artifacts, self.zips, self.logs = [], {}, {}
         for i,(n,(job,step)) in enumerate(artifacts.items(), 100):
+            n = transport_name(n, 1)
             b = io.BytesIO()
             with zipfile.ZipFile(b, "w") as z: z.writestr("payload", n.encode())
             data = b.getvalue(); digest = sha(data)
@@ -57,11 +58,18 @@ class PolicyTests(unittest.TestCase):
     def test_inventory_and_acquisition(self):
         api = API(); p = api.compile()
         self.assertEqual(len(p["required_jobs"]), 44)
-        self.assertEqual(len(p["artifacts"]), 28)
+        self.assertEqual(len(p["artifacts"]), 46)
         with tempfile.TemporaryDirectory() as tmp:
             r = acquire_candidate(api, api.request, sha(canonical(api.request)), Path(tmp)/"out")
-            self.assertEqual(len(r["artifacts"]), 28)
+            self.assertEqual(len(r["artifacts"]), 46)
             self.assertFalse(r["publication_authorized"] or r["distribution_authorized"])
+
+    def test_wrong_attempt_suffix_rejected(self):
+        api = API()
+        artifact = next(a for a in api.artifacts if a["name"].startswith("all-builds-dist-wheels-"))
+        artifact["name"] = artifact["name"].replace("-attempt-1", "-attempt-2")
+        with self.assertRaisesRegex(ValueError, "missing or ambiguous current artifact"):
+            api.compile()
 
     def test_request_tamper_and_shrunk_inventory(self):
         api = API(); pin = sha(canonical(api.request)); api.request["run_id"] = 12

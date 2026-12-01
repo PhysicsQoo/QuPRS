@@ -191,6 +191,8 @@ jobs:
     if: ${{ !(github.event_name == 'push' && github.ref_type == 'tag') }}
     needs: verify_release_ref
     runs-on: ubuntu-latest
+    outputs:
+      sdist_artifact_id: ${{ steps.sdist_upload.outputs.artifact-id }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -233,11 +235,17 @@ jobs:
           path: ${{ runner.temp }}/quprs-registry-notices/notices.zip
           if-no-files-found: error
 
+      - name: Bind built sdist to exact checkout and bytes
+        run: python scripts/release_package_receipt.py build --kind sdist --platform shared --folder dist
+
       - name: Upload sdist artifact (for all builds - general purpose)
+        id: sdist_upload
         uses: actions/upload-artifact@v4
         with:
-          name: all-builds-dist-sdist
-          path: dist/*.tar.gz
+          name: all-builds-dist-sdist-attempt-${{ github.run_attempt }}
+          path: |
+            dist/*.tar.gz
+            dist/build-receipt.json
           if-no-files-found: error
 
 
@@ -269,10 +277,24 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y cmake libgmp-dev libmpfr-dev zlib1g-dev
           fi
+      - name: Require exact producer artifact ID
+        env:
+          PRODUCER_ARTIFACT_ID: ${{ needs.build_sdist.outputs.sdist_artifact_id }}
+        shell: bash
+        run: '[[ "$PRODUCER_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]'
       - uses: actions/download-artifact@v4
         with:
-          name: all-builds-dist-sdist
+          artifact-ids: ${{ needs.build_sdist.outputs.sdist_artifact_id }}
+          merge-multiple: true
           path: ${{ runner.temp }}/candidate-sdist
+      - name: Verify exact sdist install input
+        env:
+          PRODUCER_ARTIFACT_ID: ${{ needs.build_sdist.outputs.sdist_artifact_id }}
+        run: >-
+          python scripts/release_package_receipt.py before --kind sdist
+          --platform "${{ matrix.os }}" --python "3.12"
+          --artifact-id "$PRODUCER_ARTIFACT_ID" --folder "$RUNNER_TEMP/candidate-sdist"
+          --output "$RUNNER_TEMP/package-before.json"
       - name: Install the candidate source archive into a clean environment
         shell: bash
         run: |
@@ -299,3 +321,18 @@ jobs:
           cd "$RUNNER_TEMP"
           python "$GITHUB_WORKSPACE/scripts/check_docs_examples.py" --installed
 
+      - name: Bind successful installed sdist smoke to exact input
+        env:
+          PRODUCER_ARTIFACT_ID: ${{ needs.build_sdist.outputs.sdist_artifact_id }}
+        run: >-
+          python scripts/release_package_receipt.py finish --kind sdist
+          --platform "${{ matrix.os }}" --python "3.12"
+          --artifact-id "$PRODUCER_ARTIFACT_ID" --folder "$RUNNER_TEMP/candidate-sdist"
+          --initial "$RUNNER_TEMP/package-before.json" --output "$RUNNER_TEMP/package-smoke.json"
+      - name: Upload exact sdist smoke receipt
+        uses: actions/upload-artifact@v4
+        with:
+          name: quprs-sdist-smoke-${{ matrix.os }}-3.12-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/package-smoke.json
+          if-no-files-found: error
+          retention-days: 90

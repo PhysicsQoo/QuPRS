@@ -65,6 +65,11 @@ on:
         type: boolean
         required: false
         default: false
+      include_solver_fairness:
+        description: 'Opt-in paired GPMC/RaWMoCS API E2E with bounded Ganak controls'
+        type: boolean
+        required: false
+        default: false
       include_rust_memory:
         type: boolean
         required: false
@@ -93,7 +98,8 @@ jobs:
       actions: read
       pull-requests: read
     outputs:
-      run_heavy: ${{ steps.source_scope.outputs.run_source == 'true' && steps.resolve.outputs.run_heavy == 'true' }}
+      run_heavy: ${{ steps.source_scope.outputs.run_source == 'true' && (steps.source_scope.outputs.run_fairness == 'true' || steps.resolve.outputs.run_heavy == 'true') }}
+      run_fairness: ${{ steps.source_scope.outputs.run_fairness }}
       reused_run_id: ${{ steps.resolve.outputs.reused_run_id }}
       measured_head_sha: ${{ steps.resolve.outputs.measured_head_sha }}
     steps:
@@ -103,6 +109,11 @@ jobs:
           persist-credentials: false
       - name: CodSpeed-specific source-impact negative contracts
         run: node .github/scripts/test-codspeed-pr-impact.cjs
+      - name: Reject incompatible explicit fairness selections
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.include_solver_fairness && (inputs.include_solver_cpu || inputs.pilot_only) }}
+        run: exit 1
+      - name: Offline bounded fairness evidence contracts
+        run: python3 -m unittest scripts.test_check_codspeed_fairness
       - name: Offline attempt-selection contracts
         run: node .github/scripts/test-codspeed-attempt-evidence.cjs
       - name: Network-free CodSpeed bootstrap contracts
@@ -114,6 +125,7 @@ jobs:
           script: |
             const { isPerformanceBearingPath, isRustDocOnlyChange, assessPushSourceImpact } = require('./.github/scripts/codspeed-pr-impact.cjs');
             const { VERSION_PATHS, isVersionOnlyChange } = require('./.github/scripts/codspeed-metadata-only.cjs');
+            core.setOutput('run_fairness', 'false');
             if (context.eventName === 'push') {
               const verdict = await assessPushSourceImpact({github, context});
               core.setOutput('run_source', String(verdict.run));
@@ -121,6 +133,8 @@ jobs:
               return;
             }
             if (context.eventName !== 'pull_request') {
+              const requested = context.payload.inputs?.include_solver_fairness;
+              core.setOutput('run_fairness', String(requested === 'true' || requested === true));
               core.setOutput('run_source', 'true');
               return;
             }
@@ -132,6 +146,12 @@ jobs:
                 pull_number: pull.number, per_page: 100
               });
               if (files.length !== pull.changed_files) throw new Error('Incomplete PR changed-files listing');
+              const fairnessPaths = new Set(['benchmarks/codspeed/test_rawmocs_matrix.py', 'benchmarks/codspeed/native_solver_matrix.py', 'scripts/check_codspeed_fairness.py', 'scripts/test_check_codspeed_fairness.py']);
+              if (files.some(f => fairnessPaths.has(f.filename) || fairnessPaths.has(f.previous_filename))) {
+                core.setOutput('run_fairness', 'true');
+                core.setOutput('run_source', 'true');
+                return;
+              }
               // GitHub partial diff hunks cannot certify Cargo.lock contents.
               // Fetch the complete source at exact PR base/HEAD SHA; missing
               // evidence, unexpected file types and API failures mean RUN.
@@ -180,7 +200,7 @@ jobs:
               core.setOutput('run_source', 'true');
             }
       - id: resolve
-        if: ${{ steps.source_scope.outputs.run_source == 'true' }}
+        if: ${{ steps.source_scope.outputs.run_source == 'true' && steps.source_scope.outputs.run_fairness != 'true' }}
         name: Validate source and successful previous CI evidence
         uses: actions/github-script@v7
         with:
@@ -687,12 +707,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        cohort: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.include_solver_cpu && '["rust","python","legacy"]' || '["rust"]') }}
+        cohort: ${{ fromJSON(needs.ci-impact.outputs.run_fairness == 'true' && '["rust","python-fair","rust-api"]' || github.event_name == 'workflow_dispatch' && inputs.include_solver_cpu && '["rust","python","legacy"]' || '["rust"]') }}
     env:
       HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       QUPRS_CODSPEED_EXPORT: ${{ github.workspace }}/solver-cpu.json
       QUPRS_RAWMOCS_MATRIX_BACKEND: ${{ matrix.cohort }}
       QUPRS_RAWMOCS_MATRIX_EXTENDED: ${{ github.event_name == 'workflow_dispatch' && inputs.include_solver_cpu && '1' || '0' }}
+      QUPRS_CODSPEED_FAIRNESS_PILOT: ${{ needs.ci-impact.outputs.run_fairness == 'true' && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -763,10 +784,14 @@ jobs:
             maturin develop --release -E dev
           else
             python scripts/web/rawmocs-release.py check
-            maturin develop --locked --release -E dev
+            if [[ "$QUPRS_RAWMOCS_MATRIX_BACKEND" == rust-api ]]; then
+              maturin develop --locked --release -E dev --features rawmocs-native
+            else
+              maturin develop --locked --release -E dev
+            fi
           fi
-      - name: Install exact official RaWMoCS Python source (manual matrix only)
-        if: matrix.cohort == 'python'
+      - name: Install exact official RaWMoCS Python source (scoped API matrix)
+        if: matrix.cohort == 'python' || matrix.cohort == 'python-fair'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -858,6 +883,7 @@ jobs:
       # Base SHA is an explicit manual WallTime request, never an implicit PR base.
       BASE_SHA: ${{ github.event_name == 'workflow_dispatch' && inputs.base_sha || '' }}
       SOLVER_CPU: ${{ github.event_name == 'workflow_dispatch' && inputs.include_solver_cpu }}
+      SOLVER_FAIRNESS: ${{ needs.ci-impact.outputs.run_fairness }}
       RUST_MEMORY: ${{ github.event_name == 'workflow_dispatch' && inputs.include_rust_memory }}
       CROSS_METHOD: ${{ github.event_name == 'workflow_dispatch' && inputs.include_cross_method }}
       PYTHON_CORE: ${{ github.event_name == 'workflow_dispatch' && inputs.include_python_core }}
@@ -911,6 +937,7 @@ jobs:
             if (process.env.RUST_MEMORY==='true') required.push(['quprs-sha-rust-core-memory','Same SHA native Rust Memory (manual)']);
             if (process.env.PYTHON_CORE==='true') required.push(['quprs-sha-python-core','SAME-SHA Python native-code CPU (opt-in)']);
             if (process.env.SOLVER_CPU==='true') required.push(['quprs-sha-solver-cpu','Same SHA Solver subprocess CPU (manual)'],['quprs-sha-rawmocs-cpu-python','Same SHA RaWMoCS / GPMC CPU (python)']);
+            if (process.env.SOLVER_FAIRNESS==='true') required.push(['quprs-sha-rawmocs-cpu-python-fair','Same SHA RaWMoCS / GPMC CPU (python-fair)'],['quprs-sha-rawmocs-cpu-rust-api','Same SHA RaWMoCS / GPMC CPU (rust-api)']);
             if (process.env.CROSS_METHOD==='true') for(const mode of ['simulation','walltime']) required.push(['quprs-sha-cross-method-'+mode,'Same SHA expanded cross-method '+mode+' (manual)']);
             const selection = selectEvidence({runId,attempt,sha:process.env.HEAD_SHA,required,attempts,artifacts});
             fs.writeFileSync('codspeed-attempt-selection.json',JSON.stringify(selection,null,2)+'\n');
@@ -924,6 +951,9 @@ jobs:
           python scripts/check_codspeed_walltime_handoff.py audit --sha "$HEAD_SHA" --artifacts cross-evidence \
             --walltime-base-sha "$BASE_SHA" --summary "$GITHUB_STEP_SUMMARY" \
             --output simulation-first-receipt.json
+      - name: Check bounded API E2E and Ganak reference evidence
+        if: ${{ env.SOLVER_FAIRNESS == 'true' }}
+        run: python3 scripts/check_codspeed_fairness.py --sha "$HEAD_SHA" --artifacts cross-evidence --output solver-fairness-receipt.json
       - name: Check exact SHA, five shards, native core, and Solver verdict
         shell: bash
         run: |
@@ -946,6 +976,7 @@ jobs:
             cross-instrument-report.json
             simulation-first-receipt.json
             codspeed-attempt-selection.json
+            solver-fairness-receipt.json
           if-no-files-found: warn
           retention-days: 14
 

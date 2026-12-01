@@ -1,6 +1,7 @@
 """Production solver-inclusive Simulation, additive stable case IDs.
 
-The same fixture/strategy/method/backend is used for both solver arms.
+The same fixture/strategy/method/backend is used for every selected solver arm.
+Ganak is restricted to two small shared WMC reference controls.
 GPMC subprocess tracking is mandatory; RaWMoCS runs through its actual API.
 This is end-to-end verifier CPU, not an isolated same-CNF solver speedup.
 """
@@ -19,9 +20,13 @@ from QuPRS import check_equivalence
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "benchmarks" / "MQTBench"
 PIN = json.loads((ROOT / "scripts/web/rawmocs-release.json").read_text())
-BACKEND = os.environ.get("QUPRS_RAWMOCS_MATRIX_BACKEND", "rust")
+COHORT = os.environ.get("QUPRS_RAWMOCS_MATRIX_BACKEND", "rust")
+BACKEND = {"rust-api": "rust", "python-fair": "python"}.get(COHORT, COHORT)
 EXTENDED = os.environ.get("QUPRS_RAWMOCS_MATRIX_EXTENDED") == "1"
 ARMS = ("gpmc", "rawmocs")
+FAIRNESS = os.environ.get("QUPRS_CODSPEED_FAIRNESS_PILOT") == "1"
+FAIR_ARMS = ("gpmc", "ganak", "rawmocs")
+FAIR_CONTROLS = {"hh1_eq", "t1_neq"}
 QASM = 'OPENQASM 2.0;\ninclude "qelib1.inc";\nqreg q[1];\n'
 
 # The small WMC-only controls are already covered by the production API gate.
@@ -29,7 +34,9 @@ QASM = 'OPENQASM 2.0;\ninclude "qelib1.inc";\nqreg q[1];\n'
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from benchmarks.codspeed.case_registry import RAWMOCS_MATRIX_SHORT as SHORT, RAWMOCS_MATRIX_LONG as LONG
-CASES = SHORT + LONG if EXTENDED else SHORT
+CASES = SHORT if FAIRNESS else (SHORT + LONG if EXTENDED else SHORT)
+def arms(case):
+    return FAIR_ARMS if FAIRNESS and case[0] in FAIR_CONTROLS else ARMS
 
 
 def sha(data: bytes) -> str:
@@ -53,10 +60,11 @@ def evidence_path():
 
 
 @pytest.mark.parametrize("case,solver", [
-    pytest.param(case, solver, id=f"{case[0]}-{solver}-{BACKEND}")
-    for case in CASES for solver in ARMS
+    pytest.param(case, solver, id=f"{case[0]}-{solver}-{BACKEND}" + ("-fair-v2" if FAIRNESS else ""))
+    for case in CASES for solver in arms(case)
 ])
-def test_rawmocs_solver_inclusive_matrix(benchmark, case, solver):
+def test_rawmocs_solver_inclusive_matrix(codspeed_benchmark, case, solver):
+    benchmark = codspeed_benchmark
     name, _, strategy, reverse, method, expected = case
     assert BACKEND in {"rust", "python"}
     left, right, hashes = inputs(case)
@@ -67,7 +75,7 @@ def test_rawmocs_solver_inclusive_matrix(benchmark, case, solver):
         method=method, strategy=strategy, gpmc_precision_digits=30,
         rr_tolerance=1e-10, approximate_distance_tolerance=1e-8,
         wmc_phase_tolerance=1e-8,
-        timeout=120 if EXTENDED else 30,
+        timeout=120 if EXTENDED and not FAIRNESS else 30,
     )
     verdict = str(result.equivalent)
     assert result.tool_name == solver and result.wmc_solver_invoked, (name, solver, verdict)
@@ -82,6 +90,11 @@ def test_rawmocs_solver_inclusive_matrix(benchmark, case, solver):
         "requested_phase_tolerance": 1e-8,
         "precision_reason": str(result.wmc_precision_reason),
         "scope": "solver_inclusive_end_to_end_simulation",
+        "classification": "EXPECTED_VERDICT",
+        "fairness_pilot": FAIRNESS,
+        "printed_verdict": getattr(result, "wmc_printed_verdict", None),
+        "print_resolution_distance": getattr(result, "wmc_print_resolution_distance", None),
+        "timeout_seconds": 120 if EXTENDED and not FAIRNESS else 30,
     }
     benchmark.extra_info.update(row)
     with evidence_path().open("a", encoding="utf-8") as out:
@@ -90,17 +103,22 @@ def test_rawmocs_solver_inclusive_matrix(benchmark, case, solver):
 
 def audit():
     rows = [json.loads(line) for line in evidence_path().read_text().splitlines()]
-    expected = {(c[0], s) for c in CASES for s in ARMS}
+    expected = {(c[0], s) for c in CASES for s in arms(c)}
     assert len(rows) == len(expected)
     actual = {(r["case_id"], r["solver"]): r for r in rows}
     assert actual.keys() == expected
     for case in CASES:
-        g, r = (actual[(case[0], solver)] for solver in ARMS)
-        for key in ("source_sha256", "backend", "method", "strategy", "reverse",
-                    "verdict", "requested_gpmc_digits", "requested_rr_tolerance",
-                    "requested_distance_tolerance", "requested_phase_tolerance"):
-            assert g[key] == r[key], (case[0], key, g[key], r[key])
-        assert g["solver_invoked"] and r["solver_invoked"]
+        g = actual[(case[0], "gpmc")]
+        for solver in arms(case):
+            r = actual[(case[0], solver)]
+            for key in ("source_sha256", "backend", "method", "strategy", "reverse",
+                        "requested_gpmc_digits", "requested_rr_tolerance",
+                        "requested_distance_tolerance", "requested_phase_tolerance",
+                        "timeout_seconds", "fairness_pilot"):
+                assert g[key] == r[key], (case[0], key, g[key], r[key])
+            assert r["solver_invoked"] and r["backend"] == BACKEND
+            assert r["classification"] == "EXPECTED_VERDICT"
+            assert g["verdict"] == r["verdict"], (case[0], solver, g["verdict"], r["verdict"])
     print(f"RAWMOCS_MATRIX_PAIRED_PASS {BACKEND} {len(rows)}")
 
 

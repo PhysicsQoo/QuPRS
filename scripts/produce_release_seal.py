@@ -21,7 +21,9 @@ CHECKS = {'source-matrix', 'installed-matrix', 'native-chain', 'final-delivery',
           'toolchain', 'license', 'corresponding-source', 'relink', 'policy'}
 RECIPE = {'.github/workflows/release-ready-main.yml', '.github/workflows/release-artifact-ci.yml',
           '.github/workflows/platform-wheel-ci.yml', '.github/workflows/pytest.yml',
-          'pyproject.toml', 'uv.lock', 'rust/Cargo.lock', 'rust/Cargo.toml',
+          'pyproject.toml', 'rust/Cargo.lock', 'rust/Cargo.toml',
+          'rust/quprs/Cargo.lock', 'scripts/ci_native_matrix_fingerprint.py',
+          'scripts/release_candidate_policy.py',
           'rust/quprs/build.rs', 'scripts/capture_release_toolchain.py', 'scripts/fetch_gpmc_wheel_source.sh',
           'scripts/install_gpmc_release.py', 'src/QuPRS/utils/gpmc-release.txt', 'src/QuPRS/utils/ganak-release.txt',
           '.github/workflows/browser-workbench.yml', 'scripts/web/build-counter.sh', 'scripts/web/rawmocs-release.json'}
@@ -139,7 +141,7 @@ def produce(request, pin, folder, output):
                 yield z
 
     ready = request['ready_request']
-    facts = verify_release_ready_replay(acquired['ready'], ready, sha(canonical(ready)), require_complete_science=False)
+    facts = verify_release_ready_replay(acquired['ready'], ready, sha(canonical(ready)), require_complete_science=False, require_resolved_dependencies=True)
     require(facts['status'] == 'RELEASE_READY_REPLAY_VERIFIED_ONLY' and len(facts['source']) == 16, 'full Release-Ready replay required')
     ready_bindings(p, load((acquired['ready']/'acquisition-receipt.json').read_bytes()))
     # Existing independent witness checks and five-dimensional hashing remain the

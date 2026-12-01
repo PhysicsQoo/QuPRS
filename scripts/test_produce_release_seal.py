@@ -20,11 +20,17 @@ class ProducerTests(unittest.TestCase):
     def test_wrong_pin(self):
         with self.assertRaisesRegex(ValueError,'independent review request pin'):validate_review(self.request,'0'*64)
     def test_missing_closure(self):
-        for dim,key in [('source','native-source'),('recipe','uv.lock'),('toolchain','wheel-ubuntu-latest'),('policy','junit-ubuntu-latest-3.12')]:
+        for dim,key in [('source','native-source'),('recipe','scripts/ci_native_matrix_fingerprint.py'),('toolchain','wheel-ubuntu-latest'),('policy','junit-ubuntu-latest-3.12')]:
             with self.subTest(dim=dim):
                 closure=self.p['components']['release']['closure'][dim];saved=closure.pop(key)
                 with self.assertRaisesRegex(ValueError,'closure incomplete'):self.check()
                 closure[key]=saved
+    def test_tracked_recipe_not_hypothetical_uv_lock(self):
+        self.assertNotIn('uv.lock', RECIPE)
+        self.assertIn('pyproject.toml', RECIPE)
+        self.assertIn('rust/quprs/Cargo.lock', RECIPE)
+        self.assertIn('scripts/release_candidate_policy.py', RECIPE)
+        self.check()
     def test_historical_not_fresh(self):
         self.p['historical']={'receipt_sha256':'a'*64}
         with self.assertRaisesRegex(ValueError,'fresh engineering'):self.check()

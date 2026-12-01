@@ -11,6 +11,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -30,9 +31,34 @@ def digest(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def resolved_packages(raw: str) -> list:
+    """Canonical installed name/version inventory, without URLs or credentials."""
+    try:
+        rows = json.loads(raw)
+        if not isinstance(rows, list) or not rows:
+            return []
+        result = []
+        for row in rows:
+            if not isinstance(row, dict) or set(row) != {'name', 'version'}:
+                return []
+            name, version = row['name'], row['version']
+            if not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', name):
+                return []
+            if not isinstance(version, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.!+_-]*', version):
+                return []
+            result.append({'name': re.sub(r'[-_.]+', '-', name).lower(), 'version': version})
+        if len({r['name'] for r in result}) != len(result):
+            return []
+        return sorted(result, key=lambda row: row['name'])
+    except (ValueError, TypeError):
+        return []
+
+
 def witness() -> dict:
     freeze = command(sys.executable, "-m", "pip", "freeze", "--all")
     packages = "\n".join(sorted(line.strip() for line in freeze.splitlines() if line.strip()))
+    resolved = resolved_packages(command(sys.executable, '-m', 'pip', 'list', '--format=json'))
+    resolved_sha = digest(json.dumps(resolved, sort_keys=True, separators=(',', ':'), ensure_ascii=True)) if resolved else ''
     submodules = command("git", "submodule", "status", "--recursive")
     contract = Path(".github/workflows/pytest.yml")
     contract_digest = hashlib.sha256(contract.read_bytes()).hexdigest() if contract.is_file() else ""
@@ -57,13 +83,15 @@ def witness() -> dict:
         "python": sys.version.split()[0],
         "rustc_sha256": digest(rust) if rust else "",
         "pip_sha256": digest(packages) if packages else "",
+        "resolved_python_packages": resolved,
+        "resolved_python_packages_sha256": resolved_sha,
         "native_libs": native_libs,
     }
     critical = [
         source["tree"], source["submodule_sha256"], source["contract_sha256"],
         image, os_image, environment["runner_os"], environment["runner_arch"],
         environment["python"], environment["rustc_sha256"],
-        environment["pip_sha256"], native_libs["gmp"], native_libs["mpfr"],
+        environment["pip_sha256"], resolved_sha, native_libs["gmp"], native_libs["mpfr"],
     ]
     return {
         "schema": 1,

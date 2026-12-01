@@ -113,7 +113,7 @@ jobs:
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.include_solver_fairness && (inputs.include_solver_cpu || inputs.pilot_only) }}
         run: exit 1
       - name: Offline bounded fairness evidence contracts
-        run: python3 -m unittest scripts.test_check_codspeed_fairness
+        run: python3 -m unittest scripts.test_check_codspeed_fairness scripts.test_restore_codspeed_attempt_evidence
       - name: Offline attempt-selection contracts
         run: node .github/scripts/test-codspeed-attempt-evidence.cjs
       - name: Network-free CodSpeed bootstrap contracts

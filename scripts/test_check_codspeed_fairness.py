@@ -21,7 +21,7 @@ class FairnessEvidenceTest(unittest.TestCase):
                  scope="solver_inclusive_end_to_end_simulation",
                  requested_gpmc_digits=30, requested_rr_tolerance=1e-10,
                  requested_distance_tolerance=1e-8, requested_phase_tolerance=1e-8,
-                 method="hybrid" if v=="positive" else "wmc_only",
+                 method="hybrid" if CASES[c]=="positive" else "wmc_only",
                  source_sha256=["a"*64,"b"*64], strategy="proportional",
                  reverse=False, rawmocs_version="0.5.1", rawmocs_revision="fixture",
                  classification="EXPECTED_VERDICT",

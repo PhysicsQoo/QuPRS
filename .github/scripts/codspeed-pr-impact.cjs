@@ -13,6 +13,7 @@ const direct = new Set([
   '.github/actions/run-codspeed/action.yml',
   'scripts/codspeed-runner-pin.json',
   '.github/scripts/codspeed-pr-impact.cjs',
+  '.github/scripts/codspeed-artifact-selection.cjs',
   '.github/scripts/codspeed-metadata-only.cjs',
   '.github/scripts/ci-impact-reuse.cjs',
 ]);

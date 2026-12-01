@@ -17,6 +17,7 @@ for (const path of [
   '.github/actions/run-codspeed/action.yml',
   'scripts/codspeed-runner-pin.json',
   '.github/scripts/codspeed-pr-impact.cjs',
+  '.github/scripts/codspeed-artifact-selection.cjs',
   '.github/scripts/codspeed-metadata-only.cjs',
   '.github/scripts/ci-impact-reuse.cjs'
 ]) assert.equal(isMeasured(path), true, `must measure: ${path}`);
@@ -282,3 +283,9 @@ assert.doesNotMatch(workflow,/name: quprs-(?:codspeed-cli-linux-x64|ganak-2-8-0-
 const prepare = fs.readFileSync('.github/actions/prepare-codspeed/action.yml','utf8');
 assert.ok(prepare.indexOf('codspeed_prefetch_identity.py verify') < prepare.indexOf('uses: actions/download-artifact@v4'));
 assert.match(prepare,/name: \$\{\{ inputs\.cli-artifact \}\}/);
+
+// Aggregate only explicit immutable IDs, not latest-by-name or wildcard artifacts.
+assert.doesNotMatch(workflow,/pattern: quprs-sha-\*/);
+assert.match(workflow,/artifact-ids: \$\{\{ steps\.resolve-evidence\.outputs\.artifact_ids \}\}/);
+assert.match(workflow,/filter:'all'/);
+assert.match(workflow,/attempt-selection-receipt\.json/);

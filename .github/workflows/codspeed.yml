@@ -24,6 +24,7 @@ on:
       - 'scripts/codspeed-runner-pin.json'
       - '.github/scripts/ci-impact-reuse.cjs'
       - '.github/scripts/codspeed-pr-impact.cjs'
+      - '.github/scripts/codspeed-artifact-selection.cjs'
       - '.github/scripts/codspeed-metadata-only.cjs'
       - '.github/scripts/test-ci-impact-reuse.cjs'
       - 'scripts/check_codspeed_shards.py'
@@ -112,6 +113,8 @@ jobs:
         run: node .github/scripts/test-codspeed-pr-impact.cjs
       - name: Offline bounded fairness receipt contracts
         run: python -m unittest discover -s scripts -p test_check_codspeed_fairness.py
+      - name: Cross-attempt measurement selection contracts
+        run: node .github/scripts/test-codspeed-artifact-selection.cjs
       - name: Network-free CodSpeed bootstrap contracts
         run: python3 -m unittest scripts.test_fetch_codspeed_runner scripts.test_bootstrap_codspeed scripts.test_codspeed_prefetch_identity
       - id: source_scope
@@ -395,7 +398,7 @@ jobs:
         if: matrix.shard_id == 0
         uses: actions/upload-artifact@v4
         with:
-          name: quprs-sha-walltime-handoff
+          name: quprs-sha-walltime-handoff-run-${{ github.run_id }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/walltime-handoff.json
           if-no-files-found: error
       - name: Verify exact HEAD source
@@ -423,7 +426,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: quprs-sha-simulation-${{ matrix.shard_id }}
+          name: quprs-sha-simulation-${{ matrix.shard_id }}-run-${{ github.run_id }}-attempt-${{ github.run_attempt }}
           path: |
             ${{ env.QUPRS_CODSPEED_EXPORT }}
             ${{ runner.temp }}/manifest.json
@@ -571,7 +574,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: paired-codspeed-walltime-provenance
+          name: paired-codspeed-walltime-provenance-run-${{ github.run_id }}-attempt-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/pr-walltime-base-freeze.txt
             ${{ runner.temp }}/pr-walltime-head-freeze.txt
@@ -641,7 +644,7 @@ jobs:
             --output "$RUNNER_TEMP/manifest.json"
       - uses: actions/upload-artifact@v4
         with:
-          name: quprs-sha-rust-core-simulation
+          name: quprs-sha-rust-core-simulation-run-${{ github.run_id }}-attempt-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/manifest.json
             benchmarks/rust_core/Cargo.lock
@@ -690,7 +693,7 @@ jobs:
             --output "$RUNNER_TEMP/manifest.json"
       - uses: actions/upload-artifact@v4
         with:
-          name: quprs-sha-rust-core-memory
+          name: quprs-sha-rust-core-memory-run-${{ github.run_id }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/manifest.json
           if-no-files-found: error
           retention-days: 14
@@ -857,7 +860,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ${{ matrix.cohort == 'legacy' && 'quprs-sha-solver-cpu' || format('quprs-sha-rawmocs-cpu-{0}', matrix.cohort) }}
+          name: ${{ matrix.cohort == 'legacy' && 'quprs-sha-solver-cpu' || format('quprs-sha-rawmocs-cpu-{0}', matrix.cohort) }}-run-${{ github.run_id }}-attempt-${{ github.run_attempt }}
           path: |
             ${{ env.QUPRS_CODSPEED_EXPORT }}
             ${{ runner.temp }}/manifest.json
@@ -915,18 +918,58 @@ jobs:
           if [[ "$PYTHON_CORE" == true ]]; then
             test "${{ needs.python-core.result }}" = success
           fi
-      - name: Download original current-run instrument results
+      - name: Resolve exact successful producers and immutable artifact IDs
+        id: resolve-evidence
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('node:fs');
+            const {resolve} = require('./.github/scripts/codspeed-artifact-selection.cjs');
+            const scope = {...context.repo, run_id: context.runId};
+            const run = (await github.rest.actions.getWorkflowRun(scope)).data;
+            const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun,
+              {...scope, filter:'all', per_page:100});
+            const artifacts = await github.paginate(github.rest.actions.listWorkflowRunArtifacts,
+              {...scope, per_page:100});
+            const headRepo = context.payload.pull_request?.head?.repo || context.payload.repository;
+            const receipt = resolve({run,jobs,artifacts,runId:context.runId,
+              attempt:Number(process.env.GITHUB_RUN_ATTEMPT),sha:process.env.HEAD_SHA,
+              repositoryId:context.payload.repository.id,headRepositoryId:headRepo.id,
+              flags:{fairness:process.env.SOLVER_FAIRNESS==='true',
+                solverCPU:process.env.SOLVER_CPU==='true',memory:process.env.RUST_MEMORY==='true',
+                crossMethod:process.env.CROSS_METHOD==='true',pythonCore:process.env.PYTHON_CORE==='true',
+                walltime:Boolean(process.env.BASE_SHA)}});
+            fs.writeFileSync('attempt-selection-receipt.json',JSON.stringify(receipt,null,2)+'\n');
+            core.setOutput('artifact_ids',receipt.artifacts.map(a=>a.artifact_id).join(','));
+      - name: Download only admitted artifact IDs
         uses: actions/download-artifact@v4
         with:
-          pattern: quprs-sha-*
+          artifact-ids: ${{ steps.resolve-evidence.outputs.artifact_ids }}
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
           path: cross-evidence
           merge-multiple: false
-      - name: Download current-run Solver-inclusive report
-        if: ${{ env.BASE_SHA != '' }}
-        uses: actions/download-artifact@v4
-        with:
-          name: paired-codspeed-walltime-provenance
-          path: cross-evidence/walltime-report
+      - name: Normalize admitted directories for existing scientific auditors
+        shell: bash
+        run: |
+          set -euo pipefail
+          node - <<'JS'
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const receipt = JSON.parse(fs.readFileSync('attempt-selection-receipt.json','utf8'));
+          const root = 'cross-evidence';
+          const actual = fs.readdirSync(root).sort();
+          const expected = receipt.artifacts.map(a=>a.name).sort();
+          if (JSON.stringify(actual)!==JSON.stringify(expected)) throw Error('Downloaded inventory mismatch');
+          for (const a of receipt.artifacts) {
+            if (!/^[a-z0-9-]+$/.test(a.name)||!/^[a-z0-9-]+$/.test(a.destination))
+              throw Error('Unsafe artifact name');
+            const from=path.join(root,a.name), to=path.join(root,a.destination);
+            if (!fs.lstatSync(from).isDirectory()||fs.existsSync(to))
+              throw Error('Invalid or duplicate artifact directory');
+            fs.renameSync(from,to);
+          }
+          JS
       - name: Require exact-SHA native Simulation and ten-case semantic handoff
         run: |
           set -euo pipefail
@@ -954,11 +997,12 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: quprs-cross-instrument-audit
+          name: quprs-cross-instrument-audit-run-${{ github.run_id }}-attempt-${{ github.run_attempt }}
           path: |
             cross-instrument-report.json
             simulation-first-receipt.json
             solver-fairness-receipt.json
+            attempt-selection-receipt.json
           if-no-files-found: warn
           retention-days: 14
 
@@ -1029,7 +1073,7 @@ jobs:
             --output "$RUNNER_TEMP/manifest.json"
       - uses: actions/upload-artifact@v4
         with:
-          name: quprs-sha-cross-method-${{ matrix.mode }}
+          name: quprs-sha-cross-method-${{ matrix.mode }}-run-${{ github.run_id }}-attempt-${{ github.run_attempt }}
           path: |
             ${{ env.QUPRS_CODSPEED_EXPORT }}
             ${{ runner.temp }}/manifest.json
@@ -1163,7 +1207,7 @@ jobs:
             --output "$RUNNER_TEMP/manifest.json"
       - uses: actions/upload-artifact@v4
         with:
-          name: quprs-sha-python-core
+          name: quprs-sha-python-core-run-${{ github.run_id }}-attempt-${{ github.run_attempt }}
           path: |
             ${{ env.QUPRS_CODSPEED_EXPORT }}
             ${{ runner.temp }}/manifest.json

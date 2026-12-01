@@ -33,7 +33,7 @@ ADDON_SHA256 = "59d46eb951ca5280fddd19000ca14bfc45a71ea22717b178e76b76fd715e9a18
 CANONICAL_SHA256 = '7eb82617bf092c81c6a6bde6e8cd05cec9bab71879f17b2bf315c9c420c7c8ed'
 
 
-def capture(destination: Path, shard: int | None, cost_aware=False) -> None:
+def capture(destination: Path, shard: int | None) -> None:
     import pytest
 
     class Collect:
@@ -47,10 +47,9 @@ def capture(destination: Path, shard: int | None, cost_aware=False) -> None:
         str(path) for path in BENCHMARKS
     ] + ["--codspeed", "--collect-only", "-q"]
     if shard is not None:
-        if cost_aware:
-            os.environ["QUPRS_CODSPEED_COST_SHARD"] = str(shard)
-        else:
-            flags += ["--shard-id", str(shard), "--num-shards", str(NUM_SHARDS)]
+        os.environ["QUPRS_CODSPEED_COST_SHARD"] = str(shard)
+    else:
+        os.environ.pop("QUPRS_CODSPEED_COST_SHARD", None)
     result = pytest.main(flags, plugins=[Collect()])
     if result != 0 or not destination.exists():
         raise SystemExit(
@@ -58,18 +57,16 @@ def capture(destination: Path, shard: int | None, cost_aware=False) -> None:
         )
 
 
-def collect(destination: Path, shard: int | None, cost_aware=False) -> list[str]:
+def collect(destination: Path, shard: int | None) -> list[str]:
     args = [sys.executable, str(Path(__file__).resolve()),
             "--capture", str(destination)]
     if shard is not None:
         args += ["--shard-id", str(shard)]
-    if cost_aware:
-        args += ["--cost-aware"]
     subprocess.run(args, cwd=ROOT, check=True)
     return json.loads(destination.read_text(encoding="utf-8"))
 
 
-def validate(cost_aware=False) -> None:
+def validate() -> None:
     with tempfile.TemporaryDirectory() as temp:
         dest = Path(temp)
         whole = collect(dest / "whole.json", None)
@@ -104,7 +101,7 @@ def validate(cost_aware=False) -> None:
         owner: dict[str, int] = {}
         counts: dict[int, int] = {}
         for shard in range(NUM_SHARDS):
-            ids = collect(dest / f"shard-{shard}.json", shard, cost_aware)
+            ids = collect(dest / f"shard-{shard}.json", shard)
             counts[shard] = len(ids)
             if not ids or len(ids) != len(set(ids)):
                 raise SystemExit(f"Unexpected empty or duplicated shard {shard}: {ids}")
@@ -132,11 +129,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--capture", type=Path)
     parser.add_argument("--shard-id", type=int)
-    parser.add_argument("--cost-aware", action="store_true")
     a = parser.parse_args()
     if a.capture:
         if a.shard_id is not None and not 0 <= a.shard_id < NUM_SHARDS:
             parser.error("shard-id must be 0..4")
-        capture(a.capture, a.shard_id, a.cost_aware)
+        capture(a.capture, a.shard_id)
     else:
-        validate(a.cost_aware)
+        validate()

@@ -297,6 +297,36 @@ def test_solver_inclusive_migration_is_fail_closed(tmp_path, monkeypatch):
         module.validate_simulation(tmp_path, SHA, require_solver_inclusive=True)
     manifest.write_bytes(saved_manifest)
     payload.write_bytes(saved_payload)
+    def limited(d):
+        row = next(iter(d["quprs_verification"].values()))
+        row.update(quprs_verdict="Timeout", quprs_completion="RESOURCE_LIMITED",
+                   quprs_completed_verification_sample=False, quprs_solver_invoked=None)
+    rewrite(0, mutate_payload=limited)
+    outcomes = {}
+    assert len(module.validate_simulation(tmp_path, SHA, require_solver_inclusive=True, outcomes=outcomes)) == 44
+    assert sum(row["classification"]=="RESOURCE_LIMITED" for row in outcomes.values()) == 1
+    rewrite(0, mutate_payload=lambda d: next(iter(d["quprs_verification"].values())).update(quprs_completed_verification_sample=True))
+    with pytest.raises(ValueError, match="invalid completion classification"):
+        module.validate_simulation(tmp_path, SHA, require_solver_inclusive=True)
+    manifest.write_bytes(saved_manifest)
+    payload.write_bytes(saved_payload)
     rewrite(0, mutate_manifest=lambda m: m.update(schema="quprs-codspeed-sha-v2"))
     with pytest.raises(ValueError, match="mixed Simulation measurement scopes"):
         module.validate_simulation(tmp_path, SHA, require_solver_inclusive=True)
+
+
+def test_optional_solver_cpu_uses_only_legacy_logical_cohort(tmp_path, monkeypatch):
+    fixture_tree(tmp_path, monkeypatch)
+    for name in ("quprs-sha-solver-cpu", "quprs-sha-rawmocs-cpu-python"):
+        folder = tmp_path / name
+        folder.mkdir()
+        (folder / "manifest.json").write_text("{}")
+        (folder / "solver-cpu.json").write_text("{}")
+    calls = []
+    def check(folder, family, mode, sha, suffix, expected):
+        calls.append((folder, family, mode, sha, suffix, expected))
+        return []
+    monkeypatch.setattr(module, "validate_optional_export", check)
+    module.produce(tmp_path, SHA, BASE, require_solver_cpu=True)
+    assert calls == [(tmp_path / "quprs-sha-solver-cpu", "solver-cpu",
+                      "simulation", SHA, "solver-cpu.json", 7)]

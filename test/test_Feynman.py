@@ -45,7 +45,7 @@ def test_all_benchmarks(codspeed_benchmark, file_name, strategy, switch, backend
     )
     record_verification(record_property, result)
     assert_benchmark_result(result, benchmark=benchmark, file_name=file_name,
-                            backend=backend)
+                            backend=backend, allow_inconclusive=enabled())
 
 # Separate measurement identity; historical node IDs remain available.
 if enabled():

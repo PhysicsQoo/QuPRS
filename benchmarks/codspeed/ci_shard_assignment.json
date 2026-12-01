@@ -1,230 +1,605 @@
 {
-  "schema": "quprs-ci-shard-assignment-v1",
-  "source_sha": "cafb02338bef02b010efba2663b77b62f945d556",
-  "source_run": 46419686948,
-  "audit_artifact_id": 15378817370,
-  "audit_zip_sha256": "641088592ff4eabed6f1c97cce294e197cfa54b199838df391b5c85cefc4afee",
-  "assignment_sha256": "573c69974f03e625fe342cd4908d10e3496d26b189569c15af582c58114d698d",
-  "policy": "LPT advisory assignment with shard 0 and 1 exchanged to reserve fixed verification overhead on shard 0; mixed CPU runner cohort; candidate only until actual CI admission",
+  "schema": "quprs-ci-shard-assignment-v2",
+  "policy": "Two-run maximum elapsed-cost LPT, with a fixed estimated 40s shard-0 verification reserve; third run is a separate replay, not a measured speedup. Mixed CPU runner cohorts; unchanged 44 measured identities.",
+  "baseline_assignment_sha256": "573c69974f03e625fe342cd4908d10e3496d26b189569c15af582c58114d698d",
+  "assignment_sha256": "6d1056f07a641b40cdd49d2ddcc7695e9e81913acb70addc10d39bcfc8c146f0",
+  "shard_reserve_us": [
+    40000000,
+    0,
+    0,
+    0,
+    0
+  ],
+  "source_runs": [
+    {
+      "run": 46597493133,
+      "sha": "5e6de574be50db89609cc23e3c982b64b13e30ac",
+      "role": "training",
+      "artifacts": [
+        {
+          "shard": 0,
+          "id": 15461554420,
+          "zip_sha256": "e5158dd3f02b3f0648a15356da5068d89da4ab477b8327df9b772b156b842437"
+        },
+        {
+          "shard": 1,
+          "id": 15462941646,
+          "zip_sha256": "410f06390013f92bd937b89bb735252e0d0c0188ab8929044a40e243d498b15c"
+        },
+        {
+          "shard": 2,
+          "id": 15461728504,
+          "zip_sha256": "d15cfe251204bdc3bff089cf8508f1adb0c29dcaf6d58d5ce95ae88e7be3719d"
+        },
+        {
+          "shard": 3,
+          "id": 15462617715,
+          "zip_sha256": "dbbfd293df9f505abf0ce1ac9ad4a4c231be573d94c26749378a632548618dd3"
+        },
+        {
+          "shard": 4,
+          "id": 15463350093,
+          "zip_sha256": "f5e29a846c39e034c6079cc400cdb9556b5b5d21e1481c085925cf588edeb8ee"
+        }
+      ]
+    },
+    {
+      "run": 46599372767,
+      "sha": "8fbc403bb086b3199d2bdb0722f915f0c4c30c16",
+      "role": "training",
+      "artifacts": [
+        {
+          "shard": 0,
+          "id": 15463875738,
+          "zip_sha256": "a5dd026a861dc84a843b8d4983884a5800994b31b07187cf641ca719407743ae"
+        },
+        {
+          "shard": 1,
+          "id": 15463416561,
+          "zip_sha256": "abbaad1b8315ac3c99e9286da37558551fcc8b61d796cd1fb20ad72c69afd4cc"
+        },
+        {
+          "shard": 2,
+          "id": 15463616296,
+          "zip_sha256": "54df1e5b134058a132c6afbfd1a5c9d887aba0d721b08c9b773a415282ad10cc"
+        },
+        {
+          "shard": 3,
+          "id": 15463840416,
+          "zip_sha256": "196ed220d7d922396f5f768d03ec4a862fcf546d65528972acaceb8cdf4529b2"
+        },
+        {
+          "shard": 4,
+          "id": 15463476870,
+          "zip_sha256": "8028d5690cde101125b2d290daaffe6d9bc6106a7952ea3f63a681e132bc879a"
+        }
+      ]
+    },
+    {
+      "run": 46601157468,
+      "sha": "7c9276b678cc3a9e30a5937e4c8ca16c97a2eddd",
+      "role": "holdout",
+      "artifacts": [
+        {
+          "shard": 0,
+          "id": 15464406351,
+          "zip_sha256": "6d303d5385370ff0d9d77989ebfb9db2232d53a96705099c494f5903d54d7ef7"
+        },
+        {
+          "shard": 1,
+          "id": 15464725535,
+          "zip_sha256": "7fef4b29291d6afa85147aad8fdc7395b6c92608b8d2bf841c283352fadb5c5d"
+        },
+        {
+          "shard": 2,
+          "id": 15463612948,
+          "zip_sha256": "b43946787d50e12e1623e1fc8da8bc6312de481aa109978514c0c514c1893e83"
+        },
+        {
+          "shard": 3,
+          "id": 15464595906,
+          "zip_sha256": "07b749c97625fb3c8542636adad7b0d10b680db0a2b5cc5d32894692efbd853d"
+        },
+        {
+          "shard": 4,
+          "id": 15464995521,
+          "zip_sha256": "09120e9ac248e7fbfe10caae182081e7f5c1e7e456401db954c02af6ff76fe38"
+        }
+      ]
+    }
+  ],
+  "replay": [
+    {
+      "run": 46597493133,
+      "baseline_cost_us": [
+        183655060,
+        344553655,
+        291909118,
+        235476461,
+        362385322
+      ],
+      "candidate_cost_us": [
+        278036643,
+        344553655,
+        190974665,
+        330698302,
+        273716351
+      ]
+    },
+    {
+      "run": 46599372767,
+      "baseline_cost_us": [
+        319480792,
+        174779399,
+        358199033,
+        310686974,
+        314817944
+      ],
+      "candidate_cost_us": [
+        329851100,
+        174779399,
+        337911706,
+        299956964,
+        335464973
+      ]
+    },
+    {
+      "run": 46601157468,
+      "baseline_cost_us": [
+        252969173,
+        254384214,
+        377050261,
+        244253991,
+        455904704
+      ],
+      "candidate_cost_us": [
+        298645704,
+        254384214,
+        265419114,
+        413947729,
+        352165582
+      ]
+    }
+  ],
   "cases": {
     "benchmarks/codspeed/test_mqt_qasm261_simulation.py::test_versioned_mqt_simulation_solver_inclusive_v1[q261_ghz32_gpmc_python]": {
-      "cost_us": 4106657,
-      "baseline_shard": 3,
-      "candidate_shard": 2
-    },
-    "benchmarks/codspeed/test_mqt_qasm261_simulation.py::test_versioned_mqt_simulation_solver_inclusive_v1[q261_ghz32_gpmc_rust]": {
-      "cost_us": 714054,
-      "baseline_shard": 1,
+      "cost_us": 3499141,
+      "observed_cost_us": [
+        2987210,
+        3499141,
+        3745044
+      ],
+      "baseline_shard": 2,
       "candidate_shard": 0
     },
-    "benchmarks/codspeed/test_mqt_qasm261_simulation.py::test_versioned_mqt_simulation_solver_inclusive_v1[q261_graphstate16_gpmc_python]": {
-      "cost_us": 9342294,
-      "baseline_shard": 4,
-      "candidate_shard": 3
-    },
-    "benchmarks/codspeed/test_mqt_qasm261_simulation.py::test_versioned_mqt_simulation_solver_inclusive_v1[q261_graphstate16_gpmc_rust]": {
-      "cost_us": 1234278,
+    "benchmarks/codspeed/test_mqt_qasm261_simulation.py::test_versioned_mqt_simulation_solver_inclusive_v1[q261_ghz32_gpmc_rust]": {
+      "cost_us": 1143059,
+      "observed_cost_us": [
+        697980,
+        1143059,
+        949258
+      ],
       "baseline_shard": 0,
       "candidate_shard": 3
     },
-    "benchmarks/codspeed/test_mqt_qasm261_simulation.py::test_versioned_mqt_simulation_solver_inclusive_v1[q261_grover4_gpmc_python]": {
-      "cost_us": 7896695,
-      "baseline_shard": 4,
+    "benchmarks/codspeed/test_mqt_qasm261_simulation.py::test_versioned_mqt_simulation_solver_inclusive_v1[q261_graphstate16_gpmc_python]": {
+      "cost_us": 15162238,
+      "observed_cost_us": [
+        11064138,
+        15162238,
+        11538478
+      ],
+      "baseline_shard": 3,
       "candidate_shard": 2
+    },
+    "benchmarks/codspeed/test_mqt_qasm261_simulation.py::test_versioned_mqt_simulation_solver_inclusive_v1[q261_graphstate16_gpmc_rust]": {
+      "cost_us": 1247514,
+      "observed_cost_us": [
+        961618,
+        1247514,
+        1018361
+      ],
+      "baseline_shard": 3,
+      "candidate_shard": 2
+    },
+    "benchmarks/codspeed/test_mqt_qasm261_simulation.py::test_versioned_mqt_simulation_solver_inclusive_v1[q261_grover4_gpmc_python]": {
+      "cost_us": 13552849,
+      "observed_cost_us": [
+        11944260,
+        13552849,
+        15082774
+      ],
+      "baseline_shard": 2,
+      "candidate_shard": 0
     },
     "benchmarks/codspeed/test_mqt_qasm261_simulation.py::test_versioned_mqt_simulation_solver_inclusive_v1[q261_grover4_gpmc_rust]": {
-      "cost_us": 1203810,
+      "cost_us": 1220988,
+      "observed_cost_us": [
+        921240,
+        1220988,
+        1285089
+      ],
       "baseline_shard": 2,
-      "candidate_shard": 2
+      "candidate_shard": 0
     },
     "benchmarks/codspeed/test_mqt_qasm261_simulation.py::test_versioned_mqt_simulation_solver_inclusive_v1[q261_qaoa7_gpmc_python]": {
-      "cost_us": 15956320,
-      "baseline_shard": 1,
-      "candidate_shard": 3
+      "cost_us": 18694132,
+      "observed_cost_us": [
+        14114858,
+        18694132,
+        14487017
+      ],
+      "baseline_shard": 3,
+      "candidate_shard": 0
     },
     "benchmarks/codspeed/test_mqt_qasm261_simulation.py::test_versioned_mqt_simulation_solver_inclusive_v1[q261_qaoa7_gpmc_rust]": {
-      "cost_us": 801938,
-      "baseline_shard": 4,
-      "candidate_shard": 3
+      "cost_us": 1386992,
+      "observed_cost_us": [
+        1073042,
+        1386992,
+        1134159
+      ],
+      "baseline_shard": 3,
+      "candidate_shard": 0
     },
     "benchmarks/codspeed/test_mqt_qasm261_simulation.py::test_versioned_mqt_simulation_solver_inclusive_v1[q261_qft16_gpmc_python]": {
-      "cost_us": 25294242,
+      "cost_us": 41507438,
+      "observed_cost_us": [
+        41507438,
+        33746182,
+        50477306
+      ],
       "baseline_shard": 4,
-      "candidate_shard": 4
+      "candidate_shard": 0
     },
     "benchmarks/codspeed/test_mqt_qasm261_simulation.py::test_versioned_mqt_simulation_solver_inclusive_v1[q261_qft16_gpmc_rust]": {
-      "cost_us": 1694486,
-      "baseline_shard": 1,
+      "cost_us": 2311887,
+      "observed_cost_us": [
+        1774257,
+        2311887,
+        1841118
+      ],
+      "baseline_shard": 3,
       "candidate_shard": 3
     },
     "benchmarks/codspeed/test_mqt_qasm261_simulation.py::test_versioned_mqt_simulation_solver_inclusive_v1[q261_vqe4_gpmc_python]": {
-      "cost_us": 15555525,
-      "baseline_shard": 2,
+      "cost_us": 14584502,
+      "observed_cost_us": [
+        14584502,
+        12405933,
+        18294505
+      ],
+      "baseline_shard": 4,
       "candidate_shard": 4
     },
     "benchmarks/codspeed/test_mqt_qasm261_simulation.py::test_versioned_mqt_simulation_solver_inclusive_v1[q261_vqe4_gpmc_rust]": {
-      "cost_us": 1244135,
-      "baseline_shard": 2,
-      "candidate_shard": 0
+      "cost_us": 1304425,
+      "observed_cost_us": [
+        769135,
+        1304425,
+        1071982
+      ],
+      "baseline_shard": 0,
+      "candidate_shard": 2
     },
     "test/test_Feynman.py::test_all_benchmarks_solver_inclusive_v1[adder_8.qasm-proportional-False-python]": {
-      "cost_us": 89127896,
+      "cost_us": 153974797,
+      "observed_cost_us": [
+        153974797,
+        121742232,
+        188247759
+      ],
       "baseline_shard": 4,
-      "candidate_shard": 4
+      "candidate_shard": 3
     },
     "test/test_Feynman.py::test_all_benchmarks_solver_inclusive_v1[adder_8.qasm-proportional-False-rust]": {
-      "cost_us": 5200622,
-      "baseline_shard": 2,
-      "candidate_shard": 0
+      "cost_us": 3574437,
+      "observed_cost_us": [
+        2558689,
+        3574437,
+        4784658
+      ],
+      "baseline_shard": 0,
+      "candidate_shard": 2
     },
     "test/test_Feynman.py::test_all_benchmarks_solver_inclusive_v1[gf2^4_mult.qasm-proportional-False-python]": {
-      "cost_us": 6235886,
-      "baseline_shard": 4,
+      "cost_us": 13602255,
+      "observed_cost_us": [
+        11229534,
+        13602255,
+        10637453
+      ],
+      "baseline_shard": 3,
       "candidate_shard": 3
     },
     "test/test_Feynman.py::test_all_benchmarks_solver_inclusive_v1[gf2^4_mult.qasm-proportional-False-rust]": {
-      "cost_us": 816856,
-      "baseline_shard": 4,
-      "candidate_shard": 0
-    },
-    "test/test_Feynman.py::test_all_benchmarks_solver_inclusive_v1[tof_3.qasm-proportional-True-python]": {
-      "cost_us": 7414649,
+      "cost_us": 854670,
+      "observed_cost_us": [
+        504989,
+        854670,
+        657802
+      ],
       "baseline_shard": 0,
       "candidate_shard": 4
     },
+    "test/test_Feynman.py::test_all_benchmarks_solver_inclusive_v1[tof_3.qasm-proportional-True-python]": {
+      "cost_us": 2492541,
+      "observed_cost_us": [
+        2492541,
+        2269308,
+        2980441
+      ],
+      "baseline_shard": 4,
+      "candidate_shard": 0
+    },
     "test/test_Feynman.py::test_all_benchmarks_solver_inclusive_v1[tof_3.qasm-proportional-True-rust]": {
-      "cost_us": 1084173,
-      "baseline_shard": 0,
+      "cost_us": 3075926,
+      "observed_cost_us": [
+        1548766,
+        3075926,
+        2717451
+      ],
+      "baseline_shard": 2,
       "candidate_shard": 2
     },
     "test/test_Feynman.py::test_all_benchmarks_solver_inclusive_v1[vbe_adder_3.qasm-proportional-True-python]": {
-      "cost_us": 12198715,
-      "baseline_shard": 2,
-      "candidate_shard": 0
+      "cost_us": 11612293,
+      "observed_cost_us": [
+        6275500,
+        11612293,
+        8787190
+      ],
+      "baseline_shard": 0,
+      "candidate_shard": 2
     },
     "test/test_Feynman.py::test_all_benchmarks_solver_inclusive_v1[vbe_adder_3.qasm-proportional-True-rust]": {
-      "cost_us": 3089979,
-      "baseline_shard": 3,
-      "candidate_shard": 4
+      "cost_us": 1024359,
+      "observed_cost_us": [
+        1020155,
+        1024359,
+        1239634
+      ],
+      "baseline_shard": 4,
+      "candidate_shard": 0
     },
     "test/test_MQT.py::test_all_benchmarks_solver_inclusive_v1[ghz_nativegates_ibm_qiskit_opt0_32.qasm-straightforward-True-ganak-python]": {
-      "cost_us": 3525042,
-      "baseline_shard": 2,
+      "cost_us": 3450445,
+      "observed_cost_us": [
+        2609386,
+        3450445,
+        2844914
+      ],
+      "baseline_shard": 3,
       "candidate_shard": 3
     },
     "test/test_MQT.py::test_all_benchmarks_solver_inclusive_v1[ghz_nativegates_ibm_qiskit_opt0_32.qasm-straightforward-True-ganak-rust]": {
-      "cost_us": 895900,
-      "baseline_shard": 0,
-      "candidate_shard": 3
-    },
-    "test/test_MQT.py::test_all_benchmarks_solver_inclusive_v1[ghz_nativegates_ibm_qiskit_opt0_32.qasm-straightforward-True-gpmc-python]": {
-      "cost_us": 4430329,
-      "baseline_shard": 3,
-      "candidate_shard": 0
-    },
-    "test/test_MQT.py::test_all_benchmarks_solver_inclusive_v1[ghz_nativegates_ibm_qiskit_opt0_32.qasm-straightforward-True-gpmc-rust]": {
-      "cost_us": 866657,
+      "cost_us": 1208490,
+      "observed_cost_us": [
+        928265,
+        1208490,
+        1004493
+      ],
       "baseline_shard": 3,
       "candidate_shard": 4
     },
+    "test/test_MQT.py::test_all_benchmarks_solver_inclusive_v1[ghz_nativegates_ibm_qiskit_opt0_32.qasm-straightforward-True-gpmc-python]": {
+      "cost_us": 3483033,
+      "observed_cost_us": [
+        1940727,
+        3483033,
+        2700400
+      ],
+      "baseline_shard": 0,
+      "candidate_shard": 4
+    },
+    "test/test_MQT.py::test_all_benchmarks_solver_inclusive_v1[ghz_nativegates_ibm_qiskit_opt0_32.qasm-straightforward-True-gpmc-rust]": {
+      "cost_us": 781333,
+      "observed_cost_us": [
+        781333,
+        778683,
+        936232
+      ],
+      "baseline_shard": 4,
+      "candidate_shard": 3
+    },
     "test/test_MQT.py::test_all_benchmarks_solver_inclusive_v1[graphstate_nativegates_ibm_qiskit_opt0_16.qasm-naive-False-ganak-python]": {
-      "cost_us": 16434985,
-      "baseline_shard": 3,
-      "candidate_shard": 2
+      "cost_us": 17572454,
+      "observed_cost_us": [
+        15210438,
+        17572454,
+        19337632
+      ],
+      "baseline_shard": 2,
+      "candidate_shard": 3
     },
     "test/test_MQT.py::test_all_benchmarks_solver_inclusive_v1[graphstate_nativegates_ibm_qiskit_opt0_16.qasm-naive-False-ganak-rust]": {
-      "cost_us": 1329764,
-      "baseline_shard": 0,
+      "cost_us": 1134914,
+      "observed_cost_us": [
+        881819,
+        1134914,
+        1203334
+      ],
+      "baseline_shard": 2,
       "candidate_shard": 2
     },
     "test/test_MQT.py::test_all_benchmarks_solver_inclusive_v1[graphstate_nativegates_ibm_qiskit_opt0_16.qasm-naive-False-gpmc-python]": {
-      "cost_us": 19130316,
-      "baseline_shard": 0,
-      "candidate_shard": 3
-    },
-    "test/test_MQT.py::test_all_benchmarks_solver_inclusive_v1[graphstate_nativegates_ibm_qiskit_opt0_16.qasm-naive-False-gpmc-rust]": {
-      "cost_us": 1196931,
-      "baseline_shard": 0,
+      "cost_us": 16299100,
+      "observed_cost_us": [
+        12354623,
+        16299100,
+        13383350
+      ],
+      "baseline_shard": 3,
       "candidate_shard": 0
     },
+    "test/test_MQT.py::test_all_benchmarks_solver_inclusive_v1[graphstate_nativegates_ibm_qiskit_opt0_16.qasm-naive-False-gpmc-rust]": {
+      "cost_us": 1614129,
+      "observed_cost_us": [
+        941201,
+        1614129,
+        1275335
+      ],
+      "baseline_shard": 0,
+      "candidate_shard": 4
+    },
     "test/test_MQT.py::test_all_benchmarks_solver_inclusive_v1[grover-noancilla_nativegates_ibm_qiskit_opt0_4.qasm-proportional-True-ganak-python]": {
-      "cost_us": 64468952,
+      "cost_us": 59759237,
+      "observed_cost_us": [
+        44934794,
+        59759237,
+        46961258
+      ],
       "baseline_shard": 3,
-      "candidate_shard": 3
+      "candidate_shard": 0
     },
     "test/test_MQT.py::test_all_benchmarks_solver_inclusive_v1[grover-noancilla_nativegates_ibm_qiskit_opt0_4.qasm-proportional-True-ganak-rust]": {
-      "cost_us": 18372585,
-      "baseline_shard": 1,
+      "cost_us": 23391041,
+      "observed_cost_us": [
+        16931784,
+        23391041,
+        23901373
+      ],
+      "baseline_shard": 2,
       "candidate_shard": 2
     },
     "test/test_MQT.py::test_all_benchmarks_solver_inclusive_v1[grover-noancilla_nativegates_ibm_qiskit_opt0_4.qasm-proportional-True-gpmc-python]": {
-      "cost_us": 39592835,
+      "cost_us": 39165872,
+      "observed_cost_us": [
+        29745464,
+        39165872,
+        31533758
+      ],
       "baseline_shard": 3,
-      "candidate_shard": 3
+      "candidate_shard": 2
     },
     "test/test_MQT.py::test_all_benchmarks_solver_inclusive_v1[grover-noancilla_nativegates_ibm_qiskit_opt0_4.qasm-proportional-True-gpmc-rust]": {
-      "cost_us": 4765710,
-      "baseline_shard": 2,
-      "candidate_shard": 4
-    },
-    "test/test_MQT.py::test_all_benchmarks_solver_inclusive_v1[qaoa_nativegates_ibm_qiskit_opt0_7.qasm-proportional-False-ganak-python]": {
-      "cost_us": 144529354,
-      "baseline_shard": 2,
+      "cost_us": 3747713,
+      "observed_cost_us": [
+        3747713,
+        3739338,
+        4802780
+      ],
+      "baseline_shard": 4,
       "candidate_shard": 3
     },
-    "test/test_MQT.py::test_all_benchmarks_solver_inclusive_v1[qaoa_nativegates_ibm_qiskit_opt0_7.qasm-proportional-False-ganak-rust]": {
-      "cost_us": 25059804,
-      "baseline_shard": 1,
-      "candidate_shard": 4
-    },
-    "test/test_MQT.py::test_all_benchmarks_solver_inclusive_v1[qaoa_nativegates_ibm_qiskit_opt0_7.qasm-proportional-False-gpmc-python]": {
-      "cost_us": 62121558,
-      "baseline_shard": 4,
-      "candidate_shard": 2
-    },
-    "test/test_MQT.py::test_all_benchmarks_solver_inclusive_v1[qaoa_nativegates_ibm_qiskit_opt0_7.qasm-proportional-False-gpmc-rust]": {
-      "cost_us": 7365092,
-      "baseline_shard": 3,
-      "candidate_shard": 2
-    },
-    "test/test_MQT.py::test_all_benchmarks_solver_inclusive_v1[qft_nativegates_ibm_qiskit_opt0_16.qasm-proportional-True-ganak-python]": {
-      "cost_us": 263454271,
+    "test/test_MQT.py::test_all_benchmarks_solver_inclusive_v1[qaoa_nativegates_ibm_qiskit_opt0_7.qasm-proportional-False-ganak-python]": {
+      "cost_us": 138398812,
+      "observed_cost_us": [
+        104686482,
+        138398812,
+        107869632
+      ],
       "baseline_shard": 3,
       "candidate_shard": 0
     },
-    "test/test_MQT.py::test_all_benchmarks_solver_inclusive_v1[qft_nativegates_ibm_qiskit_opt0_16.qasm-proportional-True-ganak-rust]": {
-      "cost_us": 91900550,
-      "baseline_shard": 0,
+    "test/test_MQT.py::test_all_benchmarks_solver_inclusive_v1[qaoa_nativegates_ibm_qiskit_opt0_7.qasm-proportional-False-ganak-rust]": {
+      "cost_us": 28460097,
+      "observed_cost_us": [
+        27421591,
+        28460097,
+        36301047
+      ],
+      "baseline_shard": 4,
+      "candidate_shard": 3
+    },
+    "test/test_MQT.py::test_all_benchmarks_solver_inclusive_v1[qaoa_nativegates_ibm_qiskit_opt0_7.qasm-proportional-False-gpmc-python]": {
+      "cost_us": 107418175,
+      "observed_cost_us": [
+        94780964,
+        107418175,
+        116747020
+      ],
+      "baseline_shard": 2,
       "candidate_shard": 4
     },
-    "test/test_MQT.py::test_all_benchmarks_solver_inclusive_v1[qft_nativegates_ibm_qiskit_opt0_16.qasm-proportional-True-gpmc-python]": {
-      "cost_us": 364635761,
+    "test/test_MQT.py::test_all_benchmarks_solver_inclusive_v1[qaoa_nativegates_ibm_qiskit_opt0_7.qasm-proportional-False-gpmc-rust]": {
+      "cost_us": 7045341,
+      "observed_cost_us": [
+        5349451,
+        7045341,
+        7249377
+      ],
+      "baseline_shard": 2,
+      "candidate_shard": 4
+    },
+    "test/test_MQT.py::test_all_benchmarks_solver_inclusive_v1[qft_nativegates_ibm_qiskit_opt0_16.qasm-proportional-True-ganak-python]": {
+      "cost_us": 238243046,
+      "observed_cost_us": [
+        120237752,
+        238243046,
+        178862529
+      ],
       "baseline_shard": 0,
+      "candidate_shard": 2
+    },
+    "test/test_MQT.py::test_all_benchmarks_solver_inclusive_v1[qft_nativegates_ibm_qiskit_opt0_16.qasm-proportional-True-ganak-rust]": {
+      "cost_us": 69838449,
+      "observed_cost_us": [
+        69838449,
+        67708342,
+        92589926
+      ],
+      "baseline_shard": 4,
+      "candidate_shard": 3
+    },
+    "test/test_MQT.py::test_all_benchmarks_solver_inclusive_v1[qft_nativegates_ibm_qiskit_opt0_16.qasm-proportional-True-gpmc-python]": {
+      "cost_us": 344553655,
+      "observed_cost_us": [
+        344553655,
+        174779399,
+        254384214
+      ],
+      "baseline_shard": 1,
       "candidate_shard": 1
     },
     "test/test_MQT.py::test_all_benchmarks_solver_inclusive_v1[qft_nativegates_ibm_qiskit_opt0_16.qasm-proportional-True-gpmc-rust]": {
-      "cost_us": 151337387,
+      "cost_us": 149888215,
+      "observed_cost_us": [
+        114714687,
+        149888215,
+        152590948
+      ],
       "baseline_shard": 2,
-      "candidate_shard": 2
-    },
-    "test/test_MQT.py::test_all_benchmarks_solver_inclusive_v1[vqe_nativegates_ibm_qiskit_opt0_4.qasm-proportional-False-ganak-python]": {
-      "cost_us": 40395052,
-      "baseline_shard": 1,
       "candidate_shard": 4
     },
+    "test/test_MQT.py::test_all_benchmarks_solver_inclusive_v1[vqe_nativegates_ibm_qiskit_opt0_4.qasm-proportional-False-ganak-python]": {
+      "cost_us": 43412824,
+      "observed_cost_us": [
+        43412824,
+        39448172,
+        55459610
+      ],
+      "baseline_shard": 4,
+      "candidate_shard": 3
+    },
     "test/test_MQT.py::test_all_benchmarks_solver_inclusive_v1[vqe_nativegates_ibm_qiskit_opt0_4.qasm-proportional-False-ganak-rust]": {
-      "cost_us": 18118496,
-      "baseline_shard": 3,
-      "candidate_shard": 0
+      "cost_us": 17651700,
+      "observed_cost_us": [
+        9729087,
+        17651700,
+        13880019
+      ],
+      "baseline_shard": 0,
+      "candidate_shard": 4
     },
     "test/test_MQT.py::test_all_benchmarks_solver_inclusive_v1[vqe_nativegates_ibm_qiskit_opt0_4.qasm-proportional-False-gpmc-python]": {
-      "cost_us": 35511797,
-      "baseline_shard": 0,
-      "candidate_shard": 2
+      "cost_us": 30399989,
+      "observed_cost_us": [
+        26638499,
+        30399989,
+        33190219
+      ],
+      "baseline_shard": 2,
+      "candidate_shard": 4
     },
     "test/test_MQT.py::test_all_benchmarks_solver_inclusive_v1[vqe_nativegates_ibm_qiskit_opt0_4.qasm-proportional-False-gpmc-rust]": {
-      "cost_us": 3226293,
-      "baseline_shard": 1,
+      "cost_us": 3603979,
+      "observed_cost_us": [
+        3603979,
+        3495298,
+        4575464
+      ],
+      "baseline_shard": 4,
       "candidate_shard": 4
     }
   }

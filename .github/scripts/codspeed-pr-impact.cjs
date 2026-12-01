@@ -9,13 +9,18 @@ const direct = new Set([
   'test/test_Feynman.py', 'test/test_MQT.py', 'test/conftest.py',
   'test/test_codspeed_qasm261_simulation_additive.py',
   '.github/workflows/codspeed.yml',
+  '.github/actions/prepare-codspeed/action.yml',
+  '.github/actions/run-codspeed/action.yml',
+  'scripts/codspeed-runner-pin.json',
   '.github/scripts/codspeed-pr-impact.cjs',
+  '.github/scripts/codspeed-attempt-evidence.cjs',
   '.github/scripts/codspeed-metadata-only.cjs',
   '.github/scripts/ci-impact-reuse.cjs',
 ]);
 function isPerformanceBearingPath(path) {
   if (typeof path !== 'string' || !path) return false;
   if (direct.has(path)) return true;
+  if (/^\.github\/scripts\/fixtures\/codspeed-attempt-\d+\.json$/.test(path)) return true;
   if (path.startsWith('rust/') && path.endsWith('.md')) return false;
   if (/^(?:src|rust|benchmarks)\//.test(path)) return true;
   if (/^test\/(?:_?benchmark_.*|test_benchmark_.*)\.py$/.test(path)) return true;

@@ -245,18 +245,23 @@ def test_ci_shard_plan_deterministic_preserves_44_identities():
         plan_shards(shards, expected=expected - {"case-00"})
 
 
-def test_pinned_cost_partition_is_full_and_matches_reviewed_assignment():
-    from benchmarks.codspeed.ci_shard_plan import load_assignment, select_shard
-    selected = load_assignment()
-    assert len(selected) == 44
-    assert set(selected.values()) == set(range(5))
-    subsets = [select_shard(list(selected), i) for i in range(5)]
-    assert set.union(*subsets) == set(selected)
-    assert sum(map(len, subsets)) == 44
-    assert len(subsets[1]) == 1
+def test_adaptive_partition_accepts_new_and_retired_cases():
+    from benchmarks.codspeed.ci_shard_plan import adaptive_plan, seed_costs, select_shard
+    names = sorted(seed_costs())
+    assert len(names) == 44
+    original = adaptive_plan(names, [])
+    changed = names[1:] + ["new-experiment-a", "new-experiment-b"]
+    plan = adaptive_plan(changed, [])
+    assert plan == adaptive_plan(list(reversed(changed)), [])
+    assert names[0] not in plan["assignment"]
+    assert plan["origins"]["new-experiment-a"] == "cold"
+    subsets = [select_shard(changed, i, plan=plan) for i in range(5)]
+    assert set.union(*subsets) == set(changed)
+    assert sum(map(len, subsets)) == len(changed)
+    assert set(original["assignment"]) == set(names)
     with pytest.raises(ValueError):
-        select_shard(list(selected)[:-1], 0)
+        select_shard(changed[:-1], 0, plan=plan)
     with pytest.raises(ValueError):
-        select_shard(list(selected) + [next(iter(selected))], 0)
+        adaptive_plan(changed + [changed[0]], [])
     with pytest.raises(ValueError):
-        select_shard(list(selected), 5)
+        select_shard(changed, 5, plan=plan)

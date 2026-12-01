@@ -13,6 +13,9 @@ for (const path of [
   'test/_benchmark_RR.py', 'test/test_benchmark_solvers.py',
   'scripts/check_codspeed_shards.py', 'scripts/paper_corpus_audit.py', 'scripts/install_linux_deps.sh',
   '.github/workflows/codspeed.yml',
+  '.github/actions/prepare-codspeed/action.yml',
+  '.github/actions/run-codspeed/action.yml',
+  'scripts/codspeed-runner-pin.json',
   '.github/scripts/codspeed-pr-impact.cjs',
   '.github/scripts/codspeed-metadata-only.cjs',
   '.github/scripts/ci-impact-reuse.cjs'
@@ -84,7 +87,9 @@ assert.match(workflow, /assessPushSourceImpact/, 'push must use source-specific 
 assert.match(workflow, /context\.eventName === 'push'/, 'push event gate must remain');
 assert.match(workflow, /context\.eventName !== 'pull_request'/, 'manual dispatch must remain');
 assert.match(workflow, /id: source_scope/);
-assert.match(workflow, /if: \$\{\{ steps\.source_scope\.outputs\.run_source == 'true' \}\}/);
+assert.match(workflow, /if: \$\{\{ steps\.source_scope\.outputs\.run_source == 'true' && steps\.source_scope\.outputs\.run_fairness != 'true' \}\}/);
+assert.match(workflow, /fairnessPaths\.has\(f\.filename\) \|\| fairnessPaths\.has\(f\.previous_filename\)/);
+assert.match(workflow, /outputs\.run_fairness == 'true' \|\| steps\.resolve\.outputs\.run_heavy == 'true'/);
 process.stdout.write('codspeed-pr-impact: source relevance / ready / manual pilot contracts passed\n');
 
 // The release-only classification must survive future workspace version bumps.
@@ -258,3 +263,46 @@ async function pushContracts() {
   process.stdout.write('codspeed-push-impact: strict positive/negative contracts passed\n');
 }
 pushContracts().catch(err => {console.error(err);process.exitCode = 1;});
+
+// Every measurement must use the same preflighted official CLI; preserve the
+// selected instrument and actual run-id, not an independently timed surrogate.
+assert.equal((workflow.match(/uses: \.\/\.github\/actions\/prepare-codspeed/g)||[]).length,12);
+assert.equal((workflow.match(/uses: \.\/\.github\/actions\/run-codspeed/g)||[]).length,13);
+assert.doesNotMatch(workflow,/uses: CodSpeedHQ\/action|CURL_HOME/);
+assert.match(workflow,/Acquire official pinned CodSpeed CLI once/);
+assert.match(workflow,/simulation-track-subprocess: 'true'/);
+
+// Transport artifacts are not measurement evidence. Same-run retries retain
+// immutable attempt names and may restore earlier pinned bytes; every consumer
+// must still perform the existing digest check before using either archive.
+assert.match(workflow,/name: quprs-ganak-2-8-0-linux-x64-attempt-\$\{\{ github\.run_attempt \}\}/);
+assert.match(workflow,/name: quprs-codspeed-cli-linux-x64-attempt-\$\{\{ github\.run_attempt \}\}/);
+assert.equal((workflow.match(/pattern: quprs-ganak-2-8-0-linux-x64-attempt-\*\s+merge-multiple: true/g)||[]).length,4);
+assert.doesNotMatch(workflow,/name: quprs-ganak-2-8-0-linux-x64\s*\n/);
+const prepareTransport = require('node:fs').readFileSync(
+  require('node:path').resolve(__dirname,'../actions/prepare-codspeed/action.yml'),'utf8');
+assert.match(prepareTransport,/pattern: quprs-codspeed-cli-linux-x64-attempt-\*\s+merge-multiple: true/);
+assert.match(prepareTransport,/bootstrap_codspeed\.py prepare/);
+
+ // A rolling hosted image must be supported by every producer and consumer.
+assert.doesNotMatch(workflow,/runs-on: ubuntu-\d+\.\d+/);
+assert.match(workflow,/Acquire all pinned Simulation packages for consumer architecture/);
+assert.match(workflow,/quprs-codspeed-tools-complete-v3-/);
+assert.match(workflow,/steps\.tool-bundle\.outputs\.changed == 'true'/);
+assert.match(prepareTransport,/quprs-codspeed-tools-optional-v3-/);
+assert.match(prepareTransport,/steps\.prepared-tools\.outputs\.changed == 'true'/);
+
+assert.match(prepareTransport,/bootstrap_codspeed\.py cache-status/);
+assert.match(prepareTransport,/steps\.required-cache\.outputs\.status == 'miss'/);
+assert.ok(prepareTransport.indexOf('Restore complete pinned tool cache') <
+          prepareTransport.indexOf('Restore this-run verified CLI and Simulation instrument archives on miss'));
+
+ // Recurring Simulation owns its partition; no third-party shard plugin or
+ // full development environment is needed for collection and measurement.
+const simulationJob = workflow.split('\n  codspeed:\n')[1].split('\n  pr-solver-inclusive-walltime:')[0];
+assert.match(simulationJob,/pytest==8\.4\.2.*pytest-codspeed==5\.0\.4/);
+assert.doesNotMatch(simulationJob,/pytest-shard|maturin develop[^\n]*-E dev|pip install --upgrade pip/);
+assert.match(simulationJob,/python scripts\/check_codspeed_shards\.py\n/);
+
+assert.match(workflow,/Freeze recent audited scheduling history/);
+assert.match(simulationJob,/QUPRS_CODSPEED_SHARD_HISTORY: \$\{\{ needs\.ganak-prefetch\.outputs\.shard_history \}\}/);

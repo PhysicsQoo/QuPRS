@@ -1,0 +1,68 @@
+{
+  "schema": "quprs-codspeed-runner-pin-v1",
+  "version": "5.8.0",
+  "upstream_action_revision": "b1f28b5eccf7cb5bfe6a2a89cb3053eb67f1150c",
+  "release_id": 453353582,
+  "repository": "CodSpeedHQ/codspeed",
+  "assets": {
+    "codspeed-runner-installer.sh": {
+      "id": 774006997,
+      "size": 59746,
+      "sha256": "30e6fdab9d113dbd636243848ab15a162ba731c56b4833174bc5c31f9d601c0c"
+    },
+    "codspeed-runner-x86_64-unknown-linux-musl.tar.gz": {
+      "id": 774007012,
+      "size": 13688696,
+      "sha256": "e2c236ce214333b2989dce5912d1ddb923b808bb6cba0bf5cd1fc335aa7ee340"
+    },
+    "codspeed-runner-aarch64-unknown-linux-musl.tar.gz": {
+      "id": 774006996,
+      "size": 12939655,
+      "sha256": "924ee5a0a0c59cee42f70af1d481d410401d29e55b1c34dcca72f1d950ac4034"
+    },
+    "codspeed-runner-aarch64-apple-darwin.tar.gz": {
+      "id": 774007002,
+      "size": 10955166,
+      "sha256": "a1defa558abcd459bb318f82036d6c820d2d73f226c7657924a0631a08497e0a"
+    }
+  },
+  "simulation_instrument": {
+    "schema": "quprs-codspeed-valgrind-pin-v1",
+    "repository": "CodSpeedHQ/valgrind-codspeed",
+    "version": "3.26.0-0codspeed14",
+    "release_id": 444888193,
+    "runtime_version": "valgrind-3.26.0.codspeed14",
+    "assets": {
+      "valgrind_3.26.0-0codspeed14_ubuntu-22.04_amd64.deb": {
+        "id": 745763424,
+        "size": 7290880,
+        "sha256": "5ba403fa40aa6fc901c4bd94dd758fb57d3b838b799b1043b0f903adb5d2917c"
+      },
+      "valgrind_3.26.0-0codspeed14_ubuntu-22.04_arm64.deb": {
+        "id": 745763921,
+        "size": 6459548,
+        "sha256": "13bbea64d30b749c2d46101c217cb71bb0ff5c0e95b1bc9fafbc4678db50e38e"
+      },
+      "valgrind_3.26.0-0codspeed14_ubuntu-24.04_amd64.deb": {
+        "id": 745766263,
+        "size": 7162472,
+        "sha256": "1e9ddd9f6e5b331e2b24754cdf164e8a6c63b5b61de4e8e169f204527391ee19"
+      },
+      "valgrind_3.26.0-0codspeed14_ubuntu-24.04_arm64.deb": {
+        "id": 745762932,
+        "size": 6370508,
+        "sha256": "d17958652ede7cc8d46da883c058cdd414805ee5b67b1d0da13fb1857a4da24c"
+      },
+      "valgrind_3.26.0-0codspeed14_ubuntu-26.04_amd64.deb": {
+        "id": 745762026,
+        "size": 7188636,
+        "sha256": "956b0d0d9cac8e02fb32eb72aebe3c31946dde68e6f4cd89c004cb05734035ac"
+      },
+      "valgrind_3.26.0-0codspeed14_ubuntu-26.04_arm64.deb": {
+        "id": 745761481,
+        "size": 6428122,
+        "sha256": "a8a7b3fc9fabb3971c34fa2802c2d5738a298e87ea2d9f866a2bc7edfb4008ee"
+      }
+    }
+  }
+}

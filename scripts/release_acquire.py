@@ -19,7 +19,8 @@ def positive(value):
 def validate_policy(p):
     require(set(p) == {"repository", "repository_id", "run_id", "run_attempt", "workflow_id",
                        "workflow_path", "event", "head_sha", "required_jobs", "artifacts"}, "policy fields")
-    require(re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", p["repository"]), "repository")
+    require(re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", p["repository"])
+            and all(n not in (".", "..") for n in p["repository"].split("/")), "repository")
     require(all(positive(p[k]) for k in ("repository_id", "run_id", "run_attempt", "workflow_id")), "IDs")
     require(re.fullmatch(r"[0-9a-f]{40}", p["head_sha"]), "head SHA")
     require(p["workflow_path"].startswith(".github/workflows/") and p["event"], "workflow policy")
@@ -76,7 +77,7 @@ def upload_receipt(log, artifact):
         m = re.search(r"SHA256 digest of uploaded artifact zip is ([0-9a-f]{64})\s*$", line)
         if m:
             pending = m[1]
-        m = re.search(r"Artifact (.+)\.zip successfully finalized\. Artifact ID is ([0-9]+)\s*$", line)
+        m = re.search(r"Artifact (.+)\.zip successfully finalized\. Artifact ID(?: is)? ([0-9]+)\s*$", line)
         if m:
             if int(m[2]) == artifact["id"] or m[1] == artifact["name"]:
                 matches.append((m[1], int(m[2]), pending))

@@ -106,6 +106,7 @@ class AcquisitionTests(unittest.TestCase):
     def test_upload_transaction(self):
         api = FakeAPI(); a = api.policy["artifacts"][0]
         upload_receipt(api.log, a)
+        upload_receipt(api.log.replace(b"Artifact ID is ", b"Artifact ID "), a)
         for log in (api.log.replace(b"19", b"20"), api.log.replace(api.h.encode(), b"0"*64),
                     api.log + api.log, api.log.splitlines()[1],
                     api.log.splitlines()[0] + b"\nArtifact other.zip successfully finalized. Artifact ID is 20\n" + api.log.splitlines()[1]):
@@ -119,6 +120,12 @@ class AcquisitionTests(unittest.TestCase):
         self.assertEqual(len(attempt_jobs(API(), "run")), 101)
         api = FakeAPI(); api.jobs = [dict(id=1), dict(id=1)]
         with self.assertRaises(ValueError): attempt_jobs(api, "run")
+
+    def test_invalid_repository(self):
+        for name in ("../repo", "owner/..", "owner/repo/other"):
+            api = FakeAPI(); api.policy["repository"] = name
+            self.run_collect(api, True)
+            self.assertEqual(api.calls, [])
 
     def test_duplicate_policy(self):
         api = FakeAPI(); api.policy["artifacts"].append(api.policy["artifacts"][0])

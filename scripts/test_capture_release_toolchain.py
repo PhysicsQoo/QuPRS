@@ -1,9 +1,11 @@
 import json
+import os
+import sys
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
-from capture_release_toolchain import bind, canonical, sha, write, verify_browser_capture
+from capture_release_toolchain import bind, canonical, sha, write, verify_browser_capture, command
 
 
 class CaptureTests(unittest.TestCase):
@@ -63,6 +65,12 @@ class CaptureTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'binary mismatch'): check()
         row['binary_sha256']=bins;del row['tools']['wasm-bindgen']
         with self.assertRaisesRegex(ValueError,'tool inventory'): check()
+
+    def test_probe_stderr_does_not_corrupt_sysroot_and_no_stale_jobserver(self):
+        program = "import os,sys; assert not any(k in os.environ for k in ('CARGO_MAKEFLAGS','MAKEFLAGS','MFLAGS')); print('jobserver warning',file=sys.stderr); print('/actual/sysroot')"
+        with patch.dict(os.environ, {'CARGO_MAKEFLAGS':'-j --jobserver-fds=3,5','MAKEFLAGS':'-j','MFLAGS':'-j'}):
+            self.assertEqual(command(sys.executable,'-c',program),'/actual/sysroot')
+            self.assertIn('CARGO_MAKEFLAGS',os.environ)
 
     def test_exclusive_write(self):
         path = self.root/'capture.json'; write(path, self.row)

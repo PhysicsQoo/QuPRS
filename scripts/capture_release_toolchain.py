@@ -36,7 +36,12 @@ def file_sha(path):
 
 
 def command(*args):
-    return subprocess.check_output(args, text=True, stderr=subprocess.STDOUT, timeout=30).strip()
+    # Python closes the inherited jobserver descriptors. These read-only probes
+    # must not advertise the now-unusable parent Cargo jobserver to child tools.
+    env = {k: v for k, v in os.environ.items() if k not in ('CARGO_MAKEFLAGS', 'MAKEFLAGS', 'MFLAGS')}
+    # In particular, rustc --print sysroot returns a machine-readable path on
+    # stdout. Preserve diagnostics on stderr rather than concatenating them.
+    return subprocess.check_output(args, text=True, env=env, timeout=30).strip()
 
 
 def tool(name, *args, suite_version=False):

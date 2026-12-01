@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
-from capture_release_toolchain import bind, canonical, sha, write
+from capture_release_toolchain import bind, canonical, sha, write, verify_browser_capture
 
 
 class CaptureTests(unittest.TestCase):
@@ -51,6 +51,18 @@ class CaptureTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'target mismatch'): check('wheel-macos-15')
             del self.row['tools']['CMAKE_CXX_COMPILER']
             with self.assertRaisesRegex(ValueError,'CMake tool inventory'): check('wheel-ubuntu-latest')
+
+    def test_browser_capture_matches_wasm(self):
+        bins={'pkg/quprs_web_bg.wasm':sha(b'wasm')}
+        row=dict(schema=1,status='BROWSER_PRODUCER_CAPTURED_ONLY',component='browser-core',**self.ctx,
+                 binary_sha256=bins,tools={n:dict(version='v1',executable_sha256=sha(n.encode())) for n in ('rustc','cargo','wasm-bindgen')},
+                 input_sha256={'rust/Cargo.lock':sha(b'lock')})
+        def check(): return verify_browser_capture(row,'browser-core',self.ctx['revision'],self.ctx['tree'],bins)
+        check()
+        row['binary_sha256']={'pkg/quprs_web_bg.wasm':'0'*64}
+        with self.assertRaisesRegex(ValueError,'binary mismatch'): check()
+        row['binary_sha256']=bins;del row['tools']['wasm-bindgen']
+        with self.assertRaisesRegex(ValueError,'tool inventory'): check()
 
     def test_exclusive_write(self):
         path = self.root/'capture.json'; write(path, self.row)

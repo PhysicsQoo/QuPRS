@@ -129,10 +129,48 @@ def bind(raw, root, kind, component, folder):
                 tools={**{n: sha(canonical(v)) for n, v in tools.items()}, 'producer-environment': sha(raw)})
 
 
+
+def browser_snapshot(root, component):
+    """Bind existing Browser producers, without rebuilding cached libraries."""
+    if component == 'browser-core':
+        tools = {name: tool(name, *args) for name, args in [('rustc', ('-vV',)), ('cargo', ('--version',)), ('wasm-bindgen', ('--version',))]}
+        sysroot = Path(command('rustc', '--print', 'sysroot'))
+        tools['rustc']['sysroot_executable_sha256'] = file_sha(sysroot / 'bin' / 'rustc')
+        tools['cargo']['sysroot_executable_sha256'] = file_sha(sysroot / 'bin' / 'cargo')
+        outputs = ['pkg/quprs_web_bg.wasm']
+        inputs = {'rust/Cargo.lock': file_sha(root / 'rust/Cargo.lock')}
+    elif component == 'browser-counter':
+        tools = {n: tool(n, '--version') for n in ('emcc', 'em++', 'cmake', 'cc', 'c++')}
+        llvm = Path(command('em-config', 'LLVM_ROOT'))
+        for n in ('clang', 'wasm-ld'):
+            tools[n] = tool(str(llvm / n), '--version')
+        outputs = ['engines/gpmc.wasm', 'engines/phase.wasm']
+        # These are exact inputs, not a claim that a cache hit was compiled by
+        # the current Emscripten invocation.
+        inputs = {n: file_sha(root / '.browser-prefix/lib' / n) for n in ('libgmp.a', 'libgmpxx.a', 'libmpfr.a')}
+    else:
+        raise ValueError('browser component')
+    return dict(schema=1, status='BROWSER_PRODUCER_CAPTURED_ONLY', component=component,
+                **identity(root), binary_sha256={n: file_sha(root / 'web' / n) for n in outputs},
+                tools=tools, input_sha256=inputs)
+
+
+def verify_browser_capture(row, component, revision, tree, binaries):
+    require(set(row) == {'schema','status','component','revision','tree','binary_sha256','tools','input_sha256'}
+            and type(row['schema']) is int and row['schema'] == 1 and row['status'] == 'BROWSER_PRODUCER_CAPTURED_ONLY'
+            and (row['component'], row['revision'], row['tree']) == (component, revision, tree), 'browser capture identity')
+    require(row['binary_sha256'] == binaries and binaries and all(re.fullmatch(r'[a-f0-9]{64}', v) for v in binaries.values()), 'browser capture binary mismatch')
+    required = {'rustc','cargo','wasm-bindgen'} if component == 'browser-core' else {'emcc','em++','cmake','cc','c++','clang','wasm-ld'}
+    expected_inputs = {'rust/Cargo.lock'} if component == 'browser-core' else {'libgmp.a','libgmpxx.a','libmpfr.a'}
+    require(component in ('browser-core','browser-counter') and set(row['tools']) == required
+            and all(v.get('version') and re.fullmatch(r'[a-f0-9]{64}', v.get('executable_sha256','')) for v in row['tools'].values()), 'browser capture tool inventory')
+    require(set(row['input_sha256']) == expected_inputs and all(re.fullmatch(r'[a-f0-9]{64}', v) for v in row['input_sha256'].values()), 'browser capture input inventory')
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('command', choices=('snapshot', 'bind'))
-    p.add_argument('--kind', choices=('wheel', 'sdist'), required=True)
+    p.add_argument('command', choices=('snapshot', 'bind', 'browser'))
+    p.add_argument('--kind', choices=('wheel', 'sdist'))
     p.add_argument('--root', type=Path, default=Path(__file__).resolve().parents[1])
     p.add_argument('--output', type=Path, required=True)
     p.add_argument('--cmake-cache', type=Path)
@@ -140,7 +178,9 @@ def main():
     p.add_argument('--component')
     p.add_argument('--folder', type=Path)
     a = p.parse_args()
-    if a.command == 'snapshot':
+    if a.command == 'browser':
+        write(a.output, browser_snapshot(a.root, a.component))
+    elif a.command == 'snapshot':
         write(a.output, snapshot(a.root, a.kind, a.cmake_cache))
     else:
         write(a.output, bind(a.snapshot.read_bytes(), a.root, a.kind, a.component, a.folder))

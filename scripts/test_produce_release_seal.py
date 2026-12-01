@@ -11,7 +11,7 @@ class ProducerTests(unittest.TestCase):
         def refs(names):return {n:['ready',i+1,n] for i,n in enumerate(sorted(names))}
         assets=refs(names)
         closure=dict(binary=assets,source=refs({'sdist','native-source','registry-notices','corresponding-source','relink-witness'}),recipe=refs(RECIPE),
-                     toolchain=refs({f'wheel-{os}' for os in PLATFORMS}|{f'source-{os}-{py}' for os in PLATFORMS for py in PYTHONS}|{'sdist','crate','browser','gpmc','ganak'}),
+                     toolchain=refs({f'wheel-{os}' for os in PLATFORMS}|{f'source-{os}-{py}' for os in PLATFORMS for py in PYTHONS}|{f'wheel-{os}-environment' for os in PLATFORMS}|{'sdist','sdist-environment','crate','browser-core','browser-counter','browser-rawmocs','gpmc','ganak'}),
                      policy=refs({'reviewed-policy','release-request','final-delivery','license-review','source-review','relink-review'}|{f'junit-{os}-{py}' for os in PLATFORMS for py in PYTHONS}|{f'wheel-smoke-{os}-{py}' for os in PLATFORMS for py in PYTHONS}|{f'sdist-smoke-{os}' for os in ('ubuntu-latest','macos-15')}))
         self.p=dict(repository='PhysicsQoo/QuPRS',head_sha=self.head,tree_sha=self.tree,historical=None,acquisitions={'ready':h},components={'release':dict(closure=closure,checks=sorted(CHECKS),fresh_witness=['ready',1,'witness.json'])},assets=assets)
         self.request=dict(schema=1,version='0.18.2',policy=self.p,acquisition_policies={'ready':dict(repository='PhysicsQoo/QuPRS',head_sha=self.head)},ready_request=dict(revision=self.head,head_sha=self.head,tree=self.tree,acquisition_sha256=h),delivery=dict(version='0.18.2',distribution_authorized=False,publication_authorized=False))

@@ -23,7 +23,8 @@ RECIPE = {'.github/workflows/release-ready-main.yml', '.github/workflows/release
           '.github/workflows/platform-wheel-ci.yml', '.github/workflows/pytest.yml',
           'pyproject.toml', 'uv.lock', 'rust/Cargo.lock', 'rust/Cargo.toml',
           'rust/quprs/build.rs', 'scripts/capture_release_toolchain.py', 'scripts/fetch_gpmc_wheel_source.sh',
-          'scripts/install_gpmc_release.py', 'src/QuPRS/utils/gpmc-release.txt', 'src/QuPRS/utils/ganak-release.txt'}
+          'scripts/install_gpmc_release.py', 'src/QuPRS/utils/gpmc-release.txt', 'src/QuPRS/utils/ganak-release.txt',
+          '.github/workflows/browser-workbench.yml', 'scripts/web/build-counter.sh', 'scripts/web/rawmocs-release.json'}
 
 
 def validate_review(request, pin):
@@ -49,7 +50,7 @@ def validate_review(request, pin):
     require(closure['binary'] == p['assets'], 'complete final binary inventory')
     require({'sdist', 'native-source', 'registry-notices', 'corresponding-source', 'relink-witness'} <= set(closure['source']), 'source closure incomplete')
     require(RECIPE <= set(closure['recipe']), 'recipe closure incomplete')
-    toolchain = {f'wheel-{os}' for os in PLATFORMS} | {f'source-{os}-{py}' for os in PLATFORMS for py in PYTHONS} | {'sdist', 'crate', 'browser', 'gpmc', 'ganak'}
+    toolchain = {f'wheel-{os}' for os in PLATFORMS} | {f'source-{os}-{py}' for os in PLATFORMS for py in PYTHONS} | {'sdist', 'crate', 'browser-core', 'browser-counter', 'browser-rawmocs', 'gpmc', 'ganak'}
     toolchain |= {f'wheel-{os}-environment' for os in PLATFORMS} | {'sdist-environment'}
     require(toolchain <= set(closure['toolchain']), 'toolchain closure incomplete')
     checks = {'reviewed-policy', 'release-request', 'final-delivery', 'license-review', 'source-review', 'relink-review'}
@@ -57,7 +58,7 @@ def validate_review(request, pin):
     checks |= {f'wheel-smoke-{os}-{py}' for os in PLATFORMS for py in PYTHONS}
     checks |= {f'sdist-smoke-{os}' for os in ('ubuntu-latest', 'macos-15')}
     require(checks <= set(closure['policy']), 'policy/evidence closure incomplete')
-    capture_names = {f'wheel-{os}' for os in PLATFORMS} | {'sdist', 'browser', 'gpmc', 'ganak'}
+    capture_names = {f'wheel-{os}' for os in PLATFORMS} | {'sdist', 'browser-core', 'browser-counter', 'browser-rawmocs', 'gpmc', 'ganak'}
     require(len({tuple(closure['toolchain'][n]) for n in capture_names}) == len(capture_names), 'duplicate toolchain capture')
     return p
 
@@ -166,11 +167,35 @@ def produce(request, pin, folder, output):
         collect_inputs(a, r, stage, root, archive_reader=local_archive)
         successful_run(a['delivery']['run_id'])
         with local_archive(a['delivery'], root, 'final-delivery') as z:
-            stage_delivery(a, r, z, stage)
+            delivery_receipt = stage_delivery(a, r, z, stage)
         verify_staged_assets(result, request['version'], stage, list(r['wheels']))
         expected_captures = {f'wheel-{os}': {row['wheel']:row['sha256']} for os,row in native['wheels'].items()}
         expected_captures['sdist'] = {r['sdist']['name']:r['sdist']['sha256']}
-        expected_captures['browser'] = {f"quprs-v{a['version']}-browser-delivery-candidate.zip":a['delivery']['browser_sha256']}
+        # Bind actual browser producer records to the final site's WASM, not
+        # a post-hoc compiler claim about the assembled delivery ZIP.
+        from capture_release_toolchain import verify_browser_capture
+        wasm = delivery_receipt['browser']['wasm']
+        def wasm_sha(suffix):
+            rows = [h for n,h in wasm.items() if n == suffix or n.endswith('/'+suffix)]
+            require(len(rows) == 1, 'browser WASM inventory: '+suffix)
+            return rows[0]
+        def capture_member(name):
+            label, aid, member = closure['toolchain'][name]
+            with open_zip(acquired[label]/f'{aid}.zip') as z:
+                require(z.getinfo(member).file_size <= 1024*1024, 'toolchain record size')
+                raw = z.read(member)
+            require(sha(raw) == result['components']['release']['identity']['toolchain'][name], 'toolchain capture changed')
+            return raw
+        for component, names in [('browser-core', ['pkg/quprs_web_bg.wasm']),
+                                 ('browser-counter', ['engines/gpmc.wasm','engines/phase.wasm'])]:
+            verify_browser_capture(load(capture_member(component)), component, r['dev_revision'], tree,
+                                   {n:wasm_sha(n) for n in names})
+        raw_pin = load(Path('scripts/web/rawmocs-release.json').read_bytes())
+        provenance = capture_member('browser-rawmocs')
+        require(sha(provenance) == raw_pin['assets']['wasm-provenance.json']['sha256'], 'upstream browser provenance pin')
+        upstream = load(provenance)
+        require(upstream['version'] == raw_pin['version'] and upstream['revision'] == raw_pin['revision']
+                and upstream['distribution_sha256']['rawmocs.wasm'] == wasm_sha('rawmocs.wasm'), 'upstream browser WASM identity')
         for solver in ('gpmc','ganak'):
             binaries = {f'{os}/{n}': h for os,row in native['wheels'].items() for n,h in row['native'].items() if Path(n).name == solver}
             require(len(binaries) == len(PLATFORMS), 'solver binary inventory: ' + solver)

@@ -392,19 +392,19 @@ jobs:
           # PR caches cannot populate the protected dev baseline.
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && matrix.shard_id == 0 }}
 
-      - name: Install dependencies
+      - name: Install only runtime and Simulation dependencies
         run: |
-          python -m pip install --upgrade pip
-          pip install maturin
-          export VIRTUAL_ENV=$(dirname $(dirname $(which python)))
-          maturin develop --locked --release -E dev
-          pip install pytest-shard
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check 'maturin>=1.5,<2.0' 'pytest==8.4.2' 'pytest-codspeed==5.0.4'
+          export VIRTUAL_ENV="$(dirname "$(dirname "$(command -v python)")")"
+          maturin develop --locked --release
+          python -m pip check
 
       - name: Verify all five benchmark shards and paper input integrity (shard 0)
         if: matrix.shard_id == 0
         run: |
           python -m pytest -q test/test_codspeed_suite_compatibility.py test/test_codspeed_cross_instrument.py
-          python scripts/check_codspeed_shards.py --cost-aware
+          python scripts/check_codspeed_shards.py
           python scripts/paper_corpus_audit.py --json "$RUNNER_TEMP/paper_corpus_sha256.json"
 
       - name: HEAD-only semantic handoff of all ten paired WallTime cases

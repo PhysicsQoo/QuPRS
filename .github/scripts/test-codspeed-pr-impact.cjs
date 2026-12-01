@@ -296,3 +296,10 @@ assert.match(prepareTransport,/bootstrap_codspeed\.py cache-status/);
 assert.match(prepareTransport,/steps\.required-cache\.outputs\.status == 'miss'/);
 assert.ok(prepareTransport.indexOf('Restore complete pinned tool cache') <
           prepareTransport.indexOf('Restore this-run verified CLI and Simulation instrument archives on miss'));
+
+ // Recurring Simulation owns its partition; no third-party shard plugin or
+ // full development environment is needed for collection and measurement.
+const simulationJob = workflow.split('\n  codspeed:\n')[1].split('\n  pr-solver-inclusive-walltime:')[0];
+assert.match(simulationJob,/pytest==8\.4\.2.*pytest-codspeed==5\.0\.4/);
+assert.doesNotMatch(simulationJob,/pytest-shard|maturin develop[^\n]*-E dev|pip install --upgrade pip/);
+assert.match(simulationJob,/python scripts\/check_codspeed_shards\.py\n/);

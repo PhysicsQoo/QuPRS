@@ -5,7 +5,7 @@ import zipfile
 from pathlib import Path
 
 from release_evidence import DIMENSIONS, canonical, identity, sha
-from release_seal import seal, verify_staged_delivery
+from release_seal import seal, verify_staged_delivery, verify_publisher_partition
 
 
 class Fixture:
@@ -210,6 +210,30 @@ class DeliverySealTests(unittest.TestCase):
     def test_wrong_version(self):
         self.version='0.18.3'
         with self.assertRaisesRegex(ValueError,'sealed delivery inventory'): self.check()
+
+
+    def check_handoff(self, partition='python'):
+        return verify_publisher_partition(self.receipt,self.pin,'PhysicsQoo/QuPRS',self.version,self.out/partition,partition)
+    def test_handoff_python(self):
+        self.assertEqual(self.check_handoff(),5)
+    def test_handoff_native(self):
+        self.assertEqual(self.check_handoff('native'),1)
+    def test_handoff_source(self):
+        for n in ('admission-seal.json','source-guide-url.txt','source-delivery-url.txt'):
+            (self.out/'source'/n).write_text('auxiliary')
+        self.assertEqual(self.check_handoff('source'),3)
+    def test_handoff_tamper(self):
+        p=self.out/'python'/self.wheels[0];p.write_bytes(b'x'*p.stat().st_size)
+        with self.assertRaisesRegex(ValueError,'publisher asset digest'):self.check_handoff()
+    def test_handoff_extra(self):
+        (self.out/'python'/'extra.whl').write_text('extra')
+        with self.assertRaisesRegex(ValueError,'partition inventory'):self.check_handoff()
+    def test_handoff_pin(self):
+        self.pin['policy_sha256']='0'*64
+        with self.assertRaisesRegex(ValueError,'seal digest or policy'):self.check_handoff()
+    def test_handoff_missing(self):
+        (self.out/'native'/'SHA256SUMS').unlink()
+        with self.assertRaisesRegex(ValueError,'partition inventory'):self.check_handoff('native')
 
 if __name__ == "__main__":
     unittest.main()

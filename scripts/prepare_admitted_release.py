@@ -145,7 +145,7 @@ def check_source_scope(a,r,head):
         require(hex_digest(h) and Path(p).is_file() and sha(Path(p).read_bytes())==h,"publisher file digest "+p)
 
 
-def read_request(a,root):
+def read_request(a,root,return_raw=False):
     successful_run(a["request"]["run_id"])
     with archive(a["request"],root,"request") as z:
         data=read(z,f"v{a['version']}-release-request-candidate.json")
@@ -153,7 +153,7 @@ def read_request(a,root):
         r=json.loads(data)
     require(r["status"]=="RELEASE_REQUEST_CANDIDATE_ONLY" and r["version"]==a["version"]
             and r["distribution_authorized"] is False and r["publication_authorized"] is False,"request status")
-    return r
+    return (r, data) if return_raw else r
 
 
 def collect_inputs(a,r,out,root):
@@ -210,9 +210,10 @@ def collect_inputs(a,r,out,root):
 
 
 def prepare(a,out,root):
-    r=read_request(a,root)
+    r,raw=read_request(a,root,return_raw=True)
     check_tree(a,r)
     collect_inputs(a,r,out,root)
+    (out/"source"/"release-request.json").write_bytes(raw)
     from release_delivery import stage_delivery
     successful_run(a["delivery"]["run_id"])
     with archive(a["delivery"],root,"final-delivery") as z:
@@ -237,11 +238,48 @@ def prepare(a,out,root):
     print("EXACT_RELEASE_ARTIFACT_ADMISSION_PASS",r["engineering_tree"],flush=True)
 
 
+
+def verify_handoff(a, partition, directory, root):
+    """Recheck approved bytes after transport; no mutation or new approval."""
+    require(os.environ.get("GITHUB_REPOSITORY")==REPO and os.environ.get("GITHUB_REF")==f"refs/tags/v{a['version']}"
+            and run("git","rev-parse","HEAD").decode().strip()==os.environ["GITHUB_SHA"], "publisher tag checkout")
+    if "admission_seal" not in a:
+        # The approval parser rejects missing seals for all new versions.
+        print("LEGACY_RELEASE_HANDOFF", a["version"], flush=True)
+        return
+    from release_evidence import load
+    from release_seal import verify_publisher_partition
+    pin=a["admission_seal"]
+    successful_run(pin["run_id"])
+    with archive(pin,root,"admission-seal") as z:
+        require(z.namelist()==["admission-seal.json"],"seal archive inventory")
+        receipt=load(read(z,"admission-seal.json"))
+    count=verify_publisher_partition(receipt,pin,REPO,a["version"],directory,partition)
+    if partition=="native":
+        name=f"quprs-{a['version']}.crate"
+        require((directory/"SHA256SUMS").read_text()==a["crate"]["sha256"]+"  "+name+"\n"
+                and (directory/"rust-toolchain.txt").read_text()==a["crate"]["rust_toolchain"]+"\n"
+                and receipt["assets"][name]["sha256"]==a["crate"]["sha256"],"native handoff metadata")
+    if partition=="source":
+        from release_evidence import canonical
+        require(sha((directory/"release-request.json").read_bytes())==a["request"]["sha256"]
+                and sha((directory/"final-delivery-candidate.json").read_bytes())==a["delivery"]["sha256"]
+                and sha(canonical(load((directory/"admission-seal.json").read_bytes())))==pin["sha256"]
+                and (directory/"source-guide-url.txt").read_text()==a["source_guide_url"]+"\n"
+                and (directory/"source-delivery-url.txt").read_text()==a["source_delivery_url"]+"\n",
+                "source handoff metadata")
+    print("SEALED_PUBLISHER_HANDOFF_PASS", partition, count, flush=True)
+
+
 def main():
-    require(len(sys.argv)==2,"usage: prepare_admitted_release.py OUTPUT")
     a=approval(REQUEST_PATH)
     with tempfile.TemporaryDirectory() as tmp:
-        prepare(a,Path(sys.argv[1]).resolve(),Path(tmp))
+        if len(sys.argv)==4 and sys.argv[1]=="--verify-handoff":
+            require(sys.argv[2] in ("python","native","source"),"publisher partition")
+            verify_handoff(a,sys.argv[2],Path(sys.argv[3]).absolute(),Path(tmp))
+        else:
+            require(len(sys.argv)==2,"usage: prepare_admitted_release.py OUTPUT | --verify-handoff PARTITION DIRECTORY")
+            prepare(a,Path(sys.argv[1]).resolve(),Path(tmp))
 
 
 if __name__=="__main__":

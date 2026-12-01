@@ -182,3 +182,38 @@ def verify_staged_delivery(receipt, pin, repository, revision, tree, version, ou
                 require(hashlib.file_digest(stream, "sha256").hexdigest() == row["sha256"], "sealed asset digest: " + name)
     return {"status": "SEALED_DELIVERY_VERIFIED_ONLY", "seal_sha256": pin["sha256"], "assets": len(expected),
             "distribution_authorized": False, "publication_authorized": False}
+
+
+def verify_publisher_partition(receipt, pin, repository, version, directory, partition):
+    """Recheck a single publisher's exact downloaded distribution inventory."""
+    require(sha(canonical(receipt)) == pin['sha256'] and receipt['policy_sha256'] == pin['policy_sha256'],
+            'approved seal digest or policy')
+    require(type(receipt['schema']) is int and receipt['schema'] == 1 and receipt['status'] == 'ADMISSION_SEALED'
+            and receipt['repository'] == repository and receipt['distribution_authorized'] is False
+            and receipt['publication_authorized'] is False, 'seal identity')
+    assets = receipt['assets']
+    wheels = {n for n in assets if n.endswith('.whl')}
+    require(len(wheels) == 4 and all(safe(n) and '/' not in n and n.startswith(f'quprs-{version}-') for n in wheels),
+            'sealed wheel inventory')
+    groups = {'python': wheels | {f'quprs-{version}.tar.gz'}, 'native': {f'quprs-{version}.crate'},
+              'source': {f'quprs-v{version}-source-only-candidate.tar.gz', f'quprs-v{version}-source-delivery.zip',
+                         f'quprs-v{version}-browser-delivery-candidate.zip'}}
+    require(set(assets) == set().union(*groups.values()) and receipt['components'], 'sealed delivery inventory')
+    auxiliary = {'python': set(), 'native': {'SHA256SUMS', 'rust-toolchain.txt'},
+                 'source': {'release-request.json', 'final-delivery-candidate.json', 'admission-seal.json',
+                            'source-guide-url.txt', 'source-delivery-url.txt'}}
+    require(partition in groups, 'unknown publisher partition')
+    names = groups[partition]
+    require(directory.is_dir() and not directory.is_symlink()
+            and {p.name for p in directory.iterdir()} == names | auxiliary[partition], 'publisher partition inventory')
+    for name in names | auxiliary[partition]:
+        path = directory / name
+        require(path.is_file() and not path.is_symlink(), 'publisher regular file: ' + name)
+        if name not in names:
+            continue
+        row = assets[name]
+        require(type(row['bytes']) is int and row['bytes'] > 0 and path.stat().st_size == row['bytes']
+                and digest(row['sha256']), 'publisher asset size: ' + name)
+        with path.open('rb') as stream:
+            require(hashlib.file_digest(stream, 'sha256').hexdigest() == row['sha256'], 'publisher asset digest: ' + name)
+    return len(names)

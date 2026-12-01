@@ -58,10 +58,10 @@ class PolicyTests(unittest.TestCase):
     def test_inventory_and_acquisition(self):
         api = API(); p = api.compile()
         self.assertEqual(len(p["required_jobs"]), 44)
-        self.assertEqual(len(p["artifacts"]), 46)
+        self.assertEqual(len(p["artifacts"]), 47)
         with tempfile.TemporaryDirectory() as tmp:
             r = acquire_candidate(api, api.request, sha(canonical(api.request)), Path(tmp)/"out")
-            self.assertEqual(len(r["artifacts"]), 46)
+            self.assertEqual(len(r["artifacts"]), 47)
             self.assertFalse(r["publication_authorized"] or r["distribution_authorized"])
 
     def test_wrong_attempt_suffix_rejected(self):
@@ -76,10 +76,10 @@ class PolicyTests(unittest.TestCase):
 
     def test_every_required_slot_is_attempt_scoped(self):
         _, inventory = required_inventory()
-        self.assertEqual(len(inventory), 46)
+        self.assertEqual(len(inventory), 47)
         first = {transport_name(name, 1) for name in inventory}
         second = {transport_name(name, 2) for name in inventory}
-        self.assertEqual(len(first), 46)
+        self.assertEqual(len(first), 47)
         self.assertTrue(first.isdisjoint(second))
         for invalid in (0, -1, True, "2"):
             with self.assertRaises(ValueError): transport_name("quprs-crate-admission", invalid)
@@ -147,12 +147,21 @@ class SourceReplayTests(unittest.TestCase):
     def inventory(self):
         rows=[dict(name=n,version='1.0') for n in ('maturin','pip','pytest','quprs')]
         self.env.update(resolved_python_packages=rows,resolved_python_packages_sha256=sha(canonical(rows)))
+        self.report['provenance']['checkout_sha']=self.revision
     def test_fresh_dependency_evidence(self):
         self.inventory()
         self.assertEqual(self.fresh()['tests'],2)
     def test_historical_dependency_evidence_not_fresh(self):
         self.assertEqual(self.check()['tests'],2)
         with self.assertRaisesRegex(ValueError,'dependency inventory'):self.fresh()
+    def test_main_pr_checkout_provenance(self):
+        self.inventory();self.report['provenance']['github_sha']='c'*40
+        self.assertEqual(self.fresh()['tests'],2)
+        self.report['provenance']['checkout_sha']='d'*40
+        with self.assertRaisesRegex(ValueError,'checkout provenance mismatch'):self.fresh()
+    def test_fresh_missing_checkout_provenance(self):
+        self.inventory();self.report['provenance'].pop('checkout_sha')
+        with self.assertRaisesRegex(ValueError,'checkout provenance mismatch'):self.fresh()
     def test_dependency_digest_drift(self):
         self.inventory();self.env['resolved_python_packages'][0]['version']='2.0'
         with self.assertRaisesRegex(ValueError,'digest mismatch'):self.fresh()

@@ -24,6 +24,10 @@ RECIPE = {'.github/workflows/release-ready-main.yml', '.github/workflows/release
           'pyproject.toml', 'rust/Cargo.lock', 'rust/Cargo.toml',
           'rust/quprs/Cargo.lock', 'scripts/ci_native_matrix_fingerprint.py',
           'scripts/release_candidate_policy.py', 'scripts/release_solver_chain.py',
+          'scripts/verify_release_checkout.py', 'scripts/check_benchmark_evidence.py',
+          'scripts/produce_release_seal.py', 'scripts/release_native_chain.py',
+          'scripts/release_acquire.py', 'scripts/release_package_matrix.py', 'scripts/release_seal.py',
+          'scripts/release_version.py',
           'releases/upstream-gpmc-toolchain.json', 'releases/upstream-ganak-toolchain.json',
           'rust/quprs/build.rs', 'scripts/capture_release_toolchain.py', 'scripts/fetch_gpmc_wheel_source.sh',
           'scripts/install_gpmc_release.py', 'src/QuPRS/utils/gpmc-release.txt', 'src/QuPRS/utils/ganak-release.txt',
@@ -84,6 +88,10 @@ def ready_bindings(policy, receipt):
         rows = [r for r in receipt['artifacts'] if r['name'] == transport_name(logical, r['producer_attempt'])]
         require(len(rows) == 1, 'missing ready slot: ' + logical)
         return ['ready', rows[0]['id'], member]
+    for path in RECIPE:
+        require(closure['recipe'][path] == ref('quprs-release-recipe', path), 'tracked recipe producer mismatch')
+    for solver in ('gpmc','ganak'):
+        require(closure['toolchain'][solver] == ref('quprs-release-recipe', f'releases/upstream-{solver}-toolchain.json'), 'upstream reviewed recipe producer mismatch')
     for os in PLATFORMS:
         for py in PYTHONS:
             logical = f'pytest-results-xml-{os}-{py}'

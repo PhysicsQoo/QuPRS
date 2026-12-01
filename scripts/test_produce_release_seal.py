@@ -128,4 +128,36 @@ class SolverChainTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'reviewed platform mismatch'):verify_historical_review(row,'ganak',facts)
 
 
+class PromotionCheckoutTests(unittest.TestCase):
+    def setUp(self):
+        from pathlib import Path
+        import tempfile, subprocess
+        self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
+        self.root=Path(self.tmp.name)
+        self.git=lambda *a: subprocess.check_output(['git','-C',str(self.root),*a],stderr=subprocess.STDOUT).decode().strip()
+        self.git('init','-b','main');self.git('config','user.name','Fixture');self.git('config','user.email','fixture@example.invalid')
+        (self.root/'file').write_text('base');self.git('add','file');self.git('commit','-m','base')
+        self.base=self.git('rev-parse','HEAD');self.git('checkout','-b','dev')
+        (self.root/'file').write_text('head');self.git('commit','-am','head')
+        self.head=self.git('rev-parse','HEAD');self.git('checkout','main')
+        self.git('merge','--no-ff','dev','-m','test merge');self.merge=self.git('rev-parse','HEAD')
+    def check(self, **kwargs):
+        from verify_release_checkout import verify_checkout
+        fields=dict(root=self.root,event='pull_request',event_sha=self.merge,head=self.head,base=self.base,head_ref='dev',head_repo='PhysicsQoo/QuPRS')
+        fields.update(kwargs);return verify_checkout(**fields)
+    def test_exact_promotion(self):self.assertEqual(self.check(),self.head)
+    def test_wrong_repo(self):
+        with self.assertRaisesRegex(ValueError,'same-repo dev'):self.check(head_repo='fork/repo')
+    def test_wrong_checkout(self):
+        with self.assertRaisesRegex(ValueError,'event checkout mismatch'):self.check(event_sha=self.head)
+    def test_wrong_merge_parents(self):
+        with self.assertRaisesRegex(ValueError,'parents mismatch'):self.check(base=self.head)
+    def test_diverged_base(self):
+        self.git('checkout','-b','other',self.base);(self.root/'other').write_text('other');self.git('add','other');self.git('commit','-m','other')
+        other=self.git('rev-parse','HEAD');self.git('checkout','main')
+        with self.assertRaisesRegex(ValueError,'not ancestor'):self.check(base=other)
+    def test_manual_exact(self):
+        self.git('checkout','dev')
+        self.assertEqual(self.check(event='workflow_dispatch',event_sha=self.head,base=''),self.head)
+
 if __name__=='__main__':unittest.main()

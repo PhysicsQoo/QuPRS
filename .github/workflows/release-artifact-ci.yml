@@ -18,6 +18,7 @@ jobs:
       - name: Check out source for verification
         uses: actions/checkout@v4
         with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
 
       - name: Check Cargo/Python version and tagged main commit
@@ -213,6 +214,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.sha || github.sha }}
           submodules: false
           fetch-depth: 0
 
@@ -291,6 +293,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.sha || github.sha }}
           submodules: false
       - uses: actions/setup-python@v5
         with:

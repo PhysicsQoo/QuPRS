@@ -24,6 +24,7 @@ def required_inventory():
             "Release builder/drift parity", "Release policy negative tests", "Release-Ready / Required"]
     jobs += [f"Installed artifacts / Sdist smoke ({os}, py3.12)" for os in ("ubuntu-latest", "macos-15")]
     artifacts = {
+        "quprs-release-recipe": ("Release builder/drift parity", "Upload exact tracked recipe evidence"),
         "quprs-crate-admission": (REF_JOB, "Retain the verified original crate archive"),
         "all-builds-dist-sdist": (SDIST_JOB, "Upload sdist artifact (for all builds - general purpose)"),
         "quprs-native-rust-source-candidate": (SDIST_JOB, "Upload shared native Rust source candidate"),
@@ -147,7 +148,14 @@ def verify_source_slot(raw_xml, report, witness, os_name, python, tree, revision
     if require_resolved_dependencies or 'resolved_python_packages' in env or 'resolved_python_packages_sha256' in env:
         verify_resolved_dependencies(env, expected_version)
     prov = report['provenance']
-    require(prov['github_sha'] == revision and prov['runner_os'] == expected_os and prov['runner_arch'] == expected_arch
+    actual_checkout = prov.get('checkout_sha')
+    if require_resolved_dependencies or actual_checkout is not None:
+        import re
+        require(actual_checkout == revision and isinstance(prov['github_sha'], str)
+                and re.fullmatch(r'[0-9a-f]{40}', prov['github_sha']), 'JUnit checkout provenance mismatch')
+    else:
+        require(prov['github_sha'] == revision, 'JUnit producer provenance mismatch')
+    require(prov['runner_os'] == expected_os and prov['runner_arch'] == expected_arch
             and prov['python'] == env['python'] and prov['runner_image'] == env['image_os']
             and prov['runner_image_version'] == env['image_version'], 'JUnit producer provenance mismatch')
     root = ET.fromstring(raw_xml)

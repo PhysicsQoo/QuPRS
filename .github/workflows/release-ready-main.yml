@@ -42,10 +42,29 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact promotion checkout and retain tracked recipe
+        env:
+          PROMOTION_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          PROMOTION_BASE: ${{ github.event.pull_request.base.sha || '' }}
+          PROMOTION_HEAD_REF: ${{ github.event.pull_request.head.ref || '' }}
+          PROMOTION_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name || '' }}
+        shell: bash
+        run: |
+          python3 scripts/verify_release_checkout.py --output "$RUNNER_TEMP/quprs-release-recipe"
       - name: Verify matching build/smoke job definitions and intentional failure
         run: |
           python3 scripts/verify_release_artifact_workflow_parity.py --self-test
           python3 scripts/verify_release_artifact_workflow_parity.py
+      - name: Upload exact tracked recipe evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: quprs-release-recipe-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/quprs-release-recipe/
+          include-hidden-files: true
+          if-no-files-found: error
 
   policy-negative-tests:
     name: Release policy negative tests

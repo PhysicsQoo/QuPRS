@@ -89,6 +89,16 @@ jobs:
           python3 scripts/verify_release_artifact_workflow_parity.py --self-test
           python -m unittest discover -s test -p 'test_pypi_publish_recovery.py'
 
+      - name: Verify integrated release evidence contracts before native build
+        if: github.event_name != 'push' || github.ref_type != 'tag'
+        shell: bash
+        run: |
+          PYTHONPATH=scripts python3 -m unittest -v \
+            test_release_evidence test_release_collect test_release_acquire \
+            test_release_seal test_release_candidate_policy test_release_package_receipt \
+            test_release_package_matrix test_release_native_chain test_release_source_members
+          echo QUPRS_RELEASE_EVIDENCE_CONTRACT_PASS
+
       - name: Verify reproducible locked native crate archives without publishing
         if: github.event_name != 'push' || github.ref_type != 'tag'
         shell: bash
@@ -100,8 +110,7 @@ jobs:
           cargo --version
           # The default published crate requires the system GMP/MPFR headers.
           # Validate the real default feature set rather than disabling it.
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends pkg-config libgmp-dev libmpfr-dev
+          sudo sh scripts/install_linux_deps.sh --apt-packages pkg-config libgmp-dev libmpfr-dev
           for attempt in first second; do
             candidate="$RUNNER_TEMP/quprs-package-$attempt"
             python3 scripts/stage_rust_crate_candidate.py --output "$candidate"

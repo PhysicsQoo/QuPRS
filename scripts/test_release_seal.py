@@ -178,7 +178,7 @@ class DeliverySealTests(unittest.TestCase):
                 assets[name] = dict(sha256=sha(b), bytes=len(b), member=['delivery', 7, name])
         for folder, names in {'native':['SHA256SUMS','rust-toolchain.txt'], 'source':['release-request.json','final-delivery-candidate.json']}.items():
             for name in names: (self.out/folder/name).write_text('auxiliary')
-        self.receipt = dict(schema=1,status='ADMISSION_SEALED',repository='PhysicsQoo/QuPRS',head_sha='a'*40,tree_sha='b'*40',
+        self.receipt = dict(schema=1,status='ADMISSION_SEALED',repository='PhysicsQoo/QuPRS',head_sha='a'*40,tree_sha='b'*40,
                             policy_sha256=sha(b'policy'),assets=assets,components={'native':{'mode':'FRESH'}},distribution_authorized=False,publication_authorized=False)
         self.pin = dict(artifact_id=7,run_id=11,zip_sha256=sha(b'zip'),policy_sha256=self.receipt['policy_sha256'],sha256=sha(canonical(self.receipt)))
     def check(self):

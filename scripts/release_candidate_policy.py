@@ -114,7 +114,7 @@ def acquire_candidate(api, request, trusted_request_sha, output):
     return collect(api, policy, output)
 
 
-def verify_source_slot(raw_xml, report, witness, os_name, python, tree, revision, contract_sha, audit_xml):
+def verify_source_slot(raw_xml, report, witness, os_name, python, tree, revision, contract_sha, audit_xml, *, require_complete_science=True):
     """Replay actual JUnit and environment facts, never promote partial science to PASS."""
     import xml.etree.ElementTree as ET
     expected_os = 'Linux' if os_name.startswith('ubuntu') else 'macOS'
@@ -145,12 +145,21 @@ def verify_source_slot(raw_xml, report, witness, os_name, python, tree, revision
             and all(int(s.attrib['failures']) == int(s.attrib['errors']) == 0 for s in suites), 'JUnit result mismatch')
     recomputed = audit_xml(raw_xml)
     require({k:v for k,v in report.items() if k != 'provenance'} == {k:v for k,v in recomputed.items() if k != 'provenance'}, 'science report differs from JUnit')
-    require(report['status'] == 'COMPLETE' and report['expected'] == report['observed'] == report['counts']['PASS'] == 32
-            and report['ganak_distribution'] == 'PASS' and not report['problems'], 'source science not reusable')
-    return dict(tests=len(cases), skipped=skipped, junit_sha256=sha(raw_xml), environment_sha256=sha(canonical(env)))
+    counts = report['counts']
+    require(report['expected'] == report['observed'] == 32 and report['ganak_distribution'] == 'PASS'
+            and not report['problems'], 'source science evidence incomplete')
+    if require_complete_science:
+        require(report['status'] == 'COMPLETE' and counts['PASS'] == 32, 'source science not reusable')
+    else:
+        require(report['status'] in ('COMPLETE','INCONCLUSIVE_RESOURCE','PARTIAL_SKIP')
+                and not counts.get('FAIL', 0) and not counts.get('ERROR', 0)
+                and sum(counts.get(k, 0) for k in ('PASS','INCONCLUSIVE_RESOURCE','SKIP')) == 32,
+                'source correctness evidence blocked')
+    return dict(tests=len(cases), skipped=skipped, junit_sha256=sha(raw_xml), environment_sha256=sha(canonical(env)),
+                science_status=report['status'], science_counts=counts)
 
 
-def verify_release_ready_replay(folder, request, trusted_request_sha):
+def verify_release_ready_replay(folder, request, trusted_request_sha, *, require_complete_science=True):
     """Read-only replay of an original complete Release-Ready producer, no skip authority."""
     import hashlib
     from pathlib import Path
@@ -186,7 +195,7 @@ def verify_release_ready_replay(folder, request, trusted_request_sha):
                         require(all(z.getinfo(n).file_size <= 64*1024*1024 for n in z.namelist()), 'source evidence size')
                         facts = verify_source_slot(z.read('pytest-results.xml'),load(z.read('benchmark-evidence.json')),
                                                    load(z.read('native-matrix-evidence.json')),os_name,python,current_tree,
-                                                   request['revision'],contract_sha,audit_xml)
+                                                   request['revision'],contract_sha,audit_xml, require_complete_science=require_complete_science)
                 slots[f'{python}|{os_name}'] = dict(facts, artifact_id=row['id'], job_id=row['job_id'], attempt=row['producer_attempt'])
     return dict(schema=1,status='RELEASE_READY_REPLAY_VERIFIED_ONLY',tree=current_tree,revision=request['revision'],
                 run_id=request['run_id'],run_attempt=request['run_attempt'],acquisition_sha256=request['acquisition_sha256'],

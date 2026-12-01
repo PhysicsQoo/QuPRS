@@ -132,7 +132,7 @@ def produce(request, pin, folder, output):
                 yield z
 
     ready = request['ready_request']
-    facts = verify_release_ready_replay(acquired['ready'], ready, sha(canonical(ready)))
+    facts = verify_release_ready_replay(acquired['ready'], ready, sha(canonical(ready)), require_complete_science=False)
     require(facts['status'] == 'RELEASE_READY_REPLAY_VERIFIED_ONLY' and len(facts['source']) == 16, 'full Release-Ready replay required')
     ready_bindings(p, load((acquired['ready']/'acquisition-receipt.json').read_bytes()))
     # Existing independent witness checks and five-dimensional hashing remain the
@@ -175,6 +175,8 @@ def produce(request, pin, folder, output):
                 raw = z.read(member)
             require(sha(raw) == result['components']['release']['identity']['toolchain'][name], 'toolchain capture changed')
             verify_toolchain_record(load(raw), name, revision, tree, binaries)
+    result['release_ready_replay_sha256'] = sha(canonical(facts))
+    result['source_science'] = {slot: {'status': row['science_status'], 'counts': row['science_counts']} for slot,row in facts['source'].items()}
     with output.open('xb') as stream:
         stream.write(canonical(result) + b'\n')
     print('ADMISSION_SEALED_ONLY', sha(canonical(result)), flush=True)

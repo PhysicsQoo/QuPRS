@@ -145,6 +145,14 @@ class SourceReplayTests(unittest.TestCase):
     def test_incomplete_not_reusable(self):
         self.report['status']='INCONCLUSIVE_RESOURCE'
         with self.assertRaisesRegex(ValueError,'not reusable'):self.check()
+    def test_fresh_resource_inconclusive_is_not_failure_or_pass(self):
+        self.report['status']='INCONCLUSIVE_RESOURCE'
+        self.report['counts']={'PASS':31,'INCONCLUSIVE_RESOURCE':1,'FAIL':0,'ERROR':0,'SKIP':0}
+        result=verify_source_slot(self.xml,self.report,self.witness,'ubuntu-latest','3.12',self.tree,self.revision,self.contract,lambda raw:self.report,require_complete_science=False)
+        self.assertEqual(result['science_status'],'INCONCLUSIVE_RESOURCE')
+        self.assertEqual(result['science_counts']['PASS'],31)
+        with self.assertRaisesRegex(ValueError,'not reusable'):self.check()
+
     def test_wrong_tree(self):
         self.witness['source']['tree']='c'*40
         with self.assertRaisesRegex(ValueError,'contract mismatch'):self.check()

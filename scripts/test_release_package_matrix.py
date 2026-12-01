@@ -67,6 +67,64 @@ class MatrixTests(unittest.TestCase):
         self.assertNotEqual(r["head_sha"], r["revision"])
         self.assertFalse(r["publication_authorized"] or r["distribution_authorized"])
 
+    def rerun_slot(self, logical):
+        # Simulate GitHub's actual carried-job shape: new IDs, same intervals.
+        api = self.api
+        artifact = next(a for a in api.artifacts if a["name"] == transport_name(logical, 1))
+        old_id = artifact["id"]
+        row = next(r for r in self.receipt["artifacts"] if r["id"] == old_id)
+        first = [dict(j, conclusion="failure" if j["id"] == row["job_id"] else j["conclusion"]) for j in api.jobs]
+        second = [dict(j, id=j["id"]+1000, run_attempt=2) for j in api.jobs]
+        rerun = next(j for j in second if j["name"] == row["job"])
+        rerun.update(started_at="2026-01-01T00:02:00Z", completed_at="2026-01-01T00:03:00Z")
+        new_id = old_id + 1000
+        new_name = transport_name(logical, 2)
+        with zipfile.ZipFile(io.BytesIO(api.zips[old_id])) as z:
+            files = {n:z.read(n) for n in z.namelist()}
+        name = "package-smoke.json" if "-smoke-" in logical else "build-receipt.json"
+        payload = load(files[name]); payload["consumer" if name == "package-smoke.json" else "checkout"]["run_attempt"] = 2
+        files[name] = canonical(payload)
+        b = io.BytesIO()
+        with zipfile.ZipFile(b, "w") as z:
+            for n, data in files.items(): z.writestr(n, data)
+        raw = b.getvalue(); h = sha(raw)
+        api.zips[new_id] = raw
+        api.artifacts.append(dict(artifact, id=new_id, name=new_name, digest="sha256:"+h, created_at="2026-01-01T00:02:30Z"))
+        api.logs[rerun["id"]] = (f"SHA256 digest of uploaded artifact zip is {h}\nArtifact {new_name}.zip successfully finalized. Artifact ID {new_id}\n").encode()
+        # A builder has other evidence slots; preserve the same log+metadata for
+        # those under its new execution, with the new immutable identities.
+        for a in list(api.artifacts):
+            prior = next((r for r in self.receipt["artifacts"] if r["id"] == a["id"] and r["job"] == row["job"]), None)
+            if prior is None or a["id"] == old_id: continue
+            aid = a["id"]+1000
+            api.artifacts.append(dict(a, id=aid, created_at="2026-01-01T00:02:30Z"))
+            api.zips[aid] = api.zips[a["id"]]
+            api.logs[rerun["id"]] += (f"SHA256 digest of uploaded artifact zip is {a['digest'][7:]}\nArtifact {a['name']}.zip successfully finalized. Artifact ID {aid}\n").encode()
+        original_json = api.json
+        api.run = dict(api.run, run_attempt=2)
+        def get_json(endpoint):
+            if endpoint.endswith("/attempts/1"): return dict(api.run, run_attempt=1, conclusion="failure")
+            if endpoint.endswith("/attempts/2"): return api.run
+            if "/jobs?" in endpoint:
+                return dict(total_count=len(first), jobs=first if "/attempts/1/" in endpoint else second)
+            return original_json(endpoint)
+        api.json = get_json
+        api.request["run_attempt"] = 2
+        self.folder = self.folder.parent / "rerun"
+        self.receipt = acquire_candidate(api, api.request, sha(canonical(api.request)), self.folder)
+        self.request.update(run_attempt=2, acquisition_sha256=sha(canonical(self.receipt)))
+
+    def test_failed_smoke_only_rerun(self):
+        self.rerun_slot("quprs-wheel-smoke-ubuntu-latest-3.12")
+        asset = self.check()["assets"]["quprs-ubuntu-latest.whl"]
+        self.assertEqual(asset["producer_attempt"], 1)
+        self.assertEqual(asset["smoke"]["ubuntu-latest/3.12"]["attempt"], 2)
+        self.assertEqual(asset["smoke"]["ubuntu-latest/3.11"]["attempt"], 1)
+
+    def test_rerun_builder_invalidates_carried_smoke(self):
+        self.rerun_slot("all-builds-dist-wheels-ubuntu-latest")
+        with self.assertRaisesRegex(ValueError, "consumer predates producer"): self.check()
+
     def test_wrong_reviewed_tree(self):
         self.request["tree"] = "d"*40
         with self.assertRaisesRegex(ValueError, "build receipt mismatch"): self.check()

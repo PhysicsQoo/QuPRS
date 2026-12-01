@@ -57,6 +57,32 @@ class SealTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.f = Fixture(Path(self.tmp.name))
 
+    def test_acquire_then_seal(self):
+        from release_acquire import collect
+        from test_release_acquire import FakeAPI
+
+        f = self.f; api = FakeAPI()
+        api.data = (f.folder / "7.zip").read_bytes()
+        h = sha(api.data)
+        api.policy["artifacts"][0]["zip_sha256"] = h
+        api.artifact["digest"] = "sha256:" + h
+        api.log = api.log.replace(api.h.encode(), h.encode())
+        out = f.folder / "acquired"
+        receipt = collect(api, api.policy, out)
+        f.policy["acquisitions"] = {"build": sha(canonical(receipt))}
+        row = f.policy["components"]["native"]
+        for group in row["closure"].values():
+            for ref in group.values(): ref[1] = 19
+        row["fresh_witness"][1] = 19
+        f.policy["assets"]["package.whl"][1] = 19
+        pin = sha(canonical(f.policy))
+        result = seal(f.policy, pin, {"build": out})
+        self.assertEqual(result["assets"]["package.whl"]["sha256"], sha(b"distribution"))
+        path = out / "19.zip"
+        path.write_bytes(path.read_bytes() + b"tamper")
+        with self.assertRaisesRegex(ValueError, "artifact bytes changed"):
+            seal(f.policy, pin, {"build": out})
+
     def test_fresh_and_deterministic(self):
         f = self.f
         out = f.run()

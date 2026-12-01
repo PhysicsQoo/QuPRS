@@ -121,7 +121,11 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.doesNotMatch(text, /CIBW_TEST_(?:COMMAND|EXTRAS)/,
       "The source correctness matrix owns full pytest; the builder must not repeat it");
     assert.match(text, /QUPRS_SINGLE_ABI3_WHEEL_PASS/);
-    assert.match(text, /name: quprs-registry-notice-payload/);
+    assert.match(text, /artifact-ids: \$\{\{ inputs\.notice_artifact_id \}\}/);
+    assert.match(text, /NOTICE_ARTIFACT_ID" =~ \^\[1-9\]\[0-9\]\*\$/);
+    assert.match(text, /if: \$\{\{ !inputs\.qualification_notice \}\}/);
+    assert.match(text, /GITHUB_WORKFLOW" == "Ubuntu 26 ARM64 qualification"/);
+    assert.match(text, /name: quprs-wheel-linkage-\$\{\{ inputs\.os \}\}-attempt-\$\{\{ github\.run_attempt \}\}/);
     assert.match(text, /seal_native_wheel_notices\.py repack[\s\S]*?Inventory exact candidate wheel native linkage[\s\S]*?Upload wheel artifacts/);
     assert.match(text, /--require-rawmocs-native/);
     assert.match(text, /RAWMOCS_RELEASE_WHEEL_CONSUMER_PASS/);
@@ -134,6 +138,9 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.match(text, /uses: \.\/\.github\/workflows\/platform-wheel-ci\.yml/);
     assert.match(text, /platform_wheels:\n[\s\S]*?needs: \[verify_release_ref, build_sdist\]/);
     assert.match(text, /seal_native_wheel_notices\.py prepare/);
+    assert.match(text, /notice_artifact_id: \$\{\{ needs\.build_sdist\.outputs\.notice_artifact_id \}\}/);
+    assert.match(text, /notice_artifact_id: \$\{\{ steps\.notice_upload\.outputs\.artifact-id \}\}/);
+    assert.match(text, /name: quprs-registry-notice-payload-attempt-\$\{\{ github\.run_attempt \}\}/);
     assert.doesNotMatch(text, /needs: \[verify_release_ref, build_wheels\]/);
   }
   for (const [name, mutate] of [
@@ -141,6 +148,8 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     ["lost single ABI3 build", x => x.replace("CIBW_BUILD: 'cp311-*'", "CIBW_BUILD: 'cp3*'")],
     ["lost local build dependency", x => x.replace("needs: build_wheels", "needs: build_sdist")],
     ["missing immutable wheel ID", x => x.replace("artifact-ids: ${{ needs.build_wheels.outputs.wheel_artifact_id }}", "name: untrusted-wheel")],
+    ["missing immutable notice ID", x => x.replace("artifact-ids: ${{ inputs.notice_artifact_id }}", "name: untrusted-notices")],
+    ["notice fallback outside qualification", x => x.replace('GITHUB_WORKFLOW" == "Ubuntu 26 ARM64 qualification"', 'GITHUB_WORKFLOW" != "Ubuntu 26 ARM64 qualification"')],
     ["cross-platform wheel download", x => x.replace("name: all-builds-dist-wheels-${{ inputs.os }}", "pattern: all-builds-dist-wheels-*")],
   ]) {
     const changed = mutate(common);

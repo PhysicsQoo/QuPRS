@@ -153,7 +153,7 @@ jobs:
         if: github.event_name != 'push' || github.ref_type != 'tag'
         uses: actions/upload-artifact@v4
         with:
-          name: quprs-crate-admission
+          name: quprs-crate-admission-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/quprs-crate-admission/
           if-no-files-found: error
           retention-days: 90
@@ -184,6 +184,7 @@ jobs:
     with:
       os: ${{ matrix.os }}
       arch: ${{ matrix.arch }}
+      notice_artifact_id: ${{ needs.build_sdist.outputs.notice_artifact_id }}
   # --- Job 2: Build Source Distribution (Sdist) ---
   # This job runs on all triggers and builds the source distribution.
   build_sdist:
@@ -193,6 +194,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       sdist_artifact_id: ${{ steps.sdist_upload.outputs.artifact-id }}
+      notice_artifact_id: ${{ steps.notice_upload.outputs.artifact-id }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -220,7 +222,7 @@ jobs:
       - name: Upload shared native Rust source candidate
         uses: actions/upload-artifact@v4
         with:
-          name: quprs-native-rust-source-candidate
+          name: quprs-native-rust-source-candidate-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/quprs-native-source/
           if-no-files-found: error
           retention-days: 90
@@ -229,9 +231,10 @@ jobs:
         run: python scripts/seal_native_wheel_notices.py prepare --source "$RUNNER_TEMP/quprs-native-source" --payload "$RUNNER_TEMP/quprs-registry-notices/notices.zip"
 
       - name: Upload shared registry notice payload
+        id: notice_upload
         uses: actions/upload-artifact@v4
         with:
-          name: quprs-registry-notice-payload
+          name: quprs-registry-notice-payload-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/quprs-registry-notices/notices.zip
           if-no-files-found: error
 

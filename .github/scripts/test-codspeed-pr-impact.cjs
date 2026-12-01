@@ -84,7 +84,10 @@ assert.match(workflow, /assessPushSourceImpact/, 'push must use source-specific 
 assert.match(workflow, /context\.eventName === 'push'/, 'push event gate must remain');
 assert.match(workflow, /context\.eventName !== 'pull_request'/, 'manual dispatch must remain');
 assert.match(workflow, /id: source_scope/);
-assert.match(workflow, /if: \$\{\{ steps\.source_scope\.outputs\.run_source == 'true' \}\}/);
+assert.match(workflow, /if: \$\{\{ steps\.source_scope\.outputs\.run_source == 'true' && steps\.source_scope\.outputs\.run_fairness != 'true' \}\}/);
+assert.match(workflow, /run_heavy: \$\{\{ steps\.source_scope\.outputs\.run_source == 'true' && \(steps\.source_scope\.outputs\.run_fairness == 'true' \|\| steps\.resolve\.outputs\.run_heavy == 'true'\) \}\}/);
+assert.match(workflow, /core\.setOutput\('run_fairness', 'false'\)/);
+assert.match(workflow, /files\.some\(f => fairnessPaths\.has\(f\.filename\) \|\| fairnessPaths\.has\(f\.previous_filename\)\)/);
 process.stdout.write('codspeed-pr-impact: source relevance / ready / manual pilot contracts passed\n');
 
 // The release-only classification must survive future workspace version bumps.

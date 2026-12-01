@@ -285,7 +285,10 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.match(rust, /CARGO_REGISTRY_TOKEN: \$\{\{ steps\.crates_io_auth\.outputs\.token \}\}/);
     assert.match(rust, /cargo publish --manifest-path "\$RUNNER_TEMP\/quprs-crate\/Cargo\.toml" --registry crates-io --locked --no-verify/);
     assert.match(rust, /cmp "quprs-\$version\.crate"/);
-    assert.match(rust, /static\.crates\.io/);
+    assert.match(rust, /scripts\/reconcile_crate\.py plan/);
+    assert.match(rust, /scripts\/reconcile_crate\.py verify/);
+    assert.match(rust, /steps\.crate_plan\.outputs\.publish_required == 'true'/);
+    assert.match(release, /overwrite_files: false/);
     assert.match(release, /release-source-admitted/);
     assert.match(release, /needs: \[verify_release_ref, rust_preflight, publish, publish_crates_io\]/,
       "GitHub Release must wait for successful publication to both registries");
@@ -349,6 +352,9 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     ["Rust waits for PyPI instead of publishing independently", x => x.replace(
       "needs: [verify_release_ref, rust_preflight]",
       "needs: [verify_release_ref, rust_preflight, publish]")],
+    ["Rust registry plan bypassed", x => x.replace("scripts/reconcile_crate.py plan", "scripts/unchecked.py plan")],
+    ["Rust registry verification bypassed", x => x.replace("scripts/reconcile_crate.py verify", "scripts/unchecked.py verify")],
+    ["GitHub Release permits overwrite", x => x.replace("overwrite_files: false", "overwrite_files: true")],
     ["Rust package digest is not checked", x => x.replace(
       "sha256sum -c SHA256SUMS", "echo skip-checksum")],
     ["Rust publishes workspace directly", x => x.replace(

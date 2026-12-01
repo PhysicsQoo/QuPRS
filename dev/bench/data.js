@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796036197597,
+  "lastUpdate": 1796088062328,
   "repoUrl": "https://github.com/PhysicsQoo/QuPRS",
   "entries": {
     "QuPRS Benchmark History": [
@@ -14356,6 +14356,303 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.021565364537425066",
             "extra": "mean: 764.1063942000017 msec\nrounds: 5"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "34832121+PhysicsQoo@users.noreply.github.com",
+            "name": "Wei-Jia Huang",
+            "username": "PhysicsQoo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "1163c4cf6269977f563b1a71725a307cfc911601",
+          "message": "Merge pull request #332 from PhysicsQoo/dev\n\nRelease QuPRS v0.18.1 — approved exact artifact promotion",
+          "timestamp": "2026-12-01T09:17:44+08:00",
+          "tree_id": "ecb09b7a5ebacfc74aa9f4578980a4e7d042928a",
+          "url": "https://github.com/PhysicsQoo/QuPRS/commit/1163c4cf6269977f563b1a71725a307cfc911601"
+        },
+        "date": 1796088061926,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "test/test_Feynman.py::test_all_benchmarks[adder_8.qasm-proportional-False-python]",
+            "value": 1.5983819009713842,
+            "unit": "iter/sec",
+            "range": "stddev: 0.02613667294407989",
+            "extra": "mean: 625.6327097999986 msec\nrounds: 5"
+          },
+          {
+            "name": "test/test_Feynman.py::test_all_benchmarks[adder_8.qasm-proportional-False-rust]",
+            "value": 273.51253195460663,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00003154981017340456",
+            "extra": "mean: 3.656139603014477 msec\nrounds: 199"
+          },
+          {
+            "name": "test/test_Feynman.py::test_all_benchmarks[gf2^4_mult.qasm-proportional-False-python]",
+            "value": 26.529030753724996,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00025851795851148496",
+            "extra": "mean: 37.69455466666787 msec\nrounds: 18"
+          },
+          {
+            "name": "test/test_Feynman.py::test_all_benchmarks[gf2^4_mult.qasm-proportional-False-rust]",
+            "value": 2491.394463763243,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000013869541044359963",
+            "extra": "mean: 401.38164170498453 usec\nrounds: 1736"
+          },
+          {
+            "name": "test/test_Feynman.py::test_all_benchmarks[tof_3.qasm-proportional-True-python]",
+            "value": 174.82181147803664,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00018301168894623853",
+            "extra": "mean: 5.720110045454098 msec\nrounds: 110"
+          },
+          {
+            "name": "test/test_Feynman.py::test_all_benchmarks[tof_3.qasm-proportional-True-rust]",
+            "value": 7930.442092395665,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000007813805591187172",
+            "extra": "mean: 126.09637500018809 usec\nrounds: 3680"
+          },
+          {
+            "name": "test/test_Feynman.py::test_all_benchmarks[vbe_adder_3.qasm-proportional-True-python]",
+            "value": 24.387421445036374,
+            "unit": "iter/sec",
+            "range": "stddev: 0.012446300804787662",
+            "extra": "mean: 41.004745100000406 msec\nrounds: 20"
+          },
+          {
+            "name": "test/test_Feynman.py::test_all_benchmarks[vbe_adder_3.qasm-proportional-True-rust]",
+            "value": 2644.4964362711926,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00006788982745396738",
+            "extra": "mean: 378.14382590359077 usec\nrounds: 1660"
+          },
+          {
+            "name": "test/test_MQT.py::test_all_benchmarks[ghz_nativegates_ibm_qiskit_opt0_32.qasm-straightforward-True-gpmc-python]",
+            "value": 133.65999555914985,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00013501279146941721",
+            "extra": "mean: 7.48167015730193 msec\nrounds: 89"
+          },
+          {
+            "name": "test/test_MQT.py::test_all_benchmarks[ghz_nativegates_ibm_qiskit_opt0_32.qasm-straightforward-True-gpmc-rust]",
+            "value": 5091.7963677528405,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000011652313202211375",
+            "extra": "mean: 196.39434254149668 usec\nrounds: 2896"
+          },
+          {
+            "name": "test/test_MQT.py::test_all_benchmarks[ghz_nativegates_ibm_qiskit_opt0_32.qasm-straightforward-True-ganak-python]",
+            "value": 132.29960243663555,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0002854920994815761",
+            "extra": "mean: 7.558601700855046 msec\nrounds: 117"
+          },
+          {
+            "name": "test/test_MQT.py::test_all_benchmarks[ghz_nativegates_ibm_qiskit_opt0_32.qasm-straightforward-True-ganak-rust]",
+            "value": 5075.638114765949,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000009933541562618783",
+            "extra": "mean: 197.01956234642088 usec\nrounds: 2847"
+          },
+          {
+            "name": "test/test_MQT.py::test_all_benchmarks[graphstate_nativegates_ibm_qiskit_opt0_16.qasm-naive-False-gpmc-python]",
+            "value": 13.799052838532733,
+            "unit": "iter/sec",
+            "range": "stddev: 0.015477115047790011",
+            "extra": "mean: 72.46874200000028 msec\nrounds: 13"
+          },
+          {
+            "name": "test/test_MQT.py::test_all_benchmarks[graphstate_nativegates_ibm_qiskit_opt0_16.qasm-naive-False-gpmc-rust]",
+            "value": 712.6072197890577,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00002635942729883684",
+            "extra": "mean: 1.4032975982140832 msec\nrounds: 672"
+          },
+          {
+            "name": "test/test_MQT.py::test_all_benchmarks[graphstate_nativegates_ibm_qiskit_opt0_16.qasm-naive-False-ganak-python]",
+            "value": 13.863581216620886,
+            "unit": "iter/sec",
+            "range": "stddev: 0.01461535306558041",
+            "extra": "mean: 72.13143446666663 msec\nrounds: 15"
+          },
+          {
+            "name": "test/test_MQT.py::test_all_benchmarks[graphstate_nativegates_ibm_qiskit_opt0_16.qasm-naive-False-ganak-rust]",
+            "value": 710.8238718423613,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00001745307217902444",
+            "extra": "mean: 1.4068182564101743 msec\nrounds: 624"
+          },
+          {
+            "name": "test/test_MQT.py::test_all_benchmarks[grover-noancilla_nativegates_ibm_qiskit_opt0_4.qasm-proportional-True-gpmc-python]",
+            "value": 5.696505980553028,
+            "unit": "iter/sec",
+            "range": "stddev: 0.002421807763119572",
+            "extra": "mean: 175.5462038333396 msec\nrounds: 6"
+          },
+          {
+            "name": "test/test_MQT.py::test_all_benchmarks[grover-noancilla_nativegates_ibm_qiskit_opt0_4.qasm-proportional-True-gpmc-rust]",
+            "value": 43.27554783313904,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0004985454532903899",
+            "extra": "mean: 23.10773751162618 msec\nrounds: 43"
+          },
+          {
+            "name": "test/test_MQT.py::test_all_benchmarks[grover-noancilla_nativegates_ibm_qiskit_opt0_4.qasm-proportional-True-ganak-python]",
+            "value": 3.144660345726546,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0008379099139517283",
+            "extra": "mean: 317.999367200008 msec\nrounds: 5"
+          },
+          {
+            "name": "test/test_MQT.py::test_all_benchmarks[grover-noancilla_nativegates_ibm_qiskit_opt0_4.qasm-proportional-True-ganak-rust]",
+            "value": 6.478576983053417,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00007956514340776346",
+            "extra": "mean: 154.3548842000007 msec\nrounds: 5"
+          },
+          {
+            "name": "test/test_MQT.py::test_all_benchmarks[qaoa_nativegates_ibm_qiskit_opt0_7.qasm-proportional-False-gpmc-python]",
+            "value": 1.974739741397331,
+            "unit": "iter/sec",
+            "range": "stddev: 0.02903433028655172",
+            "extra": "mean: 506.39584500000865 msec\nrounds: 5"
+          },
+          {
+            "name": "test/test_MQT.py::test_all_benchmarks[qaoa_nativegates_ibm_qiskit_opt0_7.qasm-proportional-False-gpmc-rust]",
+            "value": 27.059982076309154,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00041373071718860523",
+            "extra": "mean: 36.95493948148228 msec\nrounds: 27"
+          },
+          {
+            "name": "test/test_MQT.py::test_all_benchmarks[qaoa_nativegates_ibm_qiskit_opt0_7.qasm-proportional-False-ganak-python]",
+            "value": 1.4018858422371554,
+            "unit": "iter/sec",
+            "range": "stddev: 0.025443810944700326",
+            "extra": "mean: 713.3248441999967 msec\nrounds: 5"
+          },
+          {
+            "name": "test/test_MQT.py::test_all_benchmarks[qaoa_nativegates_ibm_qiskit_opt0_7.qasm-proportional-False-ganak-rust]",
+            "value": 4.1955065718491245,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00001702224072641397",
+            "extra": "mean: 238.35024039999553 msec\nrounds: 5"
+          },
+          {
+            "name": "test/test_MQT.py::test_all_benchmarks[qft_nativegates_ibm_qiskit_opt0_16.qasm-proportional-True-gpmc-python]",
+            "value": 0.5640021592407551,
+            "unit": "iter/sec",
+            "range": "stddev: 0.019088893562702203",
+            "extra": "mean: 1.773042857400003 sec\nrounds: 5"
+          },
+          {
+            "name": "test/test_MQT.py::test_all_benchmarks[qft_nativegates_ibm_qiskit_opt0_16.qasm-proportional-True-gpmc-rust]",
+            "value": 1.1715174812374092,
+            "unit": "iter/sec",
+            "range": "stddev: 0.025977735677291367",
+            "extra": "mean: 853.5937500000045 msec\nrounds: 5"
+          },
+          {
+            "name": "test/test_MQT.py::test_all_benchmarks[qft_nativegates_ibm_qiskit_opt0_16.qasm-proportional-True-ganak-python]",
+            "value": 0.8223796278686929,
+            "unit": "iter/sec",
+            "range": "stddev: 0.032349792312453635",
+            "extra": "mean: 1.2159834292000085 sec\nrounds: 5"
+          },
+          {
+            "name": "test/test_MQT.py::test_all_benchmarks[qft_nativegates_ibm_qiskit_opt0_16.qasm-proportional-True-ganak-rust]",
+            "value": 1.9916646198694634,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00019798580097386622",
+            "extra": "mean: 502.0925661999968 msec\nrounds: 5"
+          },
+          {
+            "name": "test/test_MQT.py::test_all_benchmarks[vqe_nativegates_ibm_qiskit_opt0_4.qasm-proportional-False-gpmc-python]",
+            "value": 7.763984884372546,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0012761648265095015",
+            "extra": "mean: 128.79983859999697 msec\nrounds: 5"
+          },
+          {
+            "name": "test/test_MQT.py::test_all_benchmarks[vqe_nativegates_ibm_qiskit_opt0_4.qasm-proportional-False-gpmc-rust]",
+            "value": 44.36235311987404,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00005579976652579569",
+            "extra": "mean: 22.54163563636589 msec\nrounds: 44"
+          },
+          {
+            "name": "test/test_MQT.py::test_all_benchmarks[vqe_nativegates_ibm_qiskit_opt0_4.qasm-proportional-False-ganak-python]",
+            "value": 3.672159958465262,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00028953060061219667",
+            "extra": "mean: 272.3192919999974 msec\nrounds: 5"
+          },
+          {
+            "name": "test/test_MQT.py::test_all_benchmarks[vqe_nativegates_ibm_qiskit_opt0_4.qasm-proportional-False-ganak-rust]",
+            "value": 9.651566528631829,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00006541523896635543",
+            "extra": "mean: 103.61012349999896 msec\nrounds: 10"
+          },
+          {
+            "name": "test/test_codspeed_solver_cpu.py::test_solver_cpu_inclusive[vqe4-gpmc-rust]",
+            "value": 44.470805974585424,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000043254453820245024",
+            "extra": "mean: 22.486662386363967 msec\nrounds: 44"
+          },
+          {
+            "name": "test/test_codspeed_solver_cpu.py::test_solver_cpu_inclusive[vqe4-gpmc-python]",
+            "value": 7.794122911960328,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0004374087013825253",
+            "extra": "mean: 128.3018001249978 msec\nrounds: 8"
+          },
+          {
+            "name": "test/test_codspeed_solver_cpu.py::test_solver_cpu_inclusive[grover4-gpmc-rust]",
+            "value": 43.75499003908889,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0009331761957472223",
+            "extra": "mean: 22.854536113632793 msec\nrounds: 44"
+          },
+          {
+            "name": "test/test_codspeed_solver_cpu.py::test_solver_cpu_inclusive[qft16-gpmc-rust]",
+            "value": 1.2047752264618672,
+            "unit": "iter/sec",
+            "range": "stddev: 0.011540200605207808",
+            "extra": "mean: 830.0303475999897 msec\nrounds: 5"
+          },
+          {
+            "name": "test/test_codspeed_solver_cpu.py::test_solver_cpu_inclusive[qft16-ganak-rust]",
+            "value": 1.9906478036431765,
+            "unit": "iter/sec",
+            "range": "stddev: 0.004552995429497769",
+            "extra": "mean: 502.3490334000087 msec\nrounds: 5"
+          },
+          {
+            "name": "test/test_codspeed_solver_cpu.py::test_solver_cpu_inclusive[qaoa7-gpmc-rust]",
+            "value": 27.490904435451764,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00006418658846238142",
+            "extra": "mean: 36.37566753571114 msec\nrounds: 28"
+          },
+          {
+            "name": "test/test_codspeed_solver_cpu.py::test_solver_cpu_inclusive[qaoa7-ganak-python]",
+            "value": 1.4147978852762246,
+            "unit": "iter/sec",
+            "range": "stddev: 0.02681359648935381",
+            "extra": "mean: 706.8147404000115 msec\nrounds: 5"
           }
         ]
       }

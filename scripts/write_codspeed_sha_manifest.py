@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts.gpmc_release_source_identity import source_commit as pinned_gpmc_source_commit
 from benchmarks.codspeed.case_registry import NATIVE_IDS
 from benchmarks.codspeed.suite_compat import (
-    load_catalog, normalize_manifest, suite_spec_digest,
+    candidate_source_hashes, load_catalog, normalize_manifest, suite_spec_digest,
 )
 
 def measured_cpu_model():
@@ -102,21 +102,8 @@ def write_manifest(path, *, expected_sha, family, instrument, shard=None,
         })
         # Source-pinned fixture identities prove the source configuration;
         # they do NOT imply that a particular candidate was measured.
-        fixtures = {}
-        root = Path(__file__).resolve().parents[1] / "benchmarks"
-        for candidate in suite.get("candidates", []):
-            family_root = "Feynman" if candidate["family"] == "feynman" else "MQTBench"
-            transpiled = ("h,y,z,t,tdg,cx" if family_root == "Feynman"
-                          else "h,ry,rz,cx")
-            left = root / family_root / candidate["qasm"]
-            right = root / family_root / transpiled / candidate["qasm"]
-            if not left.is_file() or not right.is_file():
-                raise ValueError(f"Missing pinned QASM pair for {candidate['id']}")
-            fixtures[candidate["id"]] = [
-                hashlib.sha256(left.read_bytes()).hexdigest(),
-                hashlib.sha256(right.read_bytes()).hexdigest(),
-            ]
-        document["candidate_fixture_sha256"] = fixtures
+        root = Path(__file__).resolve().parents[1]
+        document["candidate_fixture_sha256"] = candidate_source_hashes(suite, root)
         normalize_manifest(document)
     elif num_shards is not None and (num_shards != 5 or shard is None):
         raise ValueError("Legacy shard count is fixed at five")

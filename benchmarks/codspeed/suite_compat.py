@@ -37,6 +37,44 @@ def load_catalog(path: Path = CATALOG_FILE) -> dict:
     return data
 
 
+def candidate_source_hashes(suite: dict, root: Path) -> dict:
+    """Compute actual pair bytes, preserving legacy suites and explicit new pins."""
+    fixtures = {}
+    root = Path(root).resolve()
+    for candidate in suite.get("candidates", []):
+        case_id = candidate["id"]
+        if case_id in fixtures:
+            raise SuiteCompatibilityError("Duplicate candidate fixture identity")
+        if "pair_paths" in candidate or "pair_git_blob_sha1" in candidate:
+            paths = candidate.get("pair_paths")
+            pins = candidate.get("pair_git_blob_sha1")
+            if not isinstance(paths, list) or not isinstance(pins, list) or len(paths) != 2 or len(pins) != 2:
+                raise SuiteCompatibilityError("Incomplete explicit source pair")
+            hashes = []
+            for relative, pin in zip(paths, pins):
+                if not isinstance(relative, str) or not relative.startswith("benchmarks/") or Path(relative).is_absolute():
+                    raise SuiteCompatibilityError("Invalid explicit source path")
+                path = (root / relative).resolve()
+                if not path.is_relative_to(root / "benchmarks") or not path.is_file():
+                    raise SuiteCompatibilityError("Missing or escaped source fixture")
+                data = path.read_bytes()
+                blob = hashlib.sha1(f"blob {len(data)}\\0".encode() + data).hexdigest()
+                if blob != pin:
+                    raise SuiteCompatibilityError(f"Source fixture identity mismatch: {case_id}")
+                hashes.append(hashlib.sha256(data).hexdigest())
+            fixtures[case_id] = hashes
+        else:
+            family = "Feynman" if candidate["family"] == "feynman" else "MQTBench"
+            target = "h,y,z,t,tdg,cx" if family == "Feynman" else "h,ry,rz,cx"
+            left = root / "benchmarks" / family / candidate["qasm"]
+            right = root / "benchmarks" / family / target / candidate["qasm"]
+            if not left.is_file() or not right.is_file():
+                raise SuiteCompatibilityError(f"Missing pinned QASM pair for {case_id}")
+            fixtures[case_id] = [hashlib.sha256(left.read_bytes()).hexdigest(),
+                                 hashlib.sha256(right.read_bytes()).hexdigest()]
+    return fixtures
+
+
 def suite_spec_digest(suite: dict) -> str:
     """Stable versioned suite definition hash; never include runtime results."""
     if not isinstance(suite, dict) or not suite.get("suite_id"):

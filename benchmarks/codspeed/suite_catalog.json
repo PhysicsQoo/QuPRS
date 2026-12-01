@@ -164,6 +164,314 @@
         "test/test_MQT.py",
         "benchmarks/codspeed/test_mqt_qasm261_simulation.py"
       ]
+    },
+    {
+      "suite_id": "quprs-curated-e2e-simulation-v1",
+      "version": 1,
+      "state": "candidate-not-promoted",
+      "instrument": "simulation",
+      "measurement_scope": "verification_cpu_subprocess_included",
+      "simulation_track_subprocess": true,
+      "expected_backend_options": [
+        "python",
+        "rust"
+      ],
+      "primary_solvers": [
+        "gpmc",
+        "rawmocs"
+      ],
+      "route_qualification": "observe_hybrid_first_pair_only_actual_solver_invocation",
+      "reference_controls": [
+        "t1_neq",
+        "hh1_eq"
+      ],
+      "reference_solver": "ganak",
+      "candidate_count": 14,
+      "source_pair_count": 14,
+      "qualification_policy": "same source, method, strategy, tolerances and deadline; verify independent oracle, observed route and matched E2E cost before promotion",
+      "unfilled_family": "bv-no-existing-qasm-fixture-observed",
+      "candidates": [
+        {
+          "id": "ghz32",
+          "family": "ghz",
+          "qasm": "ghz_nativegates_ibm_qiskit_opt0_32.qasm",
+          "corpus": "qasm261",
+          "strategy": "straightforward",
+          "reverse": true,
+          "method": "hybrid",
+          "expected_verdict": "equivalent_or_phase",
+          "pair_paths": [
+            "benchmarks/MQTBench/qiskit-2.6.1-opt0/h,ry,rz,cx/ghz_nativegates_ibm_qiskit_opt0_32.qasm",
+            "benchmarks/MQTBench/ghz_nativegates_ibm_qiskit_opt0_32.qasm"
+          ],
+          "pair_git_blob_sha1": [
+            "749d3638f676f6bb6db9add6719ee77b2d039a66",
+            "07c16aaefc4b33750e86a73a0cf276fafe59f8cd"
+          ],
+          "evidence": "QUALIFICATION_REQUIRED",
+          "planned_cadence": "candidate_only"
+        },
+        {
+          "id": "graphstate16",
+          "family": "graphstate",
+          "qasm": "graphstate_nativegates_ibm_qiskit_opt0_16.qasm",
+          "corpus": "qasm261",
+          "strategy": "naive",
+          "reverse": false,
+          "method": "hybrid",
+          "expected_verdict": "equivalent_or_phase",
+          "pair_paths": [
+            "benchmarks/MQTBench/graphstate_nativegates_ibm_qiskit_opt0_16.qasm",
+            "benchmarks/MQTBench/qiskit-2.6.1-opt0/h,ry,rz,cx/graphstate_nativegates_ibm_qiskit_opt0_16.qasm"
+          ],
+          "pair_git_blob_sha1": [
+            "ab34308febb31ea9a49e9761a988aad7017f3487",
+            "4ffcb347802c64a1adc801fd0c33c1390e3aabe6"
+          ],
+          "evidence": "QUALIFICATION_REQUIRED",
+          "planned_cadence": "candidate_only"
+        },
+        {
+          "id": "qft16",
+          "family": "qft",
+          "qasm": "qft_nativegates_ibm_qiskit_opt0_16.qasm",
+          "corpus": "qasm261",
+          "strategy": "proportional",
+          "reverse": true,
+          "method": "hybrid",
+          "expected_verdict": "equivalent_or_phase",
+          "pair_paths": [
+            "benchmarks/MQTBench/qiskit-2.6.1-opt0/h,ry,rz,cx/qft_nativegates_ibm_qiskit_opt0_16.qasm",
+            "benchmarks/MQTBench/qft_nativegates_ibm_qiskit_opt0_16.qasm"
+          ],
+          "pair_git_blob_sha1": [
+            "98b492e6b60099424ea256ef527ebc011b0fe869",
+            "398b32262259af75fcf44ab711b77281818d0cc7"
+          ],
+          "evidence": "QUALIFICATION_REQUIRED",
+          "planned_cadence": "candidate_only"
+        },
+        {
+          "id": "qpeexact8",
+          "family": "qpeexact",
+          "qasm": "qpeexact_nativegates_ibm_qiskit_opt0_8.qasm",
+          "corpus": "historical",
+          "strategy": "proportional",
+          "reverse": false,
+          "method": "hybrid",
+          "expected_verdict": "equivalent_or_phase",
+          "pair_paths": [
+            "benchmarks/MQTBench/qpeexact_nativegates_ibm_qiskit_opt0_8.qasm",
+            "benchmarks/MQTBench/h,ry,rz,cx/qpeexact_nativegates_ibm_qiskit_opt0_8.qasm"
+          ],
+          "pair_git_blob_sha1": [
+            "4582df5b4cefe3cc69227d29eb2894ccd1c5412a",
+            "46a2b00a19bbc769aefa77eebb14fa262fd98302"
+          ],
+          "evidence": "QUALIFICATION_REQUIRED",
+          "planned_cadence": "candidate_only"
+        },
+        {
+          "id": "qpeinexact8",
+          "family": "qpeinexact",
+          "qasm": "qpeinexact_nativegates_ibm_qiskit_opt0_8.qasm",
+          "corpus": "historical",
+          "strategy": "proportional",
+          "reverse": false,
+          "method": "hybrid",
+          "expected_verdict": "equivalent_or_phase",
+          "pair_paths": [
+            "benchmarks/MQTBench/qpeinexact_nativegates_ibm_qiskit_opt0_8.qasm",
+            "benchmarks/MQTBench/h,ry,rz,cx/qpeinexact_nativegates_ibm_qiskit_opt0_8.qasm"
+          ],
+          "pair_git_blob_sha1": [
+            "65f0bf861d13f398c0f6059867e6d8cec7b08f15",
+            "8667aa6d6c20d1622e1a3e044f887e5b0f481eea"
+          ],
+          "evidence": "QUALIFICATION_REQUIRED",
+          "planned_cadence": "candidate_only"
+        },
+        {
+          "id": "grover4",
+          "family": "grover",
+          "qasm": "grover-noancilla_nativegates_ibm_qiskit_opt0_4.qasm",
+          "corpus": "qasm261",
+          "strategy": "proportional",
+          "reverse": true,
+          "method": "hybrid",
+          "expected_verdict": "equivalent_or_phase",
+          "pair_paths": [
+            "benchmarks/MQTBench/qiskit-2.6.1-opt0/h,ry,rz,cx/grover-noancilla_nativegates_ibm_qiskit_opt0_4.qasm",
+            "benchmarks/MQTBench/grover-noancilla_nativegates_ibm_qiskit_opt0_4.qasm"
+          ],
+          "pair_git_blob_sha1": [
+            "5fd20d5e80e909c33d95800405299465b6c6fc9f",
+            "0babf2aa735c17cf1e201baeea2874fe3c3ffcf8"
+          ],
+          "evidence": "QUALIFICATION_REQUIRED",
+          "planned_cadence": "candidate_only"
+        },
+        {
+          "id": "qaoa7",
+          "family": "qaoa",
+          "qasm": "qaoa_nativegates_ibm_qiskit_opt0_7.qasm",
+          "corpus": "qasm261",
+          "strategy": "proportional",
+          "reverse": false,
+          "method": "hybrid",
+          "expected_verdict": "equivalent_or_phase",
+          "pair_paths": [
+            "benchmarks/MQTBench/qaoa_nativegates_ibm_qiskit_opt0_7.qasm",
+            "benchmarks/MQTBench/qiskit-2.6.1-opt0/h,ry,rz,cx/qaoa_nativegates_ibm_qiskit_opt0_7.qasm"
+          ],
+          "pair_git_blob_sha1": [
+            "4c314c32caef3d2577d7efe849635bcbc2b2335f",
+            "a4885bafbe8fe72ded93788f5f602f0cb3681cd1"
+          ],
+          "evidence": "QUALIFICATION_REQUIRED",
+          "planned_cadence": "candidate_only"
+        },
+        {
+          "id": "vqe4",
+          "family": "vqe",
+          "qasm": "vqe_nativegates_ibm_qiskit_opt0_4.qasm",
+          "corpus": "qasm261",
+          "strategy": "proportional",
+          "reverse": false,
+          "method": "hybrid",
+          "expected_verdict": "equivalent_or_phase",
+          "pair_paths": [
+            "benchmarks/MQTBench/vqe_nativegates_ibm_qiskit_opt0_4.qasm",
+            "benchmarks/MQTBench/qiskit-2.6.1-opt0/h,ry,rz,cx/vqe_nativegates_ibm_qiskit_opt0_4.qasm"
+          ],
+          "pair_git_blob_sha1": [
+            "20e9fd16e5f464338c72c5da8bede32225791414",
+            "a7c037af0081aa39e6dcdd0a1a3454c00f87256d"
+          ],
+          "evidence": "QUALIFICATION_REQUIRED",
+          "planned_cadence": "candidate_only"
+        },
+        {
+          "id": "qnn4",
+          "family": "qnn",
+          "qasm": "qnn_nativegates_ibm_qiskit_opt0_4.qasm",
+          "corpus": "historical",
+          "strategy": "proportional",
+          "reverse": false,
+          "method": "hybrid",
+          "expected_verdict": "equivalent_or_phase",
+          "pair_paths": [
+            "benchmarks/MQTBench/qnn_nativegates_ibm_qiskit_opt0_4.qasm",
+            "benchmarks/MQTBench/h,ry,rz,cx/qnn_nativegates_ibm_qiskit_opt0_4.qasm"
+          ],
+          "pair_git_blob_sha1": [
+            "0a0997353a8cb5cbdac9e574e42a36015a8037db",
+            "2a0b1bef7c396944fbb1687a10f040979fb7fa50"
+          ],
+          "evidence": "QUALIFICATION_REQUIRED",
+          "planned_cadence": "candidate_only"
+        },
+        {
+          "id": "qwalk3",
+          "family": "qwalk",
+          "qasm": "qwalk-noancilla_nativegates_ibm_qiskit_opt0_3.qasm",
+          "corpus": "historical",
+          "strategy": "proportional",
+          "reverse": false,
+          "method": "hybrid",
+          "expected_verdict": "equivalent_or_phase",
+          "pair_paths": [
+            "benchmarks/MQTBench/qwalk-noancilla_nativegates_ibm_qiskit_opt0_3.qasm",
+            "benchmarks/MQTBench/h,ry,rz,cx/qwalk-noancilla_nativegates_ibm_qiskit_opt0_3.qasm"
+          ],
+          "pair_git_blob_sha1": [
+            "0960c698e44cb5320301f7bd4acdd892d9069db0",
+            "ea56fe6eb2ff58503931784f0ceb9bc2bb59fab2"
+          ],
+          "evidence": "QUALIFICATION_REQUIRED",
+          "planned_cadence": "candidate_only"
+        },
+        {
+          "id": "wstate4",
+          "family": "wstate",
+          "qasm": "wstate_nativegates_ibm_qiskit_opt0_4.qasm",
+          "corpus": "historical",
+          "strategy": "proportional",
+          "reverse": false,
+          "method": "hybrid",
+          "expected_verdict": "equivalent_or_phase",
+          "pair_paths": [
+            "benchmarks/MQTBench/wstate_nativegates_ibm_qiskit_opt0_4.qasm",
+            "benchmarks/MQTBench/h,ry,rz,cx/wstate_nativegates_ibm_qiskit_opt0_4.qasm"
+          ],
+          "pair_git_blob_sha1": [
+            "b929dc5eca00dd0771c8f28e0fda42c2abcb68bf",
+            "1744626787c08edc1070af0eb3c161c38c93d077"
+          ],
+          "evidence": "QUALIFICATION_REQUIRED",
+          "planned_cadence": "candidate_only"
+        },
+        {
+          "id": "tof3",
+          "family": "feynman",
+          "qasm": "tof_3.qasm",
+          "corpus": "feynman",
+          "strategy": "proportional",
+          "reverse": true,
+          "method": "hybrid",
+          "expected_verdict": "equivalent_or_phase",
+          "pair_paths": [
+            "benchmarks/Feynman/h,y,z,t,tdg,cx/tof_3.qasm",
+            "benchmarks/Feynman/tof_3.qasm"
+          ],
+          "pair_git_blob_sha1": [
+            "29bbf9c6304ae44cca84cb4a599b6d65636ac790",
+            "a918b651a16c9c600bb9c85f2c7546b21b200a04"
+          ],
+          "evidence": "QUALIFICATION_REQUIRED",
+          "planned_cadence": "candidate_only"
+        },
+        {
+          "id": "gf2_4_mult",
+          "family": "feynman",
+          "qasm": "gf2^4_mult.qasm",
+          "corpus": "feynman",
+          "strategy": "proportional",
+          "reverse": false,
+          "method": "hybrid",
+          "expected_verdict": "equivalent_or_phase",
+          "pair_paths": [
+            "benchmarks/Feynman/gf2^4_mult.qasm",
+            "benchmarks/Feynman/h,y,z,t,tdg,cx/gf2^4_mult.qasm"
+          ],
+          "pair_git_blob_sha1": [
+            "ff3e384fd36cea71f4ca74b673cc570bac11a40f",
+            "61de8c91e6ee46441f64c3775e0b64590ff5bb54"
+          ],
+          "evidence": "QUALIFICATION_REQUIRED",
+          "planned_cadence": "candidate_only"
+        },
+        {
+          "id": "vbe_adder3",
+          "family": "feynman",
+          "qasm": "vbe_adder_3.qasm",
+          "corpus": "feynman",
+          "strategy": "proportional",
+          "reverse": true,
+          "method": "hybrid",
+          "expected_verdict": "equivalent_or_phase",
+          "pair_paths": [
+            "benchmarks/Feynman/h,y,z,t,tdg,cx/vbe_adder_3.qasm",
+            "benchmarks/Feynman/vbe_adder_3.qasm"
+          ],
+          "pair_git_blob_sha1": [
+            "b31b2a6d83c5ebfe8d6c5c1de2d217c7f9b0721b",
+            "792e739e413f42a3bfbe0a413e09741e87a9668f"
+          ],
+          "evidence": "QUALIFICATION_REQUIRED",
+          "planned_cadence": "candidate_only"
+        }
+      ]
     }
   ]
 }

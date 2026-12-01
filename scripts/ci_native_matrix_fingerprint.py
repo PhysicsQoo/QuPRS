@@ -39,7 +39,7 @@ def resolved_packages(raw: str) -> list:
             return []
         result = []
         for row in rows:
-            if not isinstance(row, dict) or set(row) != {'name', 'version'}:
+            if not isinstance(row, dict) or set(row) not in ({'name', 'version'}, {'name', 'version', 'editable_project_location'}):
                 return []
             name, version = row['name'], row['version']
             if not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', name):

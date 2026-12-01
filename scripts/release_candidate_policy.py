@@ -114,18 +114,21 @@ def acquire_candidate(api, request, trusted_request_sha, output):
     return collect(api, policy, output)
 
 
-def verify_resolved_dependencies(env):
+def verify_resolved_dependencies(env, expected_version=None):
     from ci_native_matrix_fingerprint import resolved_packages
     rows = env.get('resolved_python_packages')
     require(isinstance(rows, list) and rows and resolved_packages(canonical(rows).decode()) == rows,
             'resolved dependency inventory missing or noncanonical')
     require(env.get('resolved_python_packages_sha256') == sha(canonical(rows)),
             'resolved dependency inventory digest mismatch')
-    require({'quprs', 'pip', 'pytest', 'maturin'} <= {row['name'] for row in rows},
+    versions = {row['name']: row['version'] for row in rows}
+    require({'quprs', 'pip', 'pytest', 'maturin'} <= set(versions),
             'resolved dependency inventory missing required packages')
+    if expected_version is not None:
+        require(versions['quprs'] == expected_version, 'installed source version mismatch')
 
 
-def verify_source_slot(raw_xml, report, witness, os_name, python, tree, revision, contract_sha, audit_xml, *, require_complete_science=True, require_resolved_dependencies=False):
+def verify_source_slot(raw_xml, report, witness, os_name, python, tree, revision, contract_sha, audit_xml, *, require_complete_science=True, require_resolved_dependencies=False, expected_version=None):
     """Replay actual JUnit and environment facts, never promote partial science to PASS."""
     import xml.etree.ElementTree as ET
     expected_os = 'Linux' if os_name.startswith('ubuntu') else 'macOS'
@@ -142,7 +145,7 @@ def verify_source_slot(raw_xml, report, witness, os_name, python, tree, revision
             and digest(env['rustc_sha256']) and digest(env['pip_sha256'])
             and all(env['native_libs'].get(n) for n in ('gmp','mpfr')), 'source environment mismatch')
     if require_resolved_dependencies or 'resolved_python_packages' in env or 'resolved_python_packages_sha256' in env:
-        verify_resolved_dependencies(env)
+        verify_resolved_dependencies(env, expected_version)
     prov = report['provenance']
     require(prov['github_sha'] == revision and prov['runner_os'] == expected_os and prov['runner_arch'] == expected_arch
             and prov['python'] == env['python'] and prov['runner_image'] == env['image_os']
@@ -185,6 +188,10 @@ def verify_release_ready_replay(folder, request, trusted_request_sha, *, require
     current_tree = subprocess.check_output(['git','rev-parse','HEAD^{tree}'], text=True).strip()
     require(current_tree == request['tree'], 'Release-Ready replay requires exact source tree')
     contract_sha = sha(Path('.github/workflows/pytest.yml').read_bytes())
+    expected_version = None
+    if require_resolved_dependencies:
+        from release_version import verify_source
+        _, expected_version = verify_source()
     native = verify_native_chain(folder, request, trusted_request_sha)
     receipt = load((folder/'acquisition-receipt.json').read_bytes())
     require(sha(canonical(receipt)) == request['acquisition_sha256'], 'acquisition changed')
@@ -208,7 +215,7 @@ def verify_release_ready_replay(folder, request, trusted_request_sha, *, require
                         require(all(z.getinfo(n).file_size <= 64*1024*1024 for n in z.namelist()), 'source evidence size')
                         facts = verify_source_slot(z.read('pytest-results.xml'),load(z.read('benchmark-evidence.json')),
                                                    load(z.read('native-matrix-evidence.json')),os_name,python,current_tree,
-                                                   request['revision'],contract_sha,audit_xml, require_complete_science=require_complete_science, require_resolved_dependencies=require_resolved_dependencies)
+                                                   request['revision'],contract_sha,audit_xml, require_complete_science=require_complete_science, require_resolved_dependencies=require_resolved_dependencies, expected_version=expected_version)
                 slots[f'{python}|{os_name}'] = dict(facts, artifact_id=row['id'], job_id=row['job_id'], attempt=row['producer_attempt'])
     return dict(schema=1,status='RELEASE_READY_REPLAY_VERIFIED_ONLY',tree=current_tree,revision=request['revision'],
                 run_id=request['run_id'],run_attempt=request['run_attempt'],acquisition_sha256=request['acquisition_sha256'],

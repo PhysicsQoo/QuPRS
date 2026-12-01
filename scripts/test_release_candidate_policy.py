@@ -168,6 +168,13 @@ class SourceReplayTests(unittest.TestCase):
         self.inventory();self.env['resolved_python_packages'].pop()
         self.env['resolved_python_packages_sha256']=sha(canonical(self.env['resolved_python_packages']))
         with self.assertRaisesRegex(ValueError,'required packages'):self.fresh()
+    def test_dependency_version_mismatch(self):
+        self.inventory()
+        with self.assertRaisesRegex(ValueError,'installed source version mismatch'):verify_resolved_dependencies(self.env,'0.18.2')
+        verify_resolved_dependencies(self.env,'1.0')
+    def test_editable_path_omitted(self):
+        from ci_native_matrix_fingerprint import resolved_packages
+        self.assertEqual(resolved_packages('[{"name":"QuPRS","version":"0.18.2","editable_project_location":"/private/path"}]'),[dict(name='quprs',version='0.18.2')])
     def test_dependency_url_not_inventory(self):
         from ci_native_matrix_fingerprint import resolved_packages
         self.assertEqual(resolved_packages('[{"name":"QuPRS","version":"https://example.invalid/token"}]'),[])

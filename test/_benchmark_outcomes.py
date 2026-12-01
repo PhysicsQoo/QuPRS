@@ -9,11 +9,10 @@ Definitive wrong verdicts and solver format errors remain hard failures.
 """
 
 import pytest
-from benchmarks.codspeed.outcome import classify, INCONCLUSIVE
+from benchmarks.codspeed.outcome import classify, INCONCLUSIVE, RESOURCE_LIMITS
 
 
 EXPECTED_EQUIVALENCE = frozenset({"equivalent", "equivalent*"})
-RESOURCE_LIMITS = frozenset({"Timeout", "MemoryOut"})
 
 
 def assert_benchmark_result(result, *, benchmark, file_name: str,

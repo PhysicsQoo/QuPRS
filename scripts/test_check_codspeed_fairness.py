@@ -82,6 +82,12 @@ class FairnessEvidenceTest(unittest.TestCase):
         with self.assertRaises(AssertionError):
             verify_api(self.path,SHA,"python")
 
+    def test_decisive_without_solver_invocation_rejected(self):
+        self.rows[0]["solver_invoked"]=False
+        self.write()
+        with self.assertRaises(AssertionError):
+            verify_api(self.path,SHA,"python")
+
     def test_wrong_decisive_and_execution_error_still_rejected(self):
         row = next(r for r in self.rows if r["case_id"]=="vqe4")
         for verdict in ("not_equivalent", "solver_error", "WMC output format error"):

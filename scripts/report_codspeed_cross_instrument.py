@@ -139,7 +139,7 @@ def validate_simulation(folder, sha, *, require_solver_inclusive=False, ci_costs
                 # The existing MQT test independently checks these two
                 # print-resolution limitations after the timed call. Do not
                 # allow arbitrary negative verdicts into the positive suite.
-                limited = (requested == "ganak" and row["quprs_solver_invoked"]
+                limited = (verdict == "not_equivalent" and requested == "ganak" and invoked is True
                     and original.startswith("test/test_MQT.py::")
                     and any(f"[{name}.qasm-" in original for name in (
                         "grover-noancilla_nativegates_ibm_qiskit_opt0_4",

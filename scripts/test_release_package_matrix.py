@@ -82,8 +82,9 @@ class MatrixTests(unittest.TestCase):
         with zipfile.ZipFile(io.BytesIO(api.zips[old_id])) as z:
             files = {n:z.read(n) for n in z.namelist()}
         name = "package-smoke.json" if "-smoke-" in logical else "build-receipt.json"
-        payload = load(files[name]); payload["consumer" if name == "package-smoke.json" else "checkout"]["run_attempt"] = 2
-        files[name] = canonical(payload)
+        if name in files:
+            payload = load(files[name]); payload["consumer" if name == "package-smoke.json" else "checkout"]["run_attempt"] = 2
+            files[name] = canonical(payload)
         b = io.BytesIO()
         with zipfile.ZipFile(b, "w") as z:
             for n, data in files.items(): z.writestr(n, data)
@@ -97,9 +98,10 @@ class MatrixTests(unittest.TestCase):
             prior = next((r for r in self.receipt["artifacts"] if r["id"] == a["id"] and r["job"] == row["job"]), None)
             if prior is None or a["id"] == old_id: continue
             aid = a["id"]+1000
-            api.artifacts.append(dict(a, id=aid, created_at="2026-01-01T00:02:30Z"))
+            sibling_name = a["name"].removesuffix("-attempt-1") + "-attempt-2"
+            api.artifacts.append(dict(a, id=aid, name=sibling_name, created_at="2026-01-01T00:02:30Z"))
             api.zips[aid] = api.zips[a["id"]]
-            api.logs[rerun["id"]] += (f"SHA256 digest of uploaded artifact zip is {a['digest'][7:]}\nArtifact {a['name']}.zip successfully finalized. Artifact ID {aid}\n").encode()
+            api.logs[rerun["id"]] += (f"SHA256 digest of uploaded artifact zip is {a['digest'][7:]}\nArtifact {sibling_name}.zip successfully finalized. Artifact ID {aid}\n").encode()
         original_json = api.json
         api.run = dict(api.run, run_attempt=2)
         def get_json(endpoint):
@@ -123,6 +125,26 @@ class MatrixTests(unittest.TestCase):
 
     def test_rerun_builder_invalidates_carried_smoke(self):
         self.rerun_slot("all-builds-dist-wheels-ubuntu-latest")
+        with self.assertRaisesRegex(ValueError, "consumer predates producer"): self.check()
+
+    def test_rerun_source_junit_preserves_other_evidence(self):
+        logical = "pytest-results-xml-ubuntu-latest-3.12"
+        self.rerun_slot(logical)
+        self.assertEqual(len(self.check()["assets"]), 5)
+        rows = self.receipt["artifacts"]
+        self.assertEqual([r["name"] for r in rows if r["producer_attempt"] == 2], [transport_name(logical, 2)])
+
+    def test_rerun_crate_preserves_other_evidence(self):
+        logical = "quprs-crate-admission"
+        self.rerun_slot(logical)
+        self.assertEqual(len(self.check()["assets"]), 5)
+        rows = self.receipt["artifacts"]
+        self.assertEqual([r["name"] for r in rows if r["producer_attempt"] == 2], [transport_name(logical, 2)])
+
+    def test_rerun_sdist_builder_invalidates_carried_smoke(self):
+        self.rerun_slot("all-builds-dist-sdist")
+        names = {r["name"] for r in self.receipt["artifacts"] if r["producer_attempt"] == 2}
+        self.assertEqual(names, {transport_name(n, 2) for n in ("all-builds-dist-sdist", "quprs-native-rust-source-candidate", "quprs-registry-notice-payload")})
         with self.assertRaisesRegex(ValueError, "consumer predates producer"): self.check()
 
     def test_wrong_reviewed_tree(self):

@@ -65,11 +65,24 @@ class PolicyTests(unittest.TestCase):
             self.assertFalse(r["publication_authorized"] or r["distribution_authorized"])
 
     def test_wrong_attempt_suffix_rejected(self):
-        api = API()
-        artifact = next(a for a in api.artifacts if a["name"].startswith("all-builds-dist-wheels-"))
-        artifact["name"] = artifact["name"].replace("-attempt-1", "-attempt-2")
-        with self.assertRaisesRegex(ValueError, "missing or ambiguous current artifact"):
-            api.compile()
+        _, inventory = required_inventory()
+        for logical in inventory:
+            with self.subTest(logical=logical):
+                api = API()
+                artifact = next(a for a in api.artifacts if a["name"] == transport_name(logical, 1))
+                artifact["name"] = transport_name(logical, 2)
+                with self.assertRaisesRegex(ValueError, "missing or ambiguous current artifact"):
+                    api.compile()
+
+    def test_every_required_slot_is_attempt_scoped(self):
+        _, inventory = required_inventory()
+        self.assertEqual(len(inventory), 46)
+        first = {transport_name(name, 1) for name in inventory}
+        second = {transport_name(name, 2) for name in inventory}
+        self.assertEqual(len(first), 46)
+        self.assertTrue(first.isdisjoint(second))
+        for invalid in (0, -1, True, "2"):
+            with self.assertRaises(ValueError): transport_name("quprs-crate-admission", invalid)
 
     def test_request_tamper_and_shrunk_inventory(self):
         api = API(); pin = sha(canonical(api.request)); api.request["run_id"] = 12

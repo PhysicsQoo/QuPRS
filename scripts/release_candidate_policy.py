@@ -45,10 +45,9 @@ def required_inventory():
 
 
 def transport_name(logical, attempt):
-    # Other historical evidence keeps its names until its own producer is migrated.
-    if logical.startswith(("all-builds-dist-", "quprs-wheel-smoke-", "quprs-sdist-smoke-")):
-        return f"{logical}-attempt-{attempt}"
-    return logical
+    # All required slots use the original producer attempt, never the aggregation attempt.
+    require(positive(attempt), "transport attempt")
+    return f"{logical}-attempt-{attempt}"
 
 
 def artifact_pages(api, endpoint):

@@ -113,7 +113,7 @@ jobs:
       - name: Offline bounded fairness receipt contracts
         run: python -m unittest discover -s scripts -p test_check_codspeed_fairness.py
       - name: Network-free CodSpeed bootstrap contracts
-        run: python3 -m unittest scripts.test_fetch_codspeed_runner scripts.test_bootstrap_codspeed
+        run: python3 -m unittest scripts.test_fetch_codspeed_runner scripts.test_bootstrap_codspeed scripts.test_codspeed_prefetch_identity
       - id: source_scope
         name: Require performance-bearing source changes before recurring measurement
         uses: actions/github-script@v7
@@ -215,11 +215,17 @@ jobs:
     if: ${{ needs.ci-impact.outputs.run_heavy == 'true' && github.event.action != 'edited' && !(github.event_name == 'workflow_dispatch' && inputs.pilot_only) }}
     runs-on: ubuntu-latest
     timeout-minutes: 8
+    outputs:
+      cli_artifact: ${{ steps.prefetch-identity.outputs.cli }}
+      ganak_artifact: ${{ steps.prefetch-identity.outputs.ganak }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - name: Identify immutable shared artifacts for this producer attempt
+        id: prefetch-identity
+        run: python3 scripts/codspeed_prefetch_identity.py names
       - name: Restore pinned Ganak archive cache
         uses: actions/cache@v4
         with:
@@ -245,10 +251,10 @@ jobs:
           echo "$expected  $archive" | sha256sum --check
       - uses: actions/upload-artifact@v4
         with:
-          name: quprs-ganak-2-8-0-linux-x64
+          name: ${{ steps.prefetch-identity.outputs.ganak }}
           path: rust/target/ganak-release-cache/
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 14
 
       - name: Restore pinned CodSpeed CLI archive cache
         uses: actions/cache@v4
@@ -264,10 +270,10 @@ jobs:
       - name: Publish immutable CLI archive for this run
         uses: actions/upload-artifact@v4
         with:
-          name: quprs-codspeed-cli-linux-x64
+          name: ${{ steps.prefetch-identity.outputs.cli }}
           path: ${{ runner.temp }}/quprs-codspeed-archive/
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 14
 
   codspeed:
     needs: [ci-impact, ganak-prefetch]
@@ -300,6 +306,8 @@ jobs:
         with:
           mode: simulation
           prefetched: 'true'
+          cli-artifact: ${{ needs.ganak-prefetch.outputs.cli_artifact }}
+          ganak-artifact: ${{ needs.ganak-prefetch.outputs.ganak_artifact }}
 
       - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v5
@@ -321,7 +329,7 @@ jobs:
       - name: Restore this-run pinned Ganak archive
         uses: actions/download-artifact@v4
         with:
-          name: quprs-ganak-2-8-0-linux-x64
+          name: ${{ needs.ganak-prefetch.outputs.ganak_artifact }}
           path: rust/target/ganak-release-cache
       - name: Fail closed on an invalid Ganak archive
         run: |
@@ -446,6 +454,8 @@ jobs:
         with:
           mode: walltime
           prefetched: 'true'
+          cli-artifact: ${{ needs.ganak-prefetch.outputs.cli_artifact }}
+          ganak-artifact: ${{ needs.ganak-prefetch.outputs.ganak_artifact }}
 
       - name: Checkout exact PR base on the SAME runner
         uses: actions/checkout@v4
@@ -458,7 +468,7 @@ jobs:
       - name: Restore this-run pinned Ganak archive
         uses: actions/download-artifact@v4
         with:
-          name: quprs-ganak-2-8-0-linux-x64
+          name: ${{ needs.ganak-prefetch.outputs.ganak_artifact }}
           path: rust/target/ganak-release-cache
       - name: Fail closed on an invalid Ganak archive
         run: |
@@ -594,12 +604,14 @@ jobs:
         with:
           mode: simulation
           prefetched: 'true'
+          cli-artifact: ${{ needs.ganak-prefetch.outputs.cli_artifact }}
+          ganak-artifact: ${{ needs.ganak-prefetch.outputs.ganak_artifact }}
 
       - uses: dtolnay/rust-toolchain@stable
       - name: Restore this-run pinned Ganak archive
         uses: actions/download-artifact@v4
         with:
-          name: quprs-ganak-2-8-0-linux-x64
+          name: ${{ needs.ganak-prefetch.outputs.ganak_artifact }}
           path: rust/target/ganak-release-cache
       - name: Fail closed on an invalid Ganak archive
         run: |
@@ -714,6 +726,8 @@ jobs:
         with:
           mode: simulation
           prefetched: 'true'
+          cli-artifact: ${{ needs.ganak-prefetch.outputs.cli_artifact }}
+          ganak-artifact: ${{ needs.ganak-prefetch.outputs.ganak_artifact }}
 
       - uses: actions/setup-python@v5
         with:
@@ -732,7 +746,7 @@ jobs:
         if: matrix.cohort == 'rust'
         uses: actions/download-artifact@v4
         with:
-          name: quprs-ganak-2-8-0-linux-x64
+          name: ${{ needs.ganak-prefetch.outputs.ganak_artifact }}
           path: rust/target/ganak-release-cache
       - name: Build locked Rust native verifier and provision pinned C++ solvers
         if: matrix.cohort == 'rust'

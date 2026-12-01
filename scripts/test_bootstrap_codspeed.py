@@ -142,3 +142,10 @@ class BootstrapContract(unittest.TestCase):
         with patch.object(b, "acquire", side_effect=AssertionError("must not re-download")):
             with self.assertRaises(IntegrityFailure):
                 b.prepare("simulation", self.root / "missing", self.root / "bin", self.root / "cache", prefetched=True)
+
+    def test_failed_prepare_invalidates_stale_receipt(self):
+        self.prepared()
+        with patch.object(b, "acquire", side_effect=IntegrityFailure("fixture failure")):
+            with self.assertRaises(IntegrityFailure):
+                b.prepare("simulation", self.root / "archive", self.root, self.root / "cache")
+        self.assertFalse((self.root / "preflight.json").exists())

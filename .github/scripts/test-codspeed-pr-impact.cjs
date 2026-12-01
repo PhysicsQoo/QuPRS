@@ -272,3 +272,13 @@ assert.equal((workflow.match(/uses: \.\/\.github\/actions\/run-codspeed/g)||[]).
 assert.doesNotMatch(workflow,/uses: CodSpeedHQ\/action|CURL_HOME/);
 assert.match(workflow,/Acquire official pinned CodSpeed CLI once/);
 assert.match(workflow,/simulation-track-subprocess: 'true'/);
+
+// Shared inputs use the successful producer's attempt, not the consumer's
+// attempt. Missing producer outputs must fail before download-all fallback.
+assert.equal((workflow.match(/cli-artifact: \$\{\{ needs\.ganak-prefetch\.outputs\.cli_artifact \}\}/g)||[]).length,4);
+assert.equal((workflow.match(/ganak-artifact: \$\{\{ needs\.ganak-prefetch\.outputs\.ganak_artifact \}\}/g)||[]).length,4);
+assert.equal((workflow.match(/name: \$\{\{ needs\.ganak-prefetch\.outputs\.ganak_artifact \}\}/g)||[]).length,4);
+assert.doesNotMatch(workflow,/name: quprs-(?:codspeed-cli-linux-x64|ganak-2-8-0-linux-x64)\s*$/m);
+const prepare = fs.readFileSync('.github/actions/prepare-codspeed/action.yml','utf8');
+assert.ok(prepare.indexOf('codspeed_prefetch_identity.py verify') < prepare.indexOf('uses: actions/download-artifact@v4'));
+assert.match(prepare,/name: \$\{\{ inputs\.cli-artifact \}\}/);

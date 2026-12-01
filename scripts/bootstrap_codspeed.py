@@ -92,6 +92,10 @@ def prepare(mode, cache, bin_dir, instruments, *, pin=None, prefetched=False):
     pin = json.loads(PIN_PATH.read_text()) if pin is None else pin
     if mode not in MODES:
         raise IntegrityFailure("unsupported mode")
+    # A failed new preflight must never leave a previous PASS usable.
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    receipt_path = bin_dir / "preflight.json"
+    receipt_path.unlink(missing_ok=True)
     name = archive_name()
     if prefetched:
         archive = cache / pin["version"] / pin["assets"][name]["sha256"] / name
@@ -124,8 +128,17 @@ def prepare(mode, cache, bin_dir, instruments, *, pin=None, prefetched=False):
         "cohort": cache_cohort(mode, pin, name),
         "status": "PREFLIGHT_PASS",
     }
-    receipt_path = bin_dir / "preflight.json"
-    receipt_path.write_text(json.dumps(receipt, sort_keys=True) + "\n")
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=bin_dir,
+                                         delete=False) as out:
+            tmp = Path(out.name)
+            out.write(json.dumps(receipt, sort_keys=True) + "\n")
+        os.replace(tmp, receipt_path)
+        tmp = None
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
     print(json.dumps(receipt, sort_keys=True))
     return receipt
 

@@ -8,14 +8,31 @@ inputs:
     required: false
     default: 'false'
     description: Restore the archive from this run's shared prefetch job
+  cli-artifact:
+    required: false
+    default: ''
+    description: Immutable CLI artifact name from successful prefetch producer
+  ganak-artifact:
+    required: false
+    default: ''
+    description: Matching Ganak artifact name from the same producer attempt
 runs:
   using: composite
   steps:
+    - name: Reject absent, foreign or mixed-attempt shared artifact identities
+      if: inputs.prefetched == 'true'
+      shell: bash
+      env:
+        CLI_ARTIFACT: ${{ inputs.cli-artifact }}
+        GANAK_ARTIFACT: ${{ inputs.ganak-artifact }}
+      run: |
+        set -euo pipefail
+        python3 scripts/codspeed_prefetch_identity.py verify --cli "$CLI_ARTIFACT" --ganak "$GANAK_ARTIFACT"
     - name: Restore this-run verified CLI archive
       if: inputs.prefetched == 'true'
       uses: actions/download-artifact@v4
       with:
-        name: quprs-codspeed-cli-linux-x64
+        name: ${{ inputs.cli-artifact }}
         path: ${{ runner.temp }}/quprs-codspeed-archive
     - name: Restore pinned CLI archive cache for optional jobs
       id: cli-cache

@@ -1,0 +1,144 @@
+"""Offline archive and measurement argument integrity tests."""
+import hashlib
+import json
+import os
+from types import SimpleNamespace
+from unittest.mock import patch
+from io import BytesIO
+from pathlib import Path
+import tarfile
+import tempfile
+import unittest
+
+from scripts import bootstrap_codspeed as b
+from scripts.fetch_codspeed_runner import IntegrityFailure
+
+
+class BootstrapContract(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+
+    def fixture(self, names):
+        archive = self.root / "fixture.tar.gz"
+        with tarfile.open(archive, "w:gz") as tar:
+            for name, kind in names:
+                data = b"unchanged upstream bytes"
+                member = tarfile.TarInfo(name)
+                member.type = kind
+                member.mode = 0o755
+                if kind == tarfile.REGTYPE:
+                    member.size = len(data)
+                    tar.addfile(member, BytesIO(data))
+                else:
+                    member.linkname = "/etc/passwd"
+                    tar.addfile(member)
+        return archive, {"size": archive.stat().st_size,
+                         "sha256": hashlib.sha256(archive.read_bytes()).hexdigest()}
+
+    def test_extract_exact_regular_cli(self):
+        path, pin = self.fixture([("codspeed-runner/codspeed", tarfile.REGTYPE)])
+        result = b.extract_cli(path, self.root / "bin/codspeed", pin)
+        self.assertEqual(result.read_bytes(), b"unchanged upstream bytes")
+
+    def test_reject_traversal(self):
+        path, pin = self.fixture([("../codspeed", tarfile.REGTYPE)])
+        with self.assertRaises(IntegrityFailure):
+            b.extract_cli(path, self.root / "bin/codspeed", pin)
+
+    def test_reject_link(self):
+        path, pin = self.fixture([("codspeed", tarfile.SYMTYPE)])
+        with self.assertRaises(IntegrityFailure):
+            b.extract_cli(path, self.root / "bin/codspeed", pin)
+
+    def test_reject_ambiguous_executable(self):
+        path, pin = self.fixture([("a/codspeed", tarfile.REGTYPE),
+                                  ("b/codspeed", tarfile.REGTYPE)])
+        with self.assertRaises(IntegrityFailure):
+            b.extract_cli(path, self.root / "bin/codspeed", pin)
+
+    def test_reject_bad_archive_digest(self):
+        path, pin = self.fixture([("codspeed", tarfile.REGTYPE)])
+        pin["sha256"] = "a" * 64
+        with self.assertRaises(IntegrityFailure):
+            b.extract_cli(path, self.root / "bin/codspeed", pin)
+
+    def prepared(self):
+        pin = json.loads(b.PIN_PATH.read_text())
+        name = b.archive_name()
+        dest = self.root / "codspeed"
+        dest.write_bytes(b"fixture executable")
+        (self.root / "preflight.json").write_text(json.dumps({
+            "schema": "quprs-codspeed-preflight-v1", "status": "PREFLIGHT_PASS",
+            "mode": "simulation", "version": pin["version"], "archive": name,
+            "archive_sha256": pin["assets"][name]["sha256"],
+            "executable_sha256": hashlib.sha256(dest.read_bytes()).hexdigest(),
+            "cohort": b.cache_cohort("simulation", pin, name),
+        }))
+        return dest
+
+    def measure(self, run, output):
+        with patch.object(b.subprocess, "run", side_effect=run), patch.dict(os.environ, {"GITHUB_OUTPUT":str(output)}):
+            return b.run_measurement("simulation", self.root, self.root / "cache",
+                                     "python -m pytest --codspeed", "", "true", "false", "true")
+
+    def test_official_args_and_fresh_run_id(self):
+        cli = self.prepared()
+        output = self.root / "output"
+        def run(args):
+            self.assertEqual(args, [str(cli), "run", "--mode=simulation",
+                f"--setup-cache-dir={self.root / 'cache'}", "--cycle-estimation=true",
+                "--exclude-allocations=false", "--simulation-track-subprocess",
+                "--", "python -m pytest --codspeed"])
+            output.write_text("run-id=official-fixture\n")
+            return SimpleNamespace(returncode=0)
+        self.assertEqual(self.measure(run, output), 0)
+
+    def test_stale_run_id_rejected(self):
+        self.prepared()
+        output = self.root / "output"
+        output.write_text("run-id=stale\n")
+        self.assertEqual(self.measure(lambda _: SimpleNamespace(returncode=0), output), 1)
+
+    def test_measurement_failure_not_retried(self):
+        self.prepared()
+        calls = []
+        def run(args):
+            calls.append(args)
+            return SimpleNamespace(returncode=3)
+        self.assertEqual(self.measure(run, self.root / "output"), 3)
+        self.assertEqual(len(calls), 1)
+
+    def test_changed_binary_rejected(self):
+        cli = self.prepared()
+        cli.write_bytes(b"modified executable")
+        with self.assertRaises(IntegrityFailure):
+            self.measure(lambda _: self.fail("must not execute changed binary"), self.root / "output")
+
+    def test_missing_preflight_rejected(self):
+        with self.assertRaisesRegex(IntegrityFailure, "preflight receipt"):
+            self.measure(lambda _: self.fail("must not run without preflight"), self.root / "output")
+
+    def test_malformed_preflight_rejected(self):
+        (self.root / "preflight.json").write_text("[]")
+        with self.assertRaisesRegex(IntegrityFailure, "preflight receipt"):
+            self.measure(lambda _: self.fail("must not run without preflight"), self.root / "output")
+
+    def test_missing_binary_rejected(self):
+        self.prepared().unlink()
+        with self.assertRaisesRegex(IntegrityFailure, "executable missing"):
+            self.measure(lambda _: self.fail("must not run without binary"), self.root / "output")
+
+    def test_duplicate_run_ids_rejected(self):
+        self.prepared()
+        output = self.root / "output"
+        def run(args):
+            output.write_text("run-id=one\nrun-id=two\n")
+            return SimpleNamespace(returncode=0)
+        self.assertEqual(self.measure(run, output), 1)
+
+    def test_prefetch_missing_fails_without_download(self):
+        with patch.object(b, "acquire", side_effect=AssertionError("must not re-download")):
+            with self.assertRaises(IntegrityFailure):
+                b.prepare("simulation", self.root / "missing", self.root / "bin", self.root / "cache", prefetched=True)

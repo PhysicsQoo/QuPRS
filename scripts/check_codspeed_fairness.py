@@ -4,13 +4,14 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import math
 from pathlib import Path
 
 CASES = {"t1_neq": "not_equivalent", "hh1_eq": "equivalent",
          "vqe4": "positive", "grover4": "positive"}
 SOLVERS = ("gpmc", "ganak", "rawmocs")
 CONTROLS = ["hh1_eq", "t1_neq"]
+PAIRS = {(case, solver) for case in CASES for solver in SOLVERS
+         if solver != "ganak" or case in CONTROLS}
 
 
 def one(folder, pattern):
@@ -28,12 +29,12 @@ def verify_api(folder, sha, backend):
     assert manifest["measurement_sha256"] == hashlib.sha256(raw.read_bytes()).hexdigest()
     measurements = json.loads(raw.read_text())["benchmarks"]
     prefix = "benchmarks/codspeed/test_rawmocs_matrix.py::test_rawmocs_solver_inclusive_matrix"
-    expected_uris = {f"{prefix}[{c}-{s}-{backend}-fair-v1]" for c in CASES for s in SOLVERS}
+    expected_uris = {f"{prefix}[{c}-{s}-{backend}-fair-v2]" for c, s in PAIRS}
     assert len(measurements) == len(expected_uris)
     assert {r["uri"] for r in measurements} == expected_uris
     rows = [json.loads(x) for x in one(folder, "**/rawmocs-matrix.jsonl").read_text().splitlines()]
     index = {(r["case_id"], r["solver"]): r for r in rows}
-    expected = {(c, s) for c in CASES for s in SOLVERS}
+    expected = PAIRS
     assert len(rows) == len(expected) and index.keys() == expected
     for (case, solver), row in index.items():
         assert row["backend"] == backend and row["fairness_pilot"] is True
@@ -48,14 +49,7 @@ def verify_api(folder, sha, backend):
         assert len(row["source_sha256"]) == 2 and all(
             len(h) == 64 and all(c in "0123456789abcdef" for c in h) for h in row["source_sha256"])
         wanted = {"equivalent", "equivalent*"} if CASES[case] == "positive" else {CASES[case]}
-        if row["classification"] == "EXTERNAL_GANAK_PRINT_LIMITATION":
-            d = row["print_resolution_distance"]
-            assert solver == "ganak" and CASES[case] == "positive"
-            assert row["verdict"] == "not_equivalent" and row["printed_verdict"] == "unknown"
-            assert row["precision_reason"] == "ganak_point_estimate_resolution_limited"
-            assert isinstance(d, (int, float)) and math.isfinite(d) and d > 1e-8
-        else:
-            assert row["classification"] == "EXPECTED_VERDICT" and row["verdict"] in wanted
+        assert row["classification"] == "EXPECTED_VERDICT" and row["verdict"] in wanted
     return index, manifest
 
 
@@ -68,7 +62,7 @@ def audit(folder, sha):
     assert native["ganak_timed_controls"] == CONTROLS and native["completed_output_count"] == 16
     assert native["ganak_e2e_measurement"] == "UNTIMED_SEMANTIC_ONLY"
     for case in CASES:
-        for solver in SOLVERS:
+        for solver in (s for s in SOLVERS if (case, s) in PAIRS):
             p, r = python[(case, solver)], rust[(case, solver)]
             for key in ("source_sha256", "method", "strategy", "reverse", "rawmocs_version", "rawmocs_revision"):
                 assert p[key] == r[key], (case, solver, key)
@@ -87,7 +81,8 @@ def audit(folder, sha):
     return {"sha": sha, "status": "BOUNDED_FAIRNESS_PILOT_EVIDENCE_COMPLETE",
             "api_case_count": len(python) + len(rust),
             "native_ganak_timed_controls": CONTROLS,
-            "native_ganak_hybrid_e2e": "PENDING_TIMEOUT_RESOLUTION",
+            "native_ganak_hybrid_e2e": "NOT_SCHEDULED_REFERENCE_SCOPE",
+            "api_ganak_hybrid_e2e": "NOT_SCHEDULED_REFERENCE_SCOPE",
             "api_runner_cohorts": [py_manifest.get("cpu_model"), rust_manifest.get("cpu_model")],
             "performance_certified": False,
             "matched_working_precision": False}

@@ -1,0 +1,33 @@
+'use strict';
+const {selectEvidence}=require('./codspeed-attempt-evidence.cjs');
+const fixture=require('./fixtures/codspeed-attempt-46562382142.json');
+function checkHistorical(select, input) {
+ const fresh=()=>JSON.parse(JSON.stringify(input));
+ const r=select(fresh());const old=r.selected.filter(x=>x.producer_attempt===1);const rerun=r.selected.filter(x=>x.producer_attempt===2);
+ if(old.length!==7||rerun.length!==1||rerun[0].id!==15447087627||rerun[0].producer_job_id!==142360093555||r.selected.some(x=>x.id===15446770515)||old.some(x=>!input.attempts[0].jobs.some(j=>j.id===x.producer_job_id)))throw Error("historical selection mismatch");
+ let count=1;
+ const negative=change=>{const f=fresh();change(f);let failed=false;try{select(f)}catch(e){failed=String(e).includes("EVIDENCE_INCOMPLETE")}if(!failed)throw Error("invalid historical evidence accepted");count++};
+ const rust=f=>f.attempts[1].jobs.find(j=>j.name==="Same SHA RaWMoCS / GPMC CPU (rust)");
+ const carried=f=>f.attempts[1].jobs.find(j=>j.name==="Same SHA native Rust CPU");
+ const artifact=f=>f.artifacts.find(a=>a.id===15447087627);
+ negative(f=>rust(f).conclusion="failure");
+ negative(f=>f.artifacts=f.artifacts.filter(a=>a.id!==15447087627));
+ negative(f=>f.artifacts.push({...artifact(f),id:99}));
+ negative(f=>artifact(f).expired=true);
+ negative(f=>artifact(f).digest="unknown");
+ negative(f=>artifact(f).workflow_run.id=43);
+ negative(f=>artifact(f).workflow_run.head_sha="a".repeat(40));
+ negative(f=>artifact(f).created_at="2026-01-01T01:00:00Z");
+ negative(f=>f.attempts[1].jobs.push({...rust(f),id:4}));
+ negative(f=>rust(f).run_id=43);
+ negative(f=>rust(f).head_sha="a".repeat(40));
+ negative(f=>rust(f).run_attempt=1);
+ negative(f=>f.attempts.pop());
+ negative(f=>artifact(f).id=15445808784);
+ negative(f=>f.required.push([...f.required[0]]));
+ negative(f=>carried(f).conclusion="failure");
+ negative(f=>carried(f).completed_at="2026-12-01T02:41:00Z");
+ negative(f=>f.attempts[1].jobs=f.attempts[1].jobs.filter(j=>j.name!==carried(f).name));
+ return {count,selected:r.selected.map(x=>({logical:x.logical,id:x.id,attempt:x.producer_attempt,job:x.producer_job_id}))};
+}
+console.log('CODSPEED_ATTEMPT_SELECTION_PASS',checkHistorical(selectEvidence,fixture).count);

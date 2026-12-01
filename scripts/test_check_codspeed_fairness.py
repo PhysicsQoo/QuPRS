@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from scripts.check_codspeed_fairness import CASES, SOLVERS, verify_api
+from scripts.check_codspeed_fairness import CASES, PAIRS, verify_api
 
 SHA = "a" * 40
 
@@ -21,15 +21,15 @@ class FairnessEvidenceTest(unittest.TestCase):
                  scope="solver_inclusive_end_to_end_simulation",
                  requested_gpmc_digits=30, requested_rr_tolerance=1e-10,
                  requested_distance_tolerance=1e-8, requested_phase_tolerance=1e-8,
-                 method="hybrid" if v=="positive" else "wmc_only",
+                 method="hybrid" if CASES[c]=="positive" else "wmc_only",
                  source_sha256=["a"*64,"b"*64], strategy="proportional",
                  reverse=False, rawmocs_version="0.5.1", rawmocs_revision="fixture",
                  classification="EXPECTED_VERDICT",
-                 verdict="equivalent" if v=="positive" else v)
-            for c,v in CASES.items() for s in SOLVERS]
+                 verdict="equivalent" if CASES[c]=="positive" else CASES[c])
+            for c,s in sorted(PAIRS)]
         prefix = "benchmarks/codspeed/test_rawmocs_matrix.py::test_rawmocs_solver_inclusive_matrix"
-        self.measurements = [{"uri":f"{prefix}[{c}-{s}-python-fair-v1]"}
-                             for c in CASES for s in SOLVERS]
+        self.measurements = [{"uri":f"{prefix}[{c}-{s}-python-fair-v2]"}
+                             for c,s in sorted(PAIRS)]
 
     def write(self):
         raw = json.dumps({"benchmarks":self.measurements}).encode()
@@ -43,7 +43,7 @@ class FairnessEvidenceTest(unittest.TestCase):
 
     def test_complete_fixture(self):
         self.write()
-        self.assertEqual(len(verify_api(self.path,SHA,"python")[0]),12)
+        self.assertEqual(len(verify_api(self.path,SHA,"python")[0]),10)
 
     def test_missing_solver_rejected(self):
         self.rows.pop()
@@ -69,16 +69,10 @@ class FairnessEvidenceTest(unittest.TestCase):
         with self.assertRaises(AssertionError):
             verify_api(self.path,SHA,"python")
 
-    def test_precision_limit_not_EQ(self):
-        row=next(r for r in self.rows if r["case_id"]=="vqe4" and r["solver"]=="ganak")
-        row.update(classification="EXTERNAL_GANAK_PRINT_LIMITATION",
-                   verdict="not_equivalent", printed_verdict="unknown",
-                   precision_reason="ganak_point_estimate_resolution_limited",
-                   print_resolution_distance=1e-7)
-        self.write()
-        verified,_=verify_api(self.path,SHA,"python")
-        self.assertEqual(verified["vqe4","ganak"]["verdict"],"not_equivalent")
-        row["print_resolution_distance"]=1e-9
+    def test_unrequested_ganak_hybrid_rejected(self):
+        row = dict(next(r for r in self.rows if r["case_id"]=="grover4" and r["solver"]=="gpmc"))
+        row["solver"] = "ganak"
+        self.rows.append(row)
         self.write()
         with self.assertRaises(AssertionError):
             verify_api(self.path,SHA,"python")

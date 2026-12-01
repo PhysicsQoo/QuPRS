@@ -330,8 +330,10 @@ def produce(folder, sha, base_sha, *, require_solver_cpu=False, require_memory=F
         validate_optional_export(folder, "python-core", "simulation", sha,
                                  "python-core-codspeed.json", len(PYTHON_CORE_CASE_IDS))
     if require_solver_cpu:
-        validate_optional_export(folder, "solver-cpu", "simulation", sha,
-                                 "solver-cpu.json", 7)
+        # The manual legacy solver-only export is a separate logical cohort.
+        # Do not search the Python API/other solver-cpu manifests for its bytes.
+        validate_optional_export(folder / "quprs-sha-solver-cpu", "solver-cpu",
+                                 "simulation", sha, "solver-cpu.json", 7)
     if require_cross_method:
         validate_optional_export(folder, "cross-method", "simulation", sha,
                                  "cross-method-simulation.json", 8)

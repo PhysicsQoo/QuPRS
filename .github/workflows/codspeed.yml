@@ -18,8 +18,15 @@ on:
       - 'benchmarks/**'  # Benchmark fixtures and inputs are performance-sensitive.
       - 'pyproject.toml'
       - '.github/workflows/codspeed.yml'
+      - '.github/actions/prepare-codspeed/**'
+      - '.github/actions/run-codspeed/**'
+      - 'scripts/*codspeed*.py'
+      - 'scripts/codspeed-runner-pin.json'
       - '.github/scripts/ci-impact-reuse.cjs'
       - '.github/scripts/codspeed-pr-impact.cjs'
+      - '.github/scripts/codspeed-attempt-evidence.cjs'
+      - '.github/scripts/test-codspeed-attempt-evidence.cjs'
+      - '.github/scripts/fixtures/codspeed-attempt-*.json'
       - '.github/scripts/codspeed-metadata-only.cjs'
       - '.github/scripts/test-ci-impact-reuse.cjs'
       - 'scripts/check_codspeed_shards.py'
@@ -60,7 +67,7 @@ on:
         required: false
         default: false
       include_solver_fairness:
-        description: "Opt-in bounded three-solver API/native control fairness pilot"
+        description: 'Opt-in paired GPMC/RaWMoCS API E2E with bounded Ganak controls'
         type: boolean
         required: false
         default: false
@@ -101,13 +108,17 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Reject conflicting fairness pilot selections
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.include_solver_fairness && (inputs.include_solver_cpu || inputs.pilot_only) }}
-        run: exit 1
       - name: CodSpeed-specific source-impact negative contracts
         run: node .github/scripts/test-codspeed-pr-impact.cjs
-      - name: Offline three-solver fairness receipt contracts
-        run: python -m unittest discover -s scripts -p test_check_codspeed_fairness.py
+      - name: Reject incompatible explicit fairness selections
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.include_solver_fairness && (inputs.include_solver_cpu || inputs.pilot_only) }}
+        run: exit 1
+      - name: Offline bounded fairness evidence contracts
+        run: python3 -m unittest scripts.test_check_codspeed_fairness scripts.test_restore_codspeed_attempt_evidence
+      - name: Offline attempt-selection contracts
+        run: node .github/scripts/test-codspeed-attempt-evidence.cjs
+      - name: Network-free CodSpeed bootstrap contracts
+        run: python3 -m unittest scripts.test_fetch_codspeed_runner scripts.test_bootstrap_codspeed
       - id: source_scope
         name: Require performance-bearing source changes before recurring measurement
         uses: actions/github-script@v7
@@ -140,7 +151,6 @@ jobs:
               if (files.some(f => fairnessPaths.has(f.filename) || fairnessPaths.has(f.previous_filename))) {
                 core.setOutput('run_fairness', 'true');
                 core.setOutput('run_source', 'true');
-                core.info('Three-solver fairness source changed: require bounded pilot on exact HEAD.');
                 return;
               }
               // GitHub partial diff hunks cannot certify Cargo.lock contents.
@@ -239,10 +249,30 @@ jobs:
           echo "$expected  $archive" | sha256sum --check
       - uses: actions/upload-artifact@v4
         with:
-          name: quprs-ganak-2-8-0-linux-x64
+          # Retry attempts may coexist; never delete a prior transport artifact.
+          name: quprs-ganak-2-8-0-linux-x64-attempt-${{ github.run_attempt }}
           path: rust/target/ganak-release-cache/
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 14
+
+      - name: Restore pinned CodSpeed CLI archive cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/quprs-codspeed-archive
+          key: quprs-codspeed-cli-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/codspeed-runner-pin.json') }}
+      - name: Acquire official pinned CodSpeed CLI once
+        run: |
+          set -euo pipefail
+          python3 scripts/fetch_codspeed_runner.py \
+            --asset codspeed-runner-x86_64-unknown-linux-musl.tar.gz \
+            --cache "$RUNNER_TEMP/quprs-codspeed-archive"
+      - name: Publish immutable CLI archive for this run
+        uses: actions/upload-artifact@v4
+        with:
+          name: quprs-codspeed-cli-linux-x64-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/quprs-codspeed-archive/
+          if-no-files-found: error
+          retention-days: 14
 
   codspeed:
     needs: [ci-impact, ganak-prefetch]
@@ -270,6 +300,12 @@ jobs:
           submodules: recursive
           fetch-depth: 0
 
+      - name: Prepare pinned CodSpeed tools before compilation
+        uses: ./.github/actions/prepare-codspeed
+        with:
+          mode: simulation
+          prefetched: 'true'
+
       - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v5
         with:
@@ -290,7 +326,9 @@ jobs:
       - name: Restore this-run pinned Ganak archive
         uses: actions/download-artifact@v4
         with:
-          name: quprs-ganak-2-8-0-linux-x64
+          # Same-run transport only; the exact archive digest is checked below.
+          pattern: quprs-ganak-2-8-0-linux-x64-attempt-*
+          merge-multiple: true
           path: rust/target/ganak-release-cache
       - name: Fail closed on an invalid Ganak archive
         run: |
@@ -356,19 +394,20 @@ jobs:
         if: matrix.shard_id == 0
         uses: actions/upload-artifact@v4
         with:
-          name: quprs-sha-walltime-handoff
+          name: quprs-sha-walltime-handoff-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/walltime-handoff.json
           if-no-files-found: error
+          retention-days: 14
       - name: Verify exact HEAD source
         run: test "$(git rev-parse HEAD)" = "$HEAD_SHA"
 
       - name: Run benchmarks
-        uses: CodSpeedHQ/action@v5
+        uses: ./.github/actions/run-codspeed
         env:
-          # Only this upstream action receives bounded curl retries.
-          CURL_HOME: ${{ github.workspace }}/.github/codspeed-download
           QUPRS_CODSPEED_COST_SHARD: ${{ matrix.shard_id }}
         with:
+          gh-matrix: ${{ toJson(matrix) }}
+          gh-strategy: ${{ toJson(strategy) }}
           mode: simulation
           # v5 estimates CPU cycles rather than the pre-v5 simulation metric.
           # Do not compare v5 reports against pre-v5 measurements.
@@ -384,7 +423,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: quprs-sha-simulation-${{ matrix.shard_id }}
+          name: quprs-sha-simulation-${{ matrix.shard_id }}-attempt-${{ github.run_attempt }}
           path: |
             ${{ env.QUPRS_CODSPEED_EXPORT }}
             ${{ runner.temp }}/manifest.json
@@ -410,6 +449,12 @@ jobs:
           submodules: recursive
           persist-credentials: false
 
+      - name: Prepare pinned CodSpeed tools before compilation
+        uses: ./.github/actions/prepare-codspeed
+        with:
+          mode: walltime
+          prefetched: 'true'
+
       - name: Checkout exact PR base on the SAME runner
         uses: actions/checkout@v4
         with:
@@ -421,7 +466,9 @@ jobs:
       - name: Restore this-run pinned Ganak archive
         uses: actions/download-artifact@v4
         with:
-          name: quprs-ganak-2-8-0-linux-x64
+          # Same-run transport only; the exact archive digest is checked below.
+          pattern: quprs-ganak-2-8-0-linux-x64-attempt-*
+          merge-multiple: true
           path: rust/target/ganak-release-cache
       - name: Fail closed on an invalid Ganak archive
         run: |
@@ -483,11 +530,10 @@ jobs:
           "$RUNNER_TEMP/quprs-pr-walltime-head/bin/python" -m pytest benchmarks/codspeed/test_pr_solver_walltime.py --collect-only -q
 
       - name: CodSpeed paired end-to-end GPMC/Ganak WallTime
-        uses: CodSpeedHQ/action@v5
-        env:
-          # Only this upstream action receives bounded curl retries.
-          CURL_HOME: ${{ github.workspace }}/.github/codspeed-download
+        uses: ./.github/actions/run-codspeed
         with:
+          gh-matrix: ${{ toJson(matrix) }}
+          gh-strategy: ${{ toJson(strategy) }}
           mode: walltime
           run: ${{ runner.temp }}/quprs-pr-walltime-head/bin/python -m pytest benchmarks/codspeed/test_pr_solver_walltime.py -q --codspeed --codspeed-max-rounds=3 --codspeed-max-time=10
 
@@ -525,7 +571,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: paired-codspeed-walltime-provenance
+          name: paired-codspeed-walltime-provenance-attempt-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/pr-walltime-base-freeze.txt
             ${{ runner.temp }}/pr-walltime-head-freeze.txt
@@ -553,11 +599,19 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           submodules: recursive
           persist-credentials: false
+      - name: Prepare pinned CodSpeed tools before compilation
+        uses: ./.github/actions/prepare-codspeed
+        with:
+          mode: simulation
+          prefetched: 'true'
+
       - uses: dtolnay/rust-toolchain@stable
       - name: Restore this-run pinned Ganak archive
         uses: actions/download-artifact@v4
         with:
-          name: quprs-ganak-2-8-0-linux-x64
+          # Same-run transport only; the exact archive digest is checked below.
+          pattern: quprs-ganak-2-8-0-linux-x64-attempt-*
+          merge-multiple: true
           path: rust/target/ganak-release-cache
       - name: Fail closed on an invalid Ganak archive
         run: |
@@ -574,11 +628,10 @@ jobs:
           cargo metadata --locked --no-deps --format-version 1 >/dev/null
           cargo codspeed build
       - name: CodSpeed Rust CPU
-        uses: CodSpeedHQ/action@v5
-        env:
-          # Only this upstream action receives bounded curl retries.
-          CURL_HOME: ${{ github.workspace }}/.github/codspeed-download
+        uses: ./.github/actions/run-codspeed
         with:
+          gh-matrix: ${{ toJson(matrix) }}
+          gh-strategy: ${{ toJson(strategy) }}
           mode: simulation
           run: cd benchmarks/rust_core && cargo codspeed run
       - name: Record exact native source and expected versioned identities
@@ -588,7 +641,7 @@ jobs:
             --output "$RUNNER_TEMP/manifest.json"
       - uses: actions/upload-artifact@v4
         with:
-          name: quprs-sha-rust-core-simulation
+          name: quprs-sha-rust-core-simulation-attempt-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/manifest.json
             benchmarks/rust_core/Cargo.lock
@@ -608,6 +661,11 @@ jobs:
           ref: ${{ github.sha }}
           submodules: recursive
           persist-credentials: false
+      - name: Prepare pinned CodSpeed tools before compilation
+        uses: ./.github/actions/prepare-codspeed
+        with:
+          mode: memory
+
       - uses: dtolnay/rust-toolchain@stable
       - name: Prepare source-pinned memory benchmark
         run: |
@@ -619,11 +677,10 @@ jobs:
           cargo metadata --locked --no-deps --format-version 1 >/dev/null
           cargo codspeed build
       - name: CodSpeed Rust Memory
-        uses: CodSpeedHQ/action@v5
-        env:
-          # Only this upstream action receives bounded curl retries.
-          CURL_HOME: ${{ github.workspace }}/.github/codspeed-download
+        uses: ./.github/actions/run-codspeed
         with:
+          gh-matrix: ${{ toJson(matrix) }}
+          gh-strategy: ${{ toJson(strategy) }}
           mode: memory
           run: cd benchmarks/rust_core && cargo codspeed run
       - name: Record memory source
@@ -633,7 +690,7 @@ jobs:
             --output "$RUNNER_TEMP/manifest.json"
       - uses: actions/upload-artifact@v4
         with:
-          name: quprs-sha-rust-core-memory
+          name: quprs-sha-rust-core-memory-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/manifest.json
           if-no-files-found: error
           retention-days: 14
@@ -664,6 +721,12 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           submodules: recursive
           persist-credentials: false
+      - name: Prepare pinned CodSpeed tools before compilation
+        uses: ./.github/actions/prepare-codspeed
+        with:
+          mode: simulation
+          prefetched: 'true'
+
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -681,7 +744,9 @@ jobs:
         if: matrix.cohort == 'rust'
         uses: actions/download-artifact@v4
         with:
-          name: quprs-ganak-2-8-0-linux-x64
+          # Same-run transport only; the exact archive digest is checked below.
+          pattern: quprs-ganak-2-8-0-linux-x64-attempt-*
+          merge-multiple: true
           path: rust/target/ganak-release-cache
       - name: Build locked Rust native verifier and provision pinned C++ solvers
         if: matrix.cohort == 'rust'
@@ -726,7 +791,7 @@ jobs:
               maturin develop --locked --release -E dev
             fi
           fi
-      - name: Install exact official RaWMoCS Python source (manual matrix only)
+      - name: Install exact official RaWMoCS Python source (scoped API matrix)
         if: matrix.cohort == 'python' || matrix.cohort == 'python-fair'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -748,10 +813,10 @@ jobs:
       - name: Native Rust and C++ solver-inclusive Simulation
         id: native_simulation
         if: matrix.cohort == 'rust'
-        uses: CodSpeedHQ/action@v5
-        env:
-          CURL_HOME: ${{ github.workspace }}/.github/codspeed-download
+        uses: ./.github/actions/run-codspeed
         with:
+          gh-matrix: ${{ toJson(matrix) }}
+          gh-strategy: ${{ toJson(strategy) }}
           mode: simulation
           cycle-estimation: 'true'
           exclude-allocations: 'false'
@@ -764,10 +829,10 @@ jobs:
         run: python benchmarks/codspeed/native_solver_matrix.py audit
       - name: Measure verifier plus Solver CPU
         if: matrix.cohort != 'rust'
-        uses: CodSpeedHQ/action@v5
-        env:
-          CURL_HOME: ${{ github.workspace }}/.github/codspeed-download
+        uses: ./.github/actions/run-codspeed
         with:
+          gh-matrix: ${{ toJson(matrix) }}
+          gh-strategy: ${{ toJson(strategy) }}
           mode: simulation
           cycle-estimation: 'true'
           exclude-allocations: 'false'
@@ -792,7 +857,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ${{ matrix.cohort == 'legacy' && 'quprs-sha-solver-cpu' || format('quprs-sha-rawmocs-cpu-{0}', matrix.cohort) }}
+          name: ${{ matrix.cohort == 'legacy' && 'quprs-sha-solver-cpu' || format('quprs-sha-rawmocs-cpu-{0}', matrix.cohort) }}-attempt-${{ github.run_attempt }}
           path: |
             ${{ env.QUPRS_CODSPEED_EXPORT }}
             ${{ runner.temp }}/manifest.json
@@ -850,28 +915,46 @@ jobs:
           if [[ "$PYTHON_CORE" == true ]]; then
             test "${{ needs.python-core.result }}" = success
           fi
-      - name: Download original current-run instrument results
-        uses: actions/download-artifact@v4
+      - name: Select only successful attempt-scoped evidence by immutable ID
+        uses: actions/github-script@v7
         with:
-          pattern: quprs-sha-*
-          path: cross-evidence
-          merge-multiple: false
-      - name: Download current-run Solver-inclusive report
-        if: ${{ env.BASE_SHA != '' }}
-        uses: actions/download-artifact@v4
-        with:
-          name: paired-codspeed-walltime-provenance
-          path: cross-evidence/walltime-report
+          script: |
+            const fs = require('node:fs');
+            const {selectEvidence} = require('./.github/scripts/codspeed-attempt-evidence.cjs');
+            const runId = context.runId;
+            const attempt = Number(process.env.GITHUB_RUN_ATTEMPT);
+            const args = {...context.repo,run_id:runId,per_page:100};
+            const attempts = [];
+            for (let i=1; i<=attempt; i++) {
+              const jobs = await github.paginate('GET /repos/{owner}/{repo}/actions/runs/{run_id}/attempts/{attempt_number}/jobs', {...args,attempt_number:i});
+              attempts.push({attempt:i,jobs});
+            }
+            const artifacts = await github.paginate(github.rest.actions.listWorkflowRunArtifacts,args);
+            const required = Array.from({length:5},(_,i)=>['quprs-sha-simulation-'+i,'Run benchmarks (3.12, '+i+', 5)']);
+            required.push(['quprs-sha-walltime-handoff','Run benchmarks (3.12, 0, 5)'],
+              ['quprs-sha-rust-core-simulation','Same SHA native Rust CPU'],
+              ['quprs-sha-rawmocs-cpu-rust','Same SHA RaWMoCS / GPMC CPU (rust)']);
+            if (process.env.BASE_SHA) required.push(['paired-codspeed-walltime-provenance','Paired Solver-inclusive CodSpeed WallTime']);
+            if (process.env.RUST_MEMORY==='true') required.push(['quprs-sha-rust-core-memory','Same SHA native Rust Memory (manual)']);
+            if (process.env.PYTHON_CORE==='true') required.push(['quprs-sha-python-core','SAME-SHA Python native-code CPU (opt-in)']);
+            if (process.env.SOLVER_CPU==='true') required.push(['quprs-sha-solver-cpu','Same SHA Solver subprocess CPU (manual)'],['quprs-sha-rawmocs-cpu-python','Same SHA RaWMoCS / GPMC CPU (python)']);
+            if (process.env.SOLVER_FAIRNESS==='true') required.push(['quprs-sha-rawmocs-cpu-python-fair','Same SHA RaWMoCS / GPMC CPU (python-fair)'],['quprs-sha-rawmocs-cpu-rust-api','Same SHA RaWMoCS / GPMC CPU (rust-api)']);
+            if (process.env.CROSS_METHOD==='true') for(const mode of ['simulation','walltime']) required.push(['quprs-sha-cross-method-'+mode,'Same SHA expanded cross-method '+mode+' (manual)']);
+            const selection = selectEvidence({runId,attempt,sha:process.env.HEAD_SHA,required,attempts,artifacts});
+            fs.writeFileSync('codspeed-attempt-selection.json',JSON.stringify(selection,null,2)+'\n');
+      - name: Verify exact ZIP bytes and restore isolated evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/restore_codspeed_attempt_evidence.py --selection codspeed-attempt-selection.json --destination cross-evidence --sha "$HEAD_SHA"
       - name: Require exact-SHA native Simulation and ten-case semantic handoff
         run: |
           set -euo pipefail
           python scripts/check_codspeed_walltime_handoff.py audit --sha "$HEAD_SHA" --artifacts cross-evidence \
             --walltime-base-sha "$BASE_SHA" --summary "$GITHUB_STEP_SUMMARY" \
             --output simulation-first-receipt.json
-      - name: Check requested three-solver fairness pilot evidence
+      - name: Check bounded API E2E and Ganak reference evidence
         if: ${{ env.SOLVER_FAIRNESS == 'true' }}
-        run: |
-          python scripts/check_codspeed_fairness.py --sha "$HEAD_SHA" --artifacts cross-evidence --output solver-fairness-receipt.json
+        run: python3 scripts/check_codspeed_fairness.py --sha "$HEAD_SHA" --artifacts cross-evidence --output solver-fairness-receipt.json
       - name: Check exact SHA, five shards, native core, and Solver verdict
         shell: bash
         run: |
@@ -889,10 +972,11 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: quprs-cross-instrument-audit
+          name: quprs-cross-instrument-audit-attempt-${{ github.run_attempt }}
           path: |
             cross-instrument-report.json
             simulation-first-receipt.json
+            codspeed-attempt-selection.json
             solver-fairness-receipt.json
           if-no-files-found: warn
           retention-days: 14
@@ -917,6 +1001,11 @@ jobs:
           ref: ${{ github.sha }}
           submodules: recursive
           persist-credentials: false
+      - name: Prepare pinned CodSpeed tools before compilation
+        uses: ./.github/actions/prepare-codspeed
+        with:
+          mode: ${{ matrix.mode }}
+
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.base_sha }}
@@ -943,11 +1032,10 @@ jobs:
           done
           "$RUNNER_TEMP/cross-method-head/bin/python" -m pip install --disable-pip-version-check pytest-codspeed==5.0.3
       - name: Run same-source cross-method instrument
-        uses: CodSpeedHQ/action@v5
-        env:
-          # Only this upstream action receives bounded curl retries.
-          CURL_HOME: ${{ github.workspace }}/.github/codspeed-download
+        uses: ./.github/actions/run-codspeed
         with:
+          gh-matrix: ${{ toJson(matrix) }}
+          gh-strategy: ${{ toJson(strategy) }}
           mode: ${{ matrix.mode }}
           simulation-track-subprocess: 'true'
           cycle-estimation: 'true'
@@ -960,7 +1048,7 @@ jobs:
             --output "$RUNNER_TEMP/manifest.json"
       - uses: actions/upload-artifact@v4
         with:
-          name: quprs-sha-cross-method-${{ matrix.mode }}
+          name: quprs-sha-cross-method-${{ matrix.mode }}-attempt-${{ github.run_attempt }}
           path: |
             ${{ env.QUPRS_CODSPEED_EXPORT }}
             ${{ runner.temp }}/manifest.json
@@ -984,6 +1072,11 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           submodules: recursive
           persist-credentials: false
+      - name: Prepare pinned CodSpeed tools before compilation
+        uses: ./.github/actions/prepare-codspeed
+        with:
+          mode: walltime
+
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -1011,11 +1104,10 @@ jobs:
             python -m pytest benchmarks/codspeed/test_codspeed_candidate_pilot.py -q --collect-only
           fi
       - name: Run bounded source-pinned candidates with CodSpeed WallTime
-        uses: CodSpeedHQ/action@v5
-        env:
-          # Only this upstream action receives bounded curl retries.
-          CURL_HOME: ${{ github.workspace }}/.github/codspeed-download
+        uses: ./.github/actions/run-codspeed
         with:
+          gh-matrix: ${{ toJson(matrix) }}
+          gh-strategy: ${{ toJson(strategy) }}
           mode: walltime
           run: |
             if [ "$QUPRS_PAPER_GAP_PILOT" = "true" ]; then
@@ -1053,6 +1145,11 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           submodules: recursive
           persist-credentials: false
+      - name: Prepare pinned CodSpeed tools before compilation
+        uses: ./.github/actions/prepare-codspeed
+        with:
+          mode: simulation
+
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -1068,11 +1165,10 @@ jobs:
           maturin develop --release -E dev
           python -m pytest benchmarks/codspeed/test_python_core.py -q --collect-only
       - name: CodSpeed isolated Python algorithm CPU
-        uses: CodSpeedHQ/action@v5
-        env:
-          # Only this upstream action receives bounded curl retries.
-          CURL_HOME: ${{ github.workspace }}/.github/codspeed-download
+        uses: ./.github/actions/run-codspeed
         with:
+          gh-matrix: ${{ toJson(matrix) }}
+          gh-strategy: ${{ toJson(strategy) }}
           mode: simulation
           cycle-estimation: 'true'
           simulation-track-subprocess: 'false'
@@ -1086,7 +1182,7 @@ jobs:
             --output "$RUNNER_TEMP/manifest.json"
       - uses: actions/upload-artifact@v4
         with:
-          name: quprs-sha-python-core
+          name: quprs-sha-python-core-attempt-${{ github.run_attempt }}
           path: |
             ${{ env.QUPRS_CODSPEED_EXPORT }}
             ${{ runner.temp }}/manifest.json
@@ -1205,6 +1301,11 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           submodules: recursive
           persist-credentials: false
+      - name: Prepare pinned CodSpeed tools before compilation
+        uses: ./.github/actions/prepare-codspeed
+        with:
+          mode: walltime
+
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -1226,11 +1327,10 @@ jobs:
           python -m pytest test/test_paper_gap_diagnostic_contract.py -q
           python -m pytest benchmarks/codspeed/test_paper_gap_repeatability.py -q --collect-only
       - name: CodSpeed five measured rounds
-        uses: CodSpeedHQ/action@v5
-        env:
-          # Only this upstream action receives bounded curl retries.
-          CURL_HOME: ${{ github.workspace }}/.github/codspeed-download
+        uses: ./.github/actions/run-codspeed
         with:
+          gh-matrix: ${{ toJson(matrix) }}
+          gh-strategy: ${{ toJson(strategy) }}
           mode: walltime
           run: python -m pytest benchmarks/codspeed/test_paper_gap_repeatability.py -q --codspeed --codspeed-warmup-time=0 --codspeed-max-rounds=5 --codspeed-max-time=200
       - name: Audit rounds and per-invocation scientific stage
@@ -1271,6 +1371,11 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           submodules: recursive
           persist-credentials: false
+      - name: Prepare pinned CodSpeed tools before compilation
+        uses: ./.github/actions/prepare-codspeed
+        with:
+          mode: walltime
+
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -1298,11 +1403,10 @@ jobs:
             --output "$RUNNER_TEMP/repeatability-source-oracle.json"
           python -m pytest benchmarks/codspeed/test_codspeed_repeatability.py -q --collect-only
       - name: Source-pinned CodSpeed 5-round four-case WallTime
-        uses: CodSpeedHQ/action@v5
-        env:
-          # Only this upstream action receives bounded curl retries.
-          CURL_HOME: ${{ github.workspace }}/.github/codspeed-download
+        uses: ./.github/actions/run-codspeed
         with:
+          gh-matrix: ${{ toJson(matrix) }}
+          gh-strategy: ${{ toJson(strategy) }}
           mode: walltime
           run: python -m pytest benchmarks/codspeed/test_codspeed_repeatability.py -q --codspeed --codspeed-warmup-time=0 --codspeed-max-rounds=5 --codspeed-max-time=120
       - name: Enforce independent science and actual CodSpeed rounds
@@ -1349,6 +1453,11 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           submodules: recursive
           persist-credentials: false
+
+      - name: Prepare pinned CodSpeed tools before compilation
+        uses: ./.github/actions/prepare-codspeed
+        with:
+          mode: walltime
 
       - name: Checkout exact PR base on the SAME runner
         uses: actions/checkout@v4
@@ -1408,11 +1517,10 @@ jobs:
           "$RUNNER_TEMP/quprs-pr-walltime-head/bin/python" -m pytest benchmarks/codspeed/test_pr_solver_walltime.py --collect-only -q -k 'qaoa7_gpmc or qft16_gpmc or vqe4_gpmc'
 
       - name: CodSpeed paired end-to-end GPMC/Ganak WallTime
-        uses: CodSpeedHQ/action@v5
-        env:
-          # Only this upstream action receives bounded curl retries.
-          CURL_HOME: ${{ github.workspace }}/.github/codspeed-download
+        uses: ./.github/actions/run-codspeed
         with:
+          gh-matrix: ${{ toJson(matrix) }}
+          gh-strategy: ${{ toJson(strategy) }}
           mode: walltime
           run: ${{ runner.temp }}/quprs-pr-walltime-head/bin/python -m pytest benchmarks/codspeed/test_pr_solver_walltime.py -q -k 'qaoa7_gpmc or qft16_gpmc or vqe4_gpmc' --codspeed --codspeed-max-rounds=7 --codspeed-max-time=30
 
@@ -1484,6 +1592,11 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
           submodules: false
+      - name: Prepare pinned CodSpeed tools before compilation
+        uses: ./.github/actions/prepare-codspeed
+        with:
+          mode: walltime
+
       - name: Checkout dev baseline to dedicated folder
         uses: actions/checkout@v4
         with:
@@ -1529,11 +1642,10 @@ jobs:
           PY
           python -m pytest benchmarks/codspeed/test_qoo170_real_abba.py -q --collect-only
       - name: CodSpeed WallTime with true one-invocation-per-position ABBA/BAAB
-        uses: CodSpeedHQ/action@v5
-        env:
-          # Only this upstream action receives bounded curl retries.
-          CURL_HOME: ${{ github.workspace }}/.github/codspeed-download
+        uses: ./.github/actions/run-codspeed
         with:
+          gh-matrix: ${{ toJson(matrix) }}
+          gh-strategy: ${{ toJson(strategy) }}
           mode: walltime
           run: |
             python -m pytest benchmarks/codspeed/test_qoo170_real_abba.py -q \

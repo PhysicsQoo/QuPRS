@@ -13,6 +13,9 @@ for (const path of [
   'test/_benchmark_RR.py', 'test/test_benchmark_solvers.py',
   'scripts/check_codspeed_shards.py', 'scripts/paper_corpus_audit.py', 'scripts/install_linux_deps.sh',
   '.github/workflows/codspeed.yml',
+  '.github/actions/prepare-codspeed/action.yml',
+  '.github/actions/run-codspeed/action.yml',
+  'scripts/codspeed-runner-pin.json',
   '.github/scripts/codspeed-pr-impact.cjs',
   '.github/scripts/codspeed-metadata-only.cjs',
   '.github/scripts/ci-impact-reuse.cjs'
@@ -85,9 +88,8 @@ assert.match(workflow, /context\.eventName === 'push'/, 'push event gate must re
 assert.match(workflow, /context\.eventName !== 'pull_request'/, 'manual dispatch must remain');
 assert.match(workflow, /id: source_scope/);
 assert.match(workflow, /if: \$\{\{ steps\.source_scope\.outputs\.run_source == 'true' && steps\.source_scope\.outputs\.run_fairness != 'true' \}\}/);
-assert.match(workflow, /run_heavy: \$\{\{ steps\.source_scope\.outputs\.run_source == 'true' && \(steps\.source_scope\.outputs\.run_fairness == 'true' \|\| steps\.resolve\.outputs\.run_heavy == 'true'\) \}\}/);
-assert.match(workflow, /core\.setOutput\('run_fairness', 'false'\)/);
-assert.match(workflow, /files\.some\(f => fairnessPaths\.has\(f\.filename\) \|\| fairnessPaths\.has\(f\.previous_filename\)\)/);
+assert.match(workflow, /fairnessPaths\.has\(f\.filename\) \|\| fairnessPaths\.has\(f\.previous_filename\)/);
+assert.match(workflow, /outputs\.run_fairness == 'true' \|\| steps\.resolve\.outputs\.run_heavy == 'true'/);
 process.stdout.write('codspeed-pr-impact: source relevance / ready / manual pilot contracts passed\n');
 
 // The release-only classification must survive future workspace version bumps.
@@ -261,3 +263,23 @@ async function pushContracts() {
   process.stdout.write('codspeed-push-impact: strict positive/negative contracts passed\n');
 }
 pushContracts().catch(err => {console.error(err);process.exitCode = 1;});
+
+// Every measurement must use the same preflighted official CLI; preserve the
+// selected instrument and actual run-id, not an independently timed surrogate.
+assert.equal((workflow.match(/uses: \.\/\.github\/actions\/prepare-codspeed/g)||[]).length,12);
+assert.equal((workflow.match(/uses: \.\/\.github\/actions\/run-codspeed/g)||[]).length,13);
+assert.doesNotMatch(workflow,/uses: CodSpeedHQ\/action|CURL_HOME/);
+assert.match(workflow,/Acquire official pinned CodSpeed CLI once/);
+assert.match(workflow,/simulation-track-subprocess: 'true'/);
+
+// Transport artifacts are not measurement evidence. Same-run retries retain
+// immutable attempt names and may restore earlier pinned bytes; every consumer
+// must still perform the existing digest check before using either archive.
+assert.match(workflow,/name: quprs-ganak-2-8-0-linux-x64-attempt-\$\{\{ github\.run_attempt \}\}/);
+assert.match(workflow,/name: quprs-codspeed-cli-linux-x64-attempt-\$\{\{ github\.run_attempt \}\}/);
+assert.equal((workflow.match(/pattern: quprs-ganak-2-8-0-linux-x64-attempt-\*\s+merge-multiple: true/g)||[]).length,4);
+assert.doesNotMatch(workflow,/name: quprs-ganak-2-8-0-linux-x64\s*\n/);
+const prepareTransport = require('node:fs').readFileSync(
+  require('node:path').resolve(__dirname,'../actions/prepare-codspeed/action.yml'),'utf8');
+assert.match(prepareTransport,/pattern: quprs-codspeed-cli-linux-x64-attempt-\*\s+merge-multiple: true/);
+assert.match(prepareTransport,/bootstrap_codspeed\.py prepare/);

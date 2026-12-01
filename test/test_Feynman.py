@@ -37,8 +37,9 @@ def generate_test(file_name, strategy="proportional", switch=False, backend="pyt
 
 @pytest.mark.parametrize("backend", ["python", "rust"])
 @pytest.mark.parametrize("file_name, strategy, switch", FEYNMAN_CASES)
-def test_all_benchmarks(benchmark, file_name, strategy, switch, backend, record_property):
+def test_all_benchmarks(codspeed_benchmark, file_name, strategy, switch, backend, record_property):
     """Run the paper-selected Feynman pair using historical Reduction settings."""
+    benchmark = codspeed_benchmark
     result = benchmark(
         generate_test, file_name, strategy=strategy, switch=switch, backend=backend
     )

@@ -1,7 +1,7 @@
 """Shared correctness outcome policy for the existing benchmark suites.
 
-This runs *after* pytest-benchmark's timed call, so it does not change the
-measured function or introduce memory-sampling overhead into CodSpeed.
+This runs after the verification call, outside the CodSpeed measured region.
+With CodSpeed disabled its fixture executes the function once, without timing.
 Resource exhaustion is an inconclusive performance sample, not a circuit
 verification result. The pytest skip below transports the outcome to JUnit;
 the separate coverage gate distinguishes INCONCLUSIVE_RESOURCE from SKIP.

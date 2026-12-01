@@ -88,12 +88,17 @@ def run_checked(args, timeout):
         raise InfrastructureFailure(f"CodSpeed preflight failed: {type(e).__name__}") from None
 
 
-def prepare(mode, cache, bin_dir, instruments, *, pin=None):
+def prepare(mode, cache, bin_dir, instruments, *, pin=None, prefetched=False):
     pin = json.loads(PIN_PATH.read_text()) if pin is None else pin
     if mode not in MODES:
         raise IntegrityFailure("unsupported mode")
     name = archive_name()
-    archive = acquire(name, cache, pin=pin)
+    if prefetched:
+        archive = cache / pin["version"] / pin["assets"][name]["sha256"] / name
+        if not identity(archive, pin["assets"][name]):
+            raise IntegrityFailure("missing or invalid this-run CLI archive")
+    else:
+        archive = acquire(name, cache, pin=pin)
     cli = extract_cli(archive, bin_dir / "codspeed", pin["assets"][name])
     try:
         version = subprocess.check_output([str(cli), "--version"], text=True, timeout=10).strip()
@@ -175,12 +180,13 @@ def main():
     p.add_argument("--cycle", default="")
     p.add_argument("--exclude", default="")
     p.add_argument("--track", default="")
+    p.add_argument("--prefetched", action="store_true")
     a = p.parse_args()
     try:
         if a.operation == "cohort":
             print(cache_cohort(a.mode, json.loads(PIN_PATH.read_text()), archive_name()))
         elif a.operation == "prepare":
-            prepare(a.mode, a.cache, a.bin_dir, a.instruments)
+            prepare(a.mode, a.cache, a.bin_dir, a.instruments, prefetched=a.prefetched)
         else:
             return run_measurement(a.mode, a.bin_dir, a.instruments, a.command,
                                    a.config, a.cycle, a.exclude, a.track)

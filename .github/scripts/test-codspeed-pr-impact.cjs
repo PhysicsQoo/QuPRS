@@ -13,6 +13,9 @@ for (const path of [
   'test/_benchmark_RR.py', 'test/test_benchmark_solvers.py',
   'scripts/check_codspeed_shards.py', 'scripts/paper_corpus_audit.py', 'scripts/install_linux_deps.sh',
   '.github/workflows/codspeed.yml',
+  '.github/actions/prepare-codspeed/action.yml',
+  '.github/actions/run-codspeed/action.yml',
+  'scripts/codspeed-runner-pin.json',
   '.github/scripts/codspeed-pr-impact.cjs',
   '.github/scripts/codspeed-metadata-only.cjs',
   '.github/scripts/ci-impact-reuse.cjs'
@@ -258,3 +261,11 @@ async function pushContracts() {
   process.stdout.write('codspeed-push-impact: strict positive/negative contracts passed\n');
 }
 pushContracts().catch(err => {console.error(err);process.exitCode = 1;});
+
+// Every measurement must use the same preflighted official CLI; preserve the
+// selected instrument and actual run-id, not an independently timed surrogate.
+assert.equal((workflow.match(/uses: \.\/\.github\/actions\/prepare-codspeed/g)||[]).length,12);
+assert.equal((workflow.match(/uses: \.\/\.github\/actions\/run-codspeed/g)||[]).length,13);
+assert.doesNotMatch(workflow,/uses: CodSpeedHQ\/action|CURL_HOME/);
+assert.match(workflow,/Acquire official pinned CodSpeed CLI once/);
+assert.match(workflow,/simulation-track-subprocess: 'true'/);

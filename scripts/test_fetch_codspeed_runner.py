@@ -1,6 +1,7 @@
 """Network-free recovery contracts; fake responses are not upstream evidence."""
 from hashlib import sha256
 from io import BytesIO
+from http.client import IncompleteRead
 from pathlib import Path
 import tempfile
 import unittest
@@ -49,6 +50,9 @@ class DownloadContract(unittest.TestCase):
         self.assertEqual(list(self.cache.rglob(NAME)),[])
     def test_network_recovery(self):
         fake=Fake([URLError("test"),503,BYTES])
+        self.assertEqual(self.run_fetch(fake).read_bytes(),BYTES)
+    def test_truncated_transport_recovery(self):
+        fake=Fake([IncompleteRead(b'partial'),BYTES])
         self.assertEqual(self.run_fetch(fake).read_bytes(),BYTES)
     def test_permanent_status(self):
         fake=Fake([404,BYTES])

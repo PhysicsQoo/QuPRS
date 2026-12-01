@@ -17,6 +17,12 @@ runs:
       with:
         name: quprs-codspeed-cli-5-8-0-linux-x64
         path: ${{ runner.temp }}/quprs-codspeed-archive
+    - name: Restore pinned CLI archive cache for optional jobs
+      if: inputs.prefetched != 'true'
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ runner.temp }}/quprs-codspeed-archive
+        key: quprs-codspeed-cli-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/codspeed-runner-pin.json') }}
     - name: Restore exact-cohort official instrument cache
       id: cohort
       shell: bash
@@ -33,9 +39,13 @@ runs:
       shell: bash
       env:
         MODE: ${{ inputs.mode }}
+        PREFETCHED: ${{ inputs.prefetched }}
       run: |
         set -euo pipefail
+        args=()
+        if [[ "$PREFETCHED" == true ]]; then args+=(--prefetched); fi
         python3 scripts/bootstrap_codspeed.py prepare --mode "$MODE" \
           --cache "$RUNNER_TEMP/quprs-codspeed-archive" \
           --bin-dir "$RUNNER_TEMP/quprs-codspeed-bin" \
-          --instruments "$HOME/.cache/codspeed-action"
+          --instruments "$HOME/.cache/codspeed-action" "${args[@]}"
+        echo "$RUNNER_TEMP/quprs-codspeed-bin" >> "$GITHUB_PATH"

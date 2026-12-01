@@ -20,6 +20,7 @@ const direct = new Set([
 function isPerformanceBearingPath(path) {
   if (typeof path !== 'string' || !path) return false;
   if (direct.has(path)) return true;
+  if (/^\.github\/scripts\/fixtures\/codspeed-attempt-\d+\.json$/.test(path)) return true;
   if (path.startsWith('rust/') && path.endsWith('.md')) return false;
   if (/^(?:src|rust|benchmarks)\//.test(path)) return true;
   if (/^test\/(?:_?benchmark_.*|test_benchmark_.*)\.py$/.test(path)) return true;

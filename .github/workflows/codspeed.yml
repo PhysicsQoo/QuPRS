@@ -26,6 +26,7 @@ on:
       - '.github/scripts/codspeed-pr-impact.cjs'
       - '.github/scripts/codspeed-attempt-evidence.cjs'
       - '.github/scripts/test-codspeed-attempt-evidence.cjs'
+      - '.github/scripts/fixtures/codspeed-attempt-*.json'
       - '.github/scripts/codspeed-metadata-only.cjs'
       - '.github/scripts/test-ci-impact-reuse.cjs'
       - 'scripts/check_codspeed_shards.py'

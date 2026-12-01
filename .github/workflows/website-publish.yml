@@ -42,6 +42,7 @@ permissions:
 concurrency:
   group: quprs-website-publish-${{ github.ref }}-${{ inputs.target }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   browser-validation:
@@ -227,6 +228,7 @@ jobs:
     concurrency:
       group: quprs-gh-pages-publish
       cancel-in-progress: false
+      queue: max
     permissions:
       contents: write
       actions: read

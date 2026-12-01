@@ -37,6 +37,51 @@ def archive_name(system=None, machine=None):
     return ARCHIVES[key]
 
 
+def instrument_asset(pin, system=None, machine=None, os_info=None):
+    if (system or platform.system()) != "Linux":
+        raise InfrastructureFailure("pinned Simulation instrument requires Linux")
+    info = platform.freedesktop_os_release() if os_info is None else os_info
+    distro = info.get("VERSION_ID")
+    if info.get("ID") == "debian" and distro == "12":
+        distro = "22.04"
+    elif info.get("ID") != "ubuntu":
+        raise InfrastructureFailure("unsupported pinned Valgrind distribution")
+    arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(machine or platform.machine())
+    instrument = pin["simulation_instrument"]
+    name = f"valgrind_{instrument['version']}_ubuntu-{distro}_{arch}.deb"
+    if name not in instrument["assets"]:
+        raise InfrastructureFailure("unsupported pinned Valgrind target")
+    return name, instrument
+
+
+def acquire_verified(name, cache, pin, prefetched):
+    if not prefetched:
+        return acquire(name, cache, pin=pin)
+    archive = cache / pin["version"] / pin["assets"][name]["sha256"] / name
+    if not identity(archive, pin["assets"][name]):
+        raise IntegrityFailure("missing or invalid this-run official tool archive")
+    return archive
+
+
+def require_instrument_version(instrument):
+    try:
+        version = subprocess.check_output(["valgrind", "--version"], text=True, timeout=10).strip()
+    except (OSError, subprocess.TimeoutExpired, subprocess.CalledProcessError):
+        raise InfrastructureFailure("CodSpeed Valgrind unavailable") from None
+    if version != instrument["runtime_version"]:
+        raise IntegrityFailure("CodSpeed Valgrind version mismatch")
+    return version
+
+
+def install_simulation_instrument(archive, instrument):
+    # Install unchanged official package bytes; no wrapper or patched upstream binary.
+    # apt still resolves the OS dependencies and runs package maintainer scripts.
+    run_checked(["sudo", "apt-get", "-o", "Acquire::Retries=3", "update"], 180)
+    run_checked(["sudo", "apt-get", "-o", "Acquire::Retries=3", "install",
+                 "-y", "--allow-downgrades", "--reinstall", str(archive.resolve())], 300)
+    require_instrument_version(instrument)
+
+
 def extract_cli(archive, destination, asset):
     # Verify every cache restore, and extract only one regular executable.
     if not identity(archive, asset):
@@ -93,12 +138,7 @@ def prepare(mode, cache, bin_dir, instruments, *, pin=None, prefetched=False):
     if mode not in MODES:
         raise IntegrityFailure("unsupported mode")
     name = archive_name()
-    if prefetched:
-        archive = cache / pin["version"] / pin["assets"][name]["sha256"] / name
-        if not identity(archive, pin["assets"][name]):
-            raise IntegrityFailure("missing or invalid this-run CLI archive")
-    else:
-        archive = acquire(name, cache, pin=pin)
+    archive = acquire_verified(name, cache, pin, prefetched)
     cli = extract_cli(archive, bin_dir / "codspeed", pin["assets"][name])
     try:
         version = subprocess.check_output([str(cli), "--version"], text=True, timeout=10).strip()
@@ -106,15 +146,20 @@ def prepare(mode, cache, bin_dir, instruments, *, pin=None, prefetched=False):
         raise InfrastructureFailure("CodSpeed CLI version probe failed") from None
     if not re.search(r"(?:^|\s)" + re.escape(pin["version"]) + r"$", version):
         raise IntegrityFailure("CodSpeed CLI version mismatch")
-    # Supported upstream setup API; do not skip setup on the later measured run.
+    instrument_receipt = {}
+    if mode == "simulation":
+        package, instrument = instrument_asset(pin)
+        deb = acquire_verified(package, cache, instrument, prefetched)
+        install_simulation_instrument(deb, instrument)
+        instrument_receipt = {
+            "instrument_package": package,
+            "instrument_archive_sha256": instrument["assets"][package]["sha256"],
+            "instrument_version": instrument["runtime_version"],
+        }
+    # The official setup still owns privilege and executor configuration.
     run_checked([str(cli), "--setup-cache-dir", str(instruments), "setup", "--mode", mode], 300)
     if mode == "simulation":
-        try:
-            vg = subprocess.check_output(["valgrind", "--version"], text=True, timeout=10)
-        except (OSError, subprocess.TimeoutExpired, subprocess.CalledProcessError):
-            raise InfrastructureFailure("CodSpeed Valgrind unavailable after setup") from None
-        if ".codspeed" not in vg:
-            raise InfrastructureFailure("not CodSpeed Valgrind after setup")
+        require_instrument_version(instrument)
     with cli.open("rb") as stream:
         executable_hash = hashlib.file_digest(stream, "sha256").hexdigest()
     receipt = {
@@ -123,6 +168,7 @@ def prepare(mode, cache, bin_dir, instruments, *, pin=None, prefetched=False):
         "executable_sha256": executable_hash, "mode": mode,
         "cohort": cache_cohort(mode, pin, name),
         "status": "PREFLIGHT_PASS",
+        **instrument_receipt,
     }
     receipt_path = bin_dir / "preflight.json"
     receipt_path.write_text(json.dumps(receipt, sort_keys=True) + "\n")
@@ -153,6 +199,13 @@ def run_measurement(mode, bin_dir, instruments, command, config, cycle, exclude,
         raise IntegrityFailure("preflighted CodSpeed executable missing") from None
     if executable_hash != receipt.get("executable_sha256"):
         raise IntegrityFailure("CodSpeed executable changed after preflight")
+    if mode == "simulation":
+        package, instrument = instrument_asset(pin)
+        if (receipt.get("instrument_package") != package
+                or receipt.get("instrument_archive_sha256") != instrument["assets"][package]["sha256"]
+                or receipt.get("instrument_version") != instrument["runtime_version"]):
+            raise IntegrityFailure("missing or mismatched instrument receipt")
+        require_instrument_version(instrument)
     args = [str(cli), "run", f"--mode={mode}", f"--setup-cache-dir={instruments}"]
     for flag, value in (("cycle-estimation", cycle), ("exclude-allocations", exclude)):
         if value:
@@ -193,7 +246,7 @@ def run_measurement(mode, bin_dir, instruments, command, config, cycle, exclude,
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("operation", choices=("cohort", "prepare", "run"))
+    p.add_argument("operation", choices=("cohort", "prepare", "run", "prefetch-simulation"))
     p.add_argument("--mode", choices=sorted(MODES), required=True)
     p.add_argument("--cache", type=Path)
     p.add_argument("--bin-dir", type=Path)
@@ -208,6 +261,10 @@ def main():
     try:
         if a.operation == "cohort":
             print(cache_cohort(a.mode, json.loads(PIN_PATH.read_text()), archive_name()))
+        elif a.operation == "prefetch-simulation":
+            pin = json.loads(PIN_PATH.read_text())
+            name, instrument = instrument_asset(pin)
+            print(acquire(name, a.cache, pin=instrument))
         elif a.operation == "prepare":
             prepare(a.mode, a.cache, a.bin_dir, a.instruments, prefetched=a.prefetched)
         else:

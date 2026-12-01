@@ -67,19 +67,26 @@ class BootstrapContract(unittest.TestCase):
     def prepared(self):
         pin = json.loads(b.PIN_PATH.read_text())
         name = b.archive_name()
+        package, instrument = b.instrument_asset(pin, os_info={"ID": "ubuntu", "VERSION_ID": "24.04"})
+        self.instrument = instrument
         dest = self.root / "codspeed"
         dest.write_bytes(b"fixture executable")
+        with patch.object(b.platform, "freedesktop_os_release", return_value={"ID": "ubuntu", "VERSION_ID": "24.04"}):
+            cohort = b.cache_cohort("simulation", pin, name)
         (self.root / "preflight.json").write_text(json.dumps({
             "schema": "quprs-codspeed-preflight-v1", "status": "PREFLIGHT_PASS",
             "mode": "simulation", "version": pin["version"], "archive": name,
             "archive_sha256": pin["assets"][name]["sha256"],
             "executable_sha256": hashlib.sha256(dest.read_bytes()).hexdigest(),
-            "cohort": b.cache_cohort("simulation", pin, name),
+            "cohort": cohort,
+            "instrument_package": package,
+            "instrument_archive_sha256": instrument["assets"][package]["sha256"],
+            "instrument_version": instrument["runtime_version"],
         }))
         return dest
 
     def measure(self, run, output):
-        with patch.object(b.subprocess, "run", side_effect=run), patch.dict(os.environ, {"GITHUB_OUTPUT":str(output)}):
+        with patch.object(b.subprocess, "run", side_effect=run), patch.object(b.subprocess, "check_output", return_value="valgrind-3.26.0.codspeed14\n"), patch.object(b.platform, "freedesktop_os_release", return_value={"ID": "ubuntu", "VERSION_ID": "24.04"}), patch.dict(os.environ, {"GITHUB_OUTPUT":str(output)}):
             return b.run_measurement("simulation", self.root, self.root / "cache",
                                      "python -m pytest --codspeed", "", "true", "false", "true")
 
@@ -142,3 +149,17 @@ class BootstrapContract(unittest.TestCase):
         with patch.object(b, "acquire", side_effect=AssertionError("must not re-download")):
             with self.assertRaises(IntegrityFailure):
                 b.prepare("simulation", self.root / "missing", self.root / "bin", self.root / "cache", prefetched=True)
+
+    def test_pinned_instrument_target(self):
+        pin = json.loads(b.PIN_PATH.read_text())
+        name, instrument = b.instrument_asset(pin, system="Linux", machine="x86_64",
+                                              os_info={"ID": "ubuntu", "VERSION_ID": "24.04"})
+        self.assertEqual(name, "valgrind_3.26.0-0codspeed14_ubuntu-24.04_amd64.deb")
+        self.assertEqual(instrument["assets"][name]["sha256"],
+                         "1e9ddd9f6e5b331e2b24754cdf164e8a6c63b5b61de4e8e169f204527391ee19")
+
+    def test_wrong_instrument_version_rejected(self):
+        pin = json.loads(b.PIN_PATH.read_text())
+        with patch.object(b.subprocess, "check_output", return_value="valgrind-3.27.0.codspeed15"):
+            with self.assertRaisesRegex(IntegrityFailure, "version mismatch"):
+                b.require_instrument_version(pin["simulation_instrument"])

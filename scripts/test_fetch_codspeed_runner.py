@@ -73,6 +73,18 @@ class DownloadContract(unittest.TestCase):
         target.write_bytes(b"x"*len(BYTES))
         with self.assertRaises(IntegrityFailure):
             self.run_fetch(fake)
+    def test_instrument_refresh_618(self):
+        name = "valgrind_3.26.0-0codspeed14_ubuntu-24.04_amd64.deb"
+        pin = {"schema": "quprs-codspeed-valgrind-pin-v1",
+               "repository": "CodSpeedHQ/valgrind-codspeed",
+               "version": "3.26.0-0codspeed14",
+               "assets": {name: {"size": len(BYTES), "sha256": sha256(BYTES).hexdigest()}}}
+        fake = Fake([618, BYTES])
+        result = acquire(name, self.cache, pin=pin, opener=fake, sleep=lambda _:None, nonce=lambda:7)
+        self.assertEqual(result.read_bytes(), BYTES)
+        self.assertEqual(len(set(fake.requests)), 2)
+        self.assertTrue(all(u.startswith("https://github.com/CodSpeedHQ/valgrind-codspeed/releases/download/3.26.0-0codspeed14/") for u in fake.requests))
+
     def test_unknown_asset(self):
         fake=Fake([])
         with self.assertRaises(IntegrityFailure):

@@ -47,9 +47,15 @@ def identity(path, asset):
 
 def acquire(name, cache, *, pin=None, opener=None, sleep=time.sleep, nonce=time.time_ns):
     pin = json.loads(PIN_PATH.read_text()) if pin is None else pin
-    if pin["schema"] != "quprs-codspeed-runner-pin-v1":
-        raise IntegrityFailure("unknown pin schema")
-    if pin["repository"] != "CodSpeedHQ/codspeed" or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", pin["version"]):
+    if (pin["schema"] == "quprs-codspeed-runner-pin-v1"
+            and pin["repository"] == "CodSpeedHQ/codspeed"
+            and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", pin["version"])):
+        tag = "v" + pin["version"]
+    elif (pin["schema"] == "quprs-codspeed-valgrind-pin-v1"
+            and pin["repository"] == "CodSpeedHQ/valgrind-codspeed"
+            and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+-0codspeed[0-9]+", pin["version"])):
+        tag = pin["version"]
+    else:
         raise IntegrityFailure("invalid pinned release")
     if name not in pin["assets"] or Path(name).name != name:
         raise IntegrityFailure("asset not in immutable pin")
@@ -65,7 +71,7 @@ def acquire(name, cache, *, pin=None, opener=None, sleep=time.sleep, nonce=time.
         # A corrupt cached object is not a transient HTTP failure.
         raise IntegrityFailure("cached CodSpeed asset digest/size mismatch")
     opener = build_opener(HTTPSRedirectOnly()) if opener is None else opener
-    canonical = f"https://github.com/{pin['repository']}/releases/download/v{pin['version']}/{quote(name)}"
+    canonical = f"https://github.com/{pin['repository']}/releases/download/{tag}/{quote(name)}"
     for attempt in range(MAX_ATTEMPTS):
         # Every retry starts at the canonical release URL with fresh cache key.
         # Do not log signed redirect URL, token, or response body.

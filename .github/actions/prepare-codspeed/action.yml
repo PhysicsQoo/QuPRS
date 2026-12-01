@@ -11,7 +11,7 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Restore this-run verified CLI archive
+    - name: Restore this-run verified CLI and Simulation instrument archives
       if: inputs.prefetched == 'true'
       uses: actions/download-artifact@v4
       with:
@@ -19,7 +19,7 @@ runs:
         pattern: quprs-codspeed-cli-linux-x64-attempt-*
         merge-multiple: true
         path: ${{ runner.temp }}/quprs-codspeed-archive
-    - name: Restore pinned CLI archive cache for optional jobs
+    - name: Restore pinned tool archive cache for optional jobs
       id: cli-cache
       if: inputs.prefetched != 'true'
       uses: actions/cache/restore@v4
@@ -37,6 +37,7 @@ runs:
         test -n "$key"
         echo "key=$key" >> "$GITHUB_OUTPUT"
     - uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7
+      if: inputs.mode != 'simulation'
       with:
         path: ~/.cache/codspeed-action
         key: ${{ steps.cohort.outputs.key }}
@@ -54,7 +55,7 @@ runs:
           --bin-dir "$RUNNER_TEMP/quprs-codspeed-bin" \
           --instruments "$HOME/.cache/codspeed-action" "${args[@]}"
         echo "$RUNNER_TEMP/quprs-codspeed-bin" >> "$GITHUB_PATH"
-    - name: Save verified original CLI archive for optional jobs
+    - name: Save verified original tool archives for optional jobs
       if: inputs.prefetched != 'true' && steps.cli-cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4
       with:

@@ -145,10 +145,47 @@ class BootstrapContract(unittest.TestCase):
             return SimpleNamespace(returncode=0)
         self.assertEqual(self.measure(run, output), 1)
 
-    def test_prefetch_missing_fails_without_download(self):
-        with patch.object(b, "acquire", side_effect=AssertionError("must not re-download")):
-            with self.assertRaises(IntegrityFailure):
-                b.prepare("simulation", self.root / "missing", self.root / "bin", self.root / "cache", prefetched=True)
+    def test_missing_prefetch_falls_back_to_pinned_acquisition(self):
+        pin = json.loads(b.PIN_PATH.read_text())
+        name = b.archive_name()
+        expected = self.root / "downloaded"
+        with patch.object(b, "acquire", return_value=expected) as acquire:
+            self.assertEqual(b.acquire_verified(name, self.root, pin, True), expected)
+        acquire.assert_called_once_with(name, self.root, pin=pin)
+
+    def test_valid_cached_bytes_never_download(self):
+        data = b"verified fixture"
+        name = "fixture"
+        digest = hashlib.sha256(data).hexdigest()
+        pin = {"version": "fixture", "assets": {name: {"sha256": digest, "size": len(data)}}}
+        path = self.root / "fixture" / digest / name
+        path.parent.mkdir(parents=True)
+        path.write_bytes(data)
+        with patch.object(b, "acquire", side_effect=AssertionError("cache hit must not download")):
+            self.assertEqual(b.acquire_verified(name, self.root, pin, True), path)
+            self.assertEqual(b.acquire_verified(name, self.root, pin, False), path)
+
+    def test_corrupt_cached_bytes_fail_without_download(self):
+        name = "fixture"
+        digest = hashlib.sha256(b"good").hexdigest()
+        pin = {"version": "fixture", "assets": {name: {"sha256": digest, "size": 4}}}
+        path = self.root / "fixture" / digest / name
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"evil")
+        with patch.object(b, "acquire", side_effect=AssertionError("must not hide corruption")):
+            with self.assertRaisesRegex(IntegrityFailure, "digest/size mismatch"):
+                b.acquire_verified(name, self.root, pin, True)
+
+    def test_cache_probe_checks_all_assets(self):
+        pin = json.loads(b.PIN_PATH.read_text())
+        with patch.object(b, "instrument_asset", return_value=("instrument", {})):
+            with patch.object(b, "cached_archive", side_effect=[None, IntegrityFailure("corrupt instrument")]):
+                with self.assertRaisesRegex(IntegrityFailure, "corrupt instrument"):
+                    b.cache_status("simulation", self.root, pin)
+            with patch.object(b, "cached_archive", side_effect=[self.root, self.root]):
+                self.assertEqual(b.cache_status("simulation", self.root, pin), "hit")
+            with patch.object(b, "cached_archive", side_effect=[self.root, None]):
+                self.assertEqual(b.cache_status("simulation", self.root, pin), "miss")
 
     def test_pinned_instrument_target(self):
         pin = json.loads(b.PIN_PATH.read_text())

@@ -289,3 +289,8 @@ assert.doesNotMatch(workflow,/runs-on: ubuntu-\d+\.\d+/);
 assert.match(workflow,/Acquire all pinned Simulation packages for consumer architecture/);
 assert.match(workflow,/quprs-codspeed-tools-complete-v2-/);
 assert.match(prepareTransport,/quprs-codspeed-tools-optional-v2-/);
+
+assert.match(prepareTransport,/bootstrap_codspeed\.py cache-status/);
+assert.match(prepareTransport,/steps\.required-cache\.outputs\.status == 'miss'/);
+assert.ok(prepareTransport.indexOf('Restore complete pinned tool cache') <
+          prepareTransport.indexOf('Restore this-run verified CLI and Simulation instrument archives on miss'));

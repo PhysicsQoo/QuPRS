@@ -71,13 +71,35 @@ def prefetch_simulation(cache, pin, *, machine=None):
     return [acquire(name, cache, pin=instrument) for name in names]
 
 
+def cached_archive(name, cache, pin):
+    asset = pin["assets"][name]
+    archive = cache / pin["version"] / asset["sha256"] / name
+    if identity(archive, asset):
+        return archive
+    if archive.exists() or archive.is_symlink():
+        raise IntegrityFailure(f"cached official tool digest/size mismatch: {name}")
+    return None
+
+
+def cache_status(mode, cache, pin):
+    required = [(archive_name(), pin)]
+    if mode == "simulation":
+        package, instrument = instrument_asset(pin)
+        required.append((package, instrument))
+    # Inspect every existing asset, even if another asset is missing.
+    results = [cached_archive(name, cache, source) for name, source in required]
+    return "hit" if all(result is not None for result in results) else "miss"
+
+
 def acquire_verified(name, cache, pin, prefetched):
-    if not prefetched:
-        return acquire(name, cache, pin=pin)
-    archive = cache / pin["version"] / pin["assets"][name]["sha256"] / name
-    if not identity(archive, pin["assets"][name]):
-        raise IntegrityFailure(f"missing or invalid this-run official tool archive: {name}")
-    return archive
+    archive = cached_archive(name, cache, pin)
+    if archive is not None:
+        print(f"TOOL_CACHE_HIT {name}", flush=True)
+        return archive
+    # A missing transport artifact is not an integrity violation. Recover
+    # from the same immutable upstream pin, never from an unverified mirror.
+    print(f"TOOL_CACHE_MISS {name} shared_prefetch={prefetched}", flush=True)
+    return acquire(name, cache, pin=pin)
 
 
 def require_instrument_version(instrument):
@@ -263,7 +285,7 @@ def run_measurement(mode, bin_dir, instruments, command, config, cycle, exclude,
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("operation", choices=("cohort", "prepare", "run", "prefetch-simulation"))
+    p.add_argument("operation", choices=("cohort", "prepare", "run", "prefetch-simulation", "cache-status"))
     p.add_argument("--mode", choices=sorted(MODES), required=True)
     p.add_argument("--cache", type=Path)
     p.add_argument("--bin-dir", type=Path)
@@ -278,6 +300,8 @@ def main():
     try:
         if a.operation == "cohort":
             print(cache_cohort(a.mode, json.loads(PIN_PATH.read_text()), archive_name()))
+        elif a.operation == "cache-status":
+            print(cache_status(a.mode, a.cache, json.loads(PIN_PATH.read_text())))
         elif a.operation == "prefetch-simulation":
             pin = json.loads(PIN_PATH.read_text())
             for package in prefetch_simulation(a.cache, pin):

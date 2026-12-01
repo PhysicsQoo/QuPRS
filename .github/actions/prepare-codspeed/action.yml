@@ -15,9 +15,10 @@ runs:
       if: inputs.prefetched == 'true'
       uses: actions/download-artifact@v4
       with:
-        name: quprs-codspeed-cli-5-8-0-linux-x64
+        name: quprs-codspeed-cli-linux-x64
         path: ${{ runner.temp }}/quprs-codspeed-archive
     - name: Restore pinned CLI archive cache for optional jobs
+      id: cli-cache
       if: inputs.prefetched != 'true'
       uses: actions/cache/restore@v4
       with:
@@ -51,3 +52,9 @@ runs:
           --bin-dir "$RUNNER_TEMP/quprs-codspeed-bin" \
           --instruments "$HOME/.cache/codspeed-action" "${args[@]}"
         echo "$RUNNER_TEMP/quprs-codspeed-bin" >> "$GITHUB_PATH"
+    - name: Save verified original CLI archive for optional jobs
+      if: inputs.prefetched != 'true' && steps.cli-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ runner.temp }}/quprs-codspeed-archive
+        key: quprs-codspeed-cli-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/codspeed-runner-pin.json') }}

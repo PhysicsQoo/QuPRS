@@ -116,6 +116,28 @@ class BootstrapContract(unittest.TestCase):
         with self.assertRaises(IntegrityFailure):
             self.measure(lambda _: self.fail("must not execute changed binary"), self.root / "output")
 
+    def test_missing_preflight_rejected(self):
+        with self.assertRaisesRegex(IntegrityFailure, "preflight receipt"):
+            self.measure(lambda _: self.fail("must not run without preflight"), self.root / "output")
+
+    def test_malformed_preflight_rejected(self):
+        (self.root / "preflight.json").write_text("[]")
+        with self.assertRaisesRegex(IntegrityFailure, "preflight receipt"):
+            self.measure(lambda _: self.fail("must not run without preflight"), self.root / "output")
+
+    def test_missing_binary_rejected(self):
+        self.prepared().unlink()
+        with self.assertRaisesRegex(IntegrityFailure, "executable missing"):
+            self.measure(lambda _: self.fail("must not run without binary"), self.root / "output")
+
+    def test_duplicate_run_ids_rejected(self):
+        self.prepared()
+        output = self.root / "output"
+        def run(args):
+            output.write_text("run-id=one\nrun-id=two\n")
+            return SimpleNamespace(returncode=0)
+        self.assertEqual(self.measure(run, output), 1)
+
     def test_prefetch_missing_fails_without_download(self):
         with patch.object(b, "acquire", side_effect=AssertionError("must not re-download")):
             with self.assertRaises(IntegrityFailure):

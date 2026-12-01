@@ -133,17 +133,26 @@ def prepare(mode, cache, bin_dir, instruments, *, pin=None, prefetched=False):
 def run_measurement(mode, bin_dir, instruments, command, config, cycle, exclude, track):
     pin = json.loads(PIN_PATH.read_text())
     cli = bin_dir / "codspeed"
-    receipt = json.loads((bin_dir / "preflight.json").read_text())
-    if (receipt["schema"] != "quprs-codspeed-preflight-v1"
-            or receipt["archive"] != archive_name()
-            or receipt["archive_sha256"] != pin["assets"][archive_name()]["sha256"]
-            or receipt["status"] != "PREFLIGHT_PASS" or receipt["mode"] != mode
-            or receipt["version"] != pin["version"]
-            or receipt["cohort"] != cache_cohort(mode, pin, archive_name())):
+    try:
+        receipt = json.loads((bin_dir / "preflight.json").read_text())
+        if not isinstance(receipt, dict):
+            raise ValueError("expected receipt object")
+    except (OSError, ValueError):
+        raise IntegrityFailure("missing or malformed preflight receipt") from None
+    if (receipt.get("schema") != "quprs-codspeed-preflight-v1"
+            or receipt.get("archive") != archive_name()
+            or receipt.get("archive_sha256") != pin["assets"][archive_name()]["sha256"]
+            or receipt.get("status") != "PREFLIGHT_PASS" or receipt.get("mode") != mode
+            or receipt.get("version") != pin["version"]
+            or receipt.get("cohort") != cache_cohort(mode, pin, archive_name())):
         raise IntegrityFailure("missing or mismatched preflight identity")
-    with cli.open("rb") as stream:
-        if hashlib.file_digest(stream, "sha256").hexdigest() != receipt["executable_sha256"]:
-            raise IntegrityFailure("CodSpeed executable changed after preflight")
+    try:
+        with cli.open("rb") as stream:
+            executable_hash = hashlib.file_digest(stream, "sha256").hexdigest()
+    except OSError:
+        raise IntegrityFailure("preflighted CodSpeed executable missing") from None
+    if executable_hash != receipt.get("executable_sha256"):
+        raise IntegrityFailure("CodSpeed executable changed after preflight")
     args = [str(cli), "run", f"--mode={mode}", f"--setup-cache-dir={instruments}"]
     for flag, value in (("cycle-estimation", cycle), ("exclude-allocations", exclude)):
         if value:
@@ -159,17 +168,25 @@ def run_measurement(mode, bin_dir, instruments, command, config, cycle, exclude,
     if command:
         args += ["--", command]
     # Exactly the upstream action's command argument convention and default OIDC.
-    output = Path(os.environ["GITHUB_OUTPUT"])
+    output_name = os.environ.get("GITHUB_OUTPUT")
+    if not output_name:
+        print("EVIDENCE_INCOMPLETE: GITHUB_OUTPUT unavailable")
+        return 1
+    output = Path(output_name)
     before = output.read_text() if output.exists() else ""
-    result = subprocess.run(args)
+    try:
+        result = subprocess.run(args)
+    except OSError:
+        raise InfrastructureFailure("preflighted CodSpeed CLI could not start") from None
     if result.returncode:
         print("MEASUREMENT_EXECUTION_FAILURE: inspect official CLI log; no performance pass")
         return result.returncode if result.returncode > 0 else 1
     after = output.read_text() if output.exists() else ""
     new_output = after[len(before):] if after.startswith(before) else ""
-    if not any(line.startswith("run-id=") and line[7:].strip()
-               for line in new_output.splitlines()):
-        print("EVIDENCE_INCOMPLETE: official CodSpeed run-id missing")
+    run_ids = [line[7:].strip() for line in new_output.splitlines()
+               if line.startswith("run-id=")]
+    if len(run_ids) != 1 or not run_ids[0]:
+        print("EVIDENCE_INCOMPLETE: expected exactly one fresh official CodSpeed run-id")
         return 1
     return 0
 

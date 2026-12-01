@@ -53,7 +53,7 @@ class MacOSWheelSupportTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         self.assertEqual(
             validate_policy(
-                (root / ".github/workflows/python-publish.yml").read_text(encoding="utf-8"),
+                (root / ".github/workflows/release-artifact-ci.yml").read_text(encoding="utf-8"),
                 (root / ".github/workflows/platform-wheel-ci.yml").read_text(encoding="utf-8"),
             ), {"arm64": (15, 0), "x86_64": (15, 0)}
         )

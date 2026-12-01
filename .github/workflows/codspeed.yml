@@ -830,7 +830,8 @@ jobs:
         run: |
           set -euo pipefail
           python scripts/web/rawmocs-release.py acquire-wheel "$RUNNER_TEMP/rawmocs-wheel" --wheel-platform manylinux_2_28_x86_64
-          python -m pip install --no-index --no-deps --force-reinstall "$RUNNER_TEMP/rawmocs-wheel/"*.whl
+          wheel="$(python -c 'import json; p=json.load(open("scripts/web/rawmocs-release.json")); print("rawmocs-"+p["version"]+"-cp312-cp312-manylinux_2_28_x86_64.whl")')"
+          python -m pip install --no-index --no-deps --force-reinstall "$RUNNER_TEMP/rawmocs-wheel/$wheel"
           python -m pip check
           python - <<'PY'
           import hashlib, json, os, pathlib, zipfile

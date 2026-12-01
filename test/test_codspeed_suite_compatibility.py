@@ -245,26 +245,23 @@ def test_ci_shard_plan_deterministic_preserves_44_identities():
         plan_shards(shards, expected=expected - {"case-00"})
 
 
-def test_pinned_cost_partition_is_full_and_matches_reviewed_assignment():
-    from benchmarks.codspeed.ci_shard_plan import load_assignment, select_shard
-    selected = load_assignment()
-    assert len(selected) == 44
-    assert set(selected.values()) == set(range(5))
-    subsets = [select_shard(list(selected), i) for i in range(5)]
-    assert set.union(*subsets) == set(selected)
-    assert sum(map(len, subsets)) == 44
-    assert len(subsets[1]) == 1
-    # The single longest training case remains isolated from fixed shard-0 work.
-    from benchmarks.codspeed.ci_shard_plan import balanced_assignment
-    weights = {"long": 100, "a": 60, "b": 50, "c": 40, "d": 30, "e": 20}
-    first = balanced_assignment(weights, [40, 0, 0, 0, 0])
-    assert first["long"] == 1
-    assert first == balanced_assignment(dict(reversed(list(weights.items()))), [40, 0, 0, 0, 0])
+def test_adaptive_partition_accepts_new_and_retired_cases():
+    from benchmarks.codspeed.ci_shard_plan import adaptive_plan, seed_costs, select_shard
+    names = sorted(seed_costs())
+    assert len(names) == 44
+    original = adaptive_plan(names, [])
+    changed = names[1:] + ["new-experiment-a", "new-experiment-b"]
+    plan = adaptive_plan(changed, [])
+    assert plan == adaptive_plan(list(reversed(changed)), [])
+    assert names[0] not in plan["assignment"]
+    assert plan["origins"]["new-experiment-a"] == "cold"
+    subsets = [select_shard(changed, i, plan=plan) for i in range(5)]
+    assert set.union(*subsets) == set(changed)
+    assert sum(map(len, subsets)) == len(changed)
+    assert set(original["assignment"]) == set(names)
     with pytest.raises(ValueError):
-        balanced_assignment(weights, [0] * 4)
+        select_shard(changed[:-1], 0, plan=plan)
     with pytest.raises(ValueError):
-        select_shard(list(selected)[:-1], 0)
+        adaptive_plan(changed + [changed[0]], [])
     with pytest.raises(ValueError):
-        select_shard(list(selected) + [next(iter(selected))], 0)
-    with pytest.raises(ValueError):
-        select_shard(list(selected), 5)
+        select_shard(changed, 5, plan=plan)

@@ -22,8 +22,11 @@ def pytest_collection_modifyitems(session, config, items):
         return
     if not config.getoption("--codspeed", default=False):
         raise pytest.UsageError("Cost-aware partition requires CodSpeed")
-    from benchmarks.codspeed.ci_shard_plan import select_shard
-    selected = select_shard([item.nodeid for item in items], int(shard))
+    from benchmarks.codspeed.ci_shard_plan import current_plan, select_shard
+    nodeids = [item.nodeid for item in items]
+    plan = current_plan(nodeids)
+    session.config._quprs_adaptive_shard_plan = plan
+    selected = select_shard(nodeids, int(shard), plan=plan)
     deselected = [item for item in items if item.nodeid not in selected]
     items[:] = [item for item in items if item.nodeid in selected]
     config.hook.pytest_deselected(items=deselected)
@@ -75,6 +78,8 @@ def pytest_sessionfinish(session, exitstatus):
         if exitstatus == 0:
             validate_receipt(receipt, _EXECUTED)
         result["quprs_ci_elapsed"] = receipt
+        if os.environ.get("QUPRS_CODSPEED_COST_SHARD") is not None:
+            result["quprs_adaptive_shard_plan"] = session.config._quprs_adaptive_shard_plan
     path = Path(destination)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n",

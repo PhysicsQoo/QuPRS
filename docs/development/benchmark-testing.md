@@ -24,6 +24,16 @@ benchmark definitions. Any material change to fixture, instrument,
 strategy, backend, solver invocation or tolerance requires a new
 benchmark identity or explicitly qualified baseline migration.
 
+Recurring Simulation uses deterministic adaptive LPT scheduling over the
+actual pytest collection. The existing prefetch job freezes up to three
+recent successful audited scheduling receipts; all five shards use the
+same snapshot. On missing history, the historical seed and a conservative
+cold-case estimate are used. New or retired experiments require no edits to
+a shard assignment table. The 44-case scientific suite identity contract
+remains independent: changing that registered inventory requires explicit
+suite evolution. The final audit checks all five plan receipts and actual
+case ownership. Scheduling elapsed costs are not CodSpeed CPU metrics.
+
 ## Performance
 
 Use the project's [CodSpeed workflow](../../.github/workflows/codspeed.yml)

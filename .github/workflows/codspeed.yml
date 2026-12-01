@@ -118,7 +118,7 @@ jobs:
       - name: Offline attempt-selection contracts
         run: node .github/scripts/test-codspeed-attempt-evidence.cjs
       - name: Network-free CodSpeed bootstrap contracts
-        run: python3 -m unittest scripts.test_fetch_codspeed_runner scripts.test_bootstrap_codspeed
+        run: python3 -m unittest scripts.test_fetch_codspeed_runner scripts.test_bootstrap_codspeed scripts.test_codspeed_shard_history
       - id: source_scope
         name: Require performance-bearing source changes before recurring measurement
         uses: actions/github-script@v7
@@ -219,11 +219,21 @@ jobs:
     if: ${{ needs.ci-impact.outputs.run_heavy == 'true' && github.event.action != 'edited' && !(github.event_name == 'workflow_dispatch' && inputs.pilot_only) }}
     runs-on: ubuntu-latest
     timeout-minutes: 8
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      shard_history: ${{ steps.history.outputs.history }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - name: Freeze recent audited scheduling history
+        id: history
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/fetch_codspeed_shard_history.py
       - name: Restore pinned Ganak archive cache
         uses: actions/cache@v4
         with:
@@ -312,6 +322,7 @@ jobs:
       BINARY_DIR: src/QuPRS/utils
       QUPRS_SOLVER_INCLUSIVE_SIMULATION: '1'
       QUPRS_CODSPEED_CI_ELAPSED: '1'
+      QUPRS_CODSPEED_SHARD_HISTORY: ${{ needs.ganak-prefetch.outputs.shard_history }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       QUPRS_CODSPEED_EXPORT: ${{ github.workspace }}/simulation-${{ matrix.shard_id }}.json
     steps:

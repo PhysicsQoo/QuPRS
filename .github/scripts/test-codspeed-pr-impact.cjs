@@ -303,3 +303,6 @@ const simulationJob = workflow.split('\n  codspeed:\n')[1].split('\n  pr-solver-
 assert.match(simulationJob,/pytest==8\.4\.2.*pytest-codspeed==5\.0\.4/);
 assert.doesNotMatch(simulationJob,/pytest-shard|maturin develop[^\n]*-E dev|pip install --upgrade pip/);
 assert.match(simulationJob,/python scripts\/check_codspeed_shards\.py\n/);
+
+assert.match(workflow,/Freeze recent audited scheduling history/);
+assert.match(simulationJob,/QUPRS_CODSPEED_SHARD_HISTORY: \$\{\{ needs\.ganak-prefetch\.outputs\.shard_history \}\}/);

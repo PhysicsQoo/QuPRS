@@ -4,6 +4,8 @@ from __future__ import annotations
 import math
 import hashlib
 import json
+import os
+import re
 from pathlib import Path
 
 SCHEMA = "quprs-ci-case-elapsed-v1"
@@ -94,65 +96,120 @@ def balanced_assignment(weights, reserve):
             or any(type(v) is not int or v < 0 for v in weights.values())):
         raise ValueError("Invalid scheduling cost or reserve")
     loads, counts, result = list(reserve), [0] * 5, {}
-    for uri in sorted(weights, key=lambda key: (-weights[key], key)):
-        idx = min(range(5), key=lambda i: (loads[i], counts[i], i))
+    order = sorted(weights, key=lambda key: (-weights[key], key))
+    for n, uri in enumerate(order):
+        empty = [i for i in range(5) if counts[i] == 0]
+        choices = empty if empty and len(order) - n == len(empty) else range(5)
+        idx = min(choices, key=lambda i: (loads[i], counts[i], i))
         result[uri] = idx
         loads[idx] += weights[uri]
         counts[idx] += 1
     return result
 
 
-def load_assignment():
-    path = Path(__file__).with_name("ci_shard_assignment.json")
-    doc = json.loads(path.read_text())
+# The checked-in v2 replay is an immutable cold-start observation, not an
+# inventory or a manually maintained production partition.
+RESERVE_US = [40_000_000, 0, 0, 0, 0]
+MAX_HISTORY = 3
+MAX_COST_US = 3_600_000_000
+PLAN_SCHEMA = "quprs-adaptive-shard-plan-v1"
+
+
+def seed_costs():
+    doc = json.loads(Path(__file__).with_name("ci_shard_assignment.json").read_text())
     if doc.get("schema") != "quprs-ci-shard-assignment-v2":
-        raise ValueError("Invalid scheduling plan schema")
-    reserve = doc["shard_reserve_us"]
-    sources = doc["source_runs"]
-    if (len(sources) != 3 or len({s["run"] for s in sources}) != 3
-            or [s["role"] for s in sources] != ["training", "training", "holdout"]):
-        raise ValueError("Invalid scheduling evidence cohort")
-    cases = doc["cases"]
-    if len(cases) != 44:
-        raise ValueError("Expected 44 pinned scheduling cases")
-    baseline, selected, weights = {}, {}, {}
-    for uri, row in cases.items():
-        old, candidate = row["baseline_shard"], row["candidate_shard"]
-        if type(old) is not int or old not in range(5) or type(candidate) is not int or candidate not in range(5):
-            raise ValueError("Invalid scheduling shard index")
-        observed = row["observed_cost_us"]
-        if (len(observed) != 3 or any(type(v) is not int or v < 0 for v in observed)
-                or row["cost_us"] != max(observed[:2])):
-            raise ValueError("Invalid scheduling training cost")
-        baseline[uri], selected[uri], weights[uri] = old, candidate, row["cost_us"]
-    old_digest = hashlib.sha256("\n".join(f"{uri}\t{baseline[uri]}" for uri in sorted(baseline)).encode()).hexdigest()
-    if old_digest != doc["baseline_assignment_sha256"]:
-        raise ValueError("Baseline assignment digest mismatch")
-    if selected != balanced_assignment(weights, reserve) or set(selected.values()) != set(range(5)):
-        raise ValueError("Pinned assignment differs from reviewed deterministic LPT")
-    replay = []
-    for i, source in enumerate(sources):
-        def totals(assignment):
-            loads = list(reserve)
-            for uri, idx in assignment.items():
-                loads[idx] += cases[uri]["observed_cost_us"][i]
-            return loads
-        before, after = totals(baseline), totals(selected)
-        if max(after) >= max(before):
-            raise ValueError("Pinned assignment regresses observed scheduling replay")
-        replay.append({"run": source["run"], "baseline_cost_us": before, "candidate_cost_us": after})
-    if doc["replay"] != replay:
-        raise ValueError("Scheduling replay summary mismatch")
-    digest = hashlib.sha256("\n".join(f"{uri}\t{selected[uri]}" for uri in sorted(selected)).encode()).hexdigest()
-    if digest != doc["assignment_sha256"]:
-        raise ValueError("Scheduling assignment digest mismatch")
-    return selected
+        raise ValueError("Unknown historical scheduling seed")
+    return validate_weights({uri: row["cost_us"] for uri, row in doc["cases"].items()})
 
 
-def select_shard(nodeids, shard):
-    assignment = load_assignment()
+def validate_weights(weights):
+    if (not isinstance(weights, dict) or not 1 <= len(weights) <= 2000
+            or any(not isinstance(uri, str) or not 1 <= len(uri) <= 2048
+                   or type(cost) is not int or not 0 <= cost <= MAX_COST_US
+                   for uri, cost in weights.items())):
+        raise ValueError("Invalid historical scheduling weights")
+    return weights
+
+
+def validate_history(history):
+    if not isinstance(history, list) or len(history) > MAX_HISTORY:
+        raise ValueError("Invalid scheduling history")
+    seen = set()
+    for row in history:
+        if (not isinstance(row, dict)
+                or set(row) != {"run_id", "head_sha", "artifact_id", "zip_sha256", "weights"}
+                or type(row["run_id"]) is not int or row["run_id"] <= 0
+                or row["run_id"] in seen
+                or type(row["artifact_id"]) is not int or row["artifact_id"] <= 0
+                or not re.fullmatch(r"[0-9a-f]{40}", row["head_sha"])
+                or not re.fullmatch(r"[0-9a-f]{64}", row["zip_sha256"])):
+            raise ValueError("Invalid scheduling history provenance")
+        validate_weights(row["weights"])
+        seen.add(row["run_id"])
+    return history
+
+
+def adaptive_plan(nodeids, history=None, *, sha="", seed=None):
+    """Plan the actual collected suite, never a historical list of identities.
+
+    A historical receipt is only a scheduling hint; it cannot certify a
+    current measurement or cause an unknown case to be omitted.
+    """
+    names = list(nodeids)
+    if len(names) < 5 or len(names) != len(set(names)):
+        raise ValueError("Adaptive partition requires at least five unique cases")
+    validate_weights(dict.fromkeys(names, 0))
+    history = validate_history([] if history is None else history)
+    seed = seed_costs() if seed is None else seed
+    if seed:
+        validate_weights(seed)
+    weights, origins = {}, {}
+    for uri in sorted(names):
+        observed = [row["weights"][uri] for row in history if uri in row["weights"]]
+        if observed:
+            weights[uri], origins[uri] = max(1, max(observed)), "recent"
+        elif uri in seed:
+            weights[uri], origins[uri] = max(1, seed[uri]), "seed"
+    known = sorted(weights.values())
+    # Conservative cold-case prior: 75th percentile of known current cases,
+    # with a 1s floor, or 30s if the entire inventory is new.
+    unknown = max(1_000_000, known[(3 * len(known) - 1) // 4]) if known else 30_000_000
+    for uri in sorted(names):
+        if uri not in weights:
+            weights[uri], origins[uri] = unknown, "cold"
+    assignment = balanced_assignment(weights, RESERVE_US)
+    if set(assignment.values()) != set(range(5)):
+        raise ValueError("Empty adaptive shard")
+    digest = hashlib.sha256("\n".join(f"{uri}\t{assignment[uri]}" for uri in sorted(assignment)).encode()).hexdigest()
+    return {"schema": PLAN_SCHEMA, "sha": sha, "history": history,
+            "reserve_us": RESERVE_US, "weights_us": weights, "origins": origins,
+            "assignment": assignment, "assignment_sha256": digest,
+            "unknown_prior_us": unknown}
+
+
+def current_plan(nodeids):
+    raw = os.environ.get("QUPRS_CODSPEED_SHARD_HISTORY", "[]")
+    return adaptive_plan(nodeids, json.loads(raw), sha=os.environ.get("HEAD_SHA", ""))
+
+
+def select_shard(nodeids, shard, *, plan=None):
+    names = list(nodeids)
+    plan = current_plan(names) if plan is None else plan
+    assignment = plan["assignment"]
     if type(shard) is not int or not 0 <= shard < 5:
         raise ValueError("Invalid cost-aware shard")
-    if len(nodeids) != len(set(nodeids)) or set(nodeids) != set(assignment):
-        raise ValueError("Cost-aware collection differs from pinned 44-case suite")
-    return {uri for uri in nodeids if assignment[uri] == shard}
+    if len(names) != len(set(names)) or set(names) != set(assignment):
+        raise ValueError("Adaptive partition differs from collected suite")
+    return {uri for uri in names if assignment[uri] == shard}
+
+
+def audit_adaptive_plans(plans, actual, sha):
+    if set(plans) != set(range(5)):
+        raise ValueError("Missing adaptive plan receipt")
+    plan = plans[0]
+    if any(other != plan for other in plans.values()):
+        raise ValueError("Mixed adaptive plans across shards")
+    expected = adaptive_plan(actual, plan["history"], sha=sha)
+    if plan != expected or plan["assignment"] != actual:
+        raise ValueError("Actual measured shard identities differ from adaptive partition")
+    return plan

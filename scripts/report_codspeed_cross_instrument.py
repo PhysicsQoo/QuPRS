@@ -65,7 +65,7 @@ def load_provenance(folder, family, *, expected_sha, mode=None, count=1):
 from benchmarks.codspeed.solver_inclusive_scope import SUITE_ID as SOLVER_INCLUSIVE_SUITE, canonical_uri
 
 
-def validate_simulation(folder, sha, *, require_solver_inclusive=False, ci_costs=None):
+def validate_simulation(folder, sha, *, require_solver_inclusive=False, ci_costs=None, adaptive_plans=None):
     entries = load_provenance(folder, "simulation-shard", expected_sha=sha, count=5)
     scopes = {normalize_manifest(entry)["suite_id"] for entry in entries}
     if len(scopes) != 1:
@@ -95,6 +95,11 @@ def validate_simulation(folder, sha, *, require_solver_inclusive=False, ci_costs
             from benchmarks.codspeed.ci_shard_plan import validate_receipt
             ci_costs[idx] = validate_receipt(decoded.get("quprs_ci_elapsed"),
                                              [r.get("uri") for r in decoded["benchmarks"]])
+        if adaptive_plans is not None:
+            plan = decoded.get("quprs_adaptive_shard_plan")
+            if not isinstance(plan, dict):
+                raise ValueError(f"shard {idx}: missing adaptive plan")
+            adaptive_plans[idx] = plan
         if inclusive:
             metadata = decoded.get("quprs_verification")
             expected = {r.get("uri") for r in decoded["benchmarks"]}
@@ -319,8 +324,9 @@ def produce(folder, sha, base_sha, *, require_solver_cpu=False, require_memory=F
             require_cross_method=False, require_python_core=False, require_solver_inclusive=False,
             require_ci_elapsed=False, require_cost_partition=False):
     ci_costs = {} if require_ci_elapsed else None
+    adaptive_plans = {} if require_cost_partition else None
     sim = validate_simulation(folder, sha, require_solver_inclusive=require_solver_inclusive,
-                              ci_costs=ci_costs)
+                              ci_costs=ci_costs, adaptive_plans=adaptive_plans)
     native = load_provenance(folder, "rust-core", expected_sha=sha, mode="simulation")[0]
     if len(native.get("expected_ids", [])) != NATIVE_CASES:
         raise ValueError("native Rust core IDs must equal its versioned manifest inventory")
@@ -378,10 +384,11 @@ def produce(folder, sha, base_sha, *, require_solver_cpu=False, require_memory=F
         ],
     }
     if ci_costs is not None:
-        from benchmarks.codspeed.ci_shard_plan import plan_shards, load_assignment
+        from benchmarks.codspeed.ci_shard_plan import plan_shards, audit_adaptive_plans
         report["ci_shard_plan"] = plan_shards(ci_costs, expected=sim)
-        if require_cost_partition and report["ci_shard_plan"]["baseline_assignment"] != load_assignment():
-            raise ValueError("Actual measured shard identities differ from pinned cost partition")
+        if require_cost_partition:
+            report["adaptive_shard_plan"] = audit_adaptive_plans(
+                adaptive_plans, report["ci_shard_plan"]["baseline_assignment"], sha)
     elif require_cost_partition:
         raise ValueError("Cost-aware partition requires complete elapsed receipts")
     return report

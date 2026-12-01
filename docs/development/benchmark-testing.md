@@ -50,6 +50,14 @@ CodSpeed mode and comparable runner cohort. Code-correctness CI and
 performance conclusions require separate inspection; the absence of
 a reliable performance sample does not establish zero regression.
 
+Native recurring Simulation measures E2E only (eight outputs); the bounded
+fairness pilot adds Grover2 and two Ganak controls (12 E2E outputs). Direct
+solver-only timing is retained exclusively in the existing manual extended
+`include_solver_cpu` mode (12 E2E plus ten solver-only outputs). Untimed exact
+CNF count parity and Ganak printed-interval witnesses remain required in all
+modes. The receipt binds the measured scope to the explicit workflow request;
+untimed preflight output never counts as a measured sample.
+
 ## Optional resource observations
 
 For memory and timeout experiments, use the resource observer outside

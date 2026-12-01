@@ -81,7 +81,9 @@ def audit(folder, sha):
     native = json.loads(one(folder / "quprs-sha-rawmocs-cpu-rust", "**/evidence.json").read_text())
     assert native["sha"] == sha and native["status"] == "NATIVE_SIMULATION_OUTPUT_PARITY_PASS"
     assert native["simulation_track_subprocess"] is True
-    assert native["ganak_timed_controls"] == CONTROLS and native["completed_output_count"] == 18
+    assert native["ganak_timed_controls"] == CONTROLS and native["completed_output_count"] == 12
+    assert native["solver_only_measured"] is False
+    assert native["e2e_output_count"] == 12 and native["solver_only_output_count"] == 0
     assert native["fairness_api_extra_cases"] == ["grover2"]
     assert native["ganak_e2e_measurement"] == "UNTIMED_SEMANTIC_ONLY"
     for case in CASES:

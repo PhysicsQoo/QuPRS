@@ -1032,9 +1032,11 @@ jobs:
       - name: Require exact-SHA native Simulation and ten-case semantic handoff
         run: |
           set -euo pipefail
+          flags=()
+          if [[ "$SOLVER_CPU" == true ]]; then flags+=(--solver-only-requested); fi
           python scripts/check_codspeed_walltime_handoff.py audit --sha "$HEAD_SHA" --artifacts cross-evidence \
             --walltime-base-sha "$BASE_SHA" --summary "$GITHUB_STEP_SUMMARY" \
-            --output simulation-first-receipt.json
+            --output simulation-first-receipt.json "${flags[@]}"
       - name: Check bounded API E2E and Ganak reference evidence
         if: ${{ env.SOLVER_FAIRNESS == 'true' }}
         run: python3 scripts/check_codspeed_fairness.py --sha "$HEAD_SHA" --artifacts cross-evidence --output solver-fairness-receipt.json

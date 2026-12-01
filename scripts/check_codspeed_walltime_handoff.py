@@ -111,7 +111,7 @@ def one(folder, pattern):
     return json.loads(found[0].read_text())
 
 
-def audit(sha, artifacts, walltime_base_sha="", output=None, summary=None):
+def audit(sha, artifacts, walltime_base_sha="", output=None, summary=None, *, solver_only_requested=False):
     handoff = one(artifacts, "quprs-sha-walltime-handoff/**/walltime-handoff.json")
     assert handoff["sha"] == sha and handoff["status"] == "HEAD_SEMANTIC_HANDOFF_PASS"
     assert handoff["cases"].keys() == ALL_WALLTIME_CASE_IDS
@@ -125,8 +125,13 @@ def audit(sha, artifacts, walltime_base_sha="", output=None, summary=None):
         assert controls == ["hh1_eq", "t1_neq"]
         assert native["cases"]["grover2"]["method"] == "wmc_only"
         assert native["cases"]["grover2"]["verdicts"] == {"gpmc": "equivalent", "rawmocs": "equivalent"}
-    extra_count = 2 * len(extra)
-    assert native["completed_output_count"] in {14 + len(controls) + extra_count, 22 + len(controls) + extra_count}
+    assert native["solver_only_measured"] is solver_only_requested
+    assert not (solver_only_requested and (controls or extra))
+    e2e_count = (12 if solver_only_requested else 8) + len(controls) + 2 * len(extra)
+    solver_only_count = 10 if solver_only_requested else 0
+    assert native["e2e_output_count"] == e2e_count
+    assert native["solver_only_output_count"] == solver_only_count
+    assert native["completed_output_count"] == e2e_count + solver_only_count
     for case in controls:
         row = native["cases"][case]
         assert row["ganak_e2e_scope"] == "TIMED_CONTROL_PILOT"
@@ -169,6 +174,8 @@ def audit(sha, artifacts, walltime_base_sha="", output=None, summary=None):
         "sha": sha,
         "status": "NATIVE_SIMULATION_AND_HEAD_HANDOFF_PASS",
         "native_simulation_completed_output_count": native["completed_output_count"],
+        "native_e2e_output_count": e2e_count,
+        "native_solver_only_output_count": solver_only_count,
         "ganak_e2e_measurement": native["ganak_e2e_measurement"],
         "ganak_timed_controls": controls,
         "semantic_case_count": len(handoff["cases"]),
@@ -201,8 +208,10 @@ if __name__ == "__main__":
     p.add_argument("--artifacts", type=Path)
     p.add_argument("--walltime-base-sha", default="")
     p.add_argument("--summary", type=Path)
+    p.add_argument("--solver-only-requested", action="store_true")
     a = p.parse_args()
     if a.stage == "prepare":
         prepare(a.sha, a.output)
     else:
-        audit(a.sha, a.artifacts, a.walltime_base_sha, a.output, a.summary)
+        audit(a.sha, a.artifacts, a.walltime_base_sha, a.output, a.summary,
+              solver_only_requested=a.solver_only_requested)

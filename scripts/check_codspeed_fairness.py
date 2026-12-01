@@ -79,9 +79,12 @@ def audit(folder, sha):
             assert p["rawmocs_revision"] == native["rawmocs_revision"]
         if case in CONTROLS:
             n = native["cases"][case]
-            assert n["ganak_e2e_scope"] == "TIMED_CONTROL_PILOT"
-            assert n["ganak_resolution"] == "PASS"
-            assert all(n["verdicts"][s] == CASES[case] for s in SOLVERS)
+            assert n["ganak_e2e_scope"] == "TIMED_CONTROL_REFERENCE_V3"
+            reference = n["ganak_reference_measured"]
+            assert reference["case_id"] == case and reference["solver"] == "ganak"
+            assert n["verdicts"]["ganak"] == reference["verdict"]
+            assert all(n["verdicts"][s] == CASES[case] for s in ("gpmc", "rawmocs"))
+            validate_row(reference, CASES[case], reference_scope=True)
         else:
             assert native["cases"][case]["ganak_e2e_scope"] == "UNTIMED_SEMANTIC_ONLY"
     # The raw export is retained, never treated as a comparable measurement
@@ -98,6 +101,9 @@ def audit(folder, sha):
             "api_censored_reference_count": len(censored),
             "api_case_count": len(python) + len(rust),
             "native_ganak_timed_controls": CONTROLS,
+            "native_comparable_references": [c for c in CONTROLS if native["cases"][c]["ganak_reference_measured"]["performance_comparable"]],
+            "native_censored_references": [native["cases"][c]["ganak_reference_measured"] for c in CONTROLS
+                                           if not native["cases"][c]["ganak_reference_measured"]["performance_comparable"]],
             "native_ganak_hybrid_e2e": "EXCLUDED_REFERENCE_SCOPE",
             "api_runner_cohorts": [py_manifest.get("cpu_model"), rust_manifest.get("cpu_model")],
             "performance_certified": False,

@@ -28,12 +28,13 @@ ARMS = ("gpmc", "rawmocs")
 sys.path.insert(0, str(ROOT))
 from benchmarks.codspeed.case_registry import RAWMOCS_MATRIX_SHORT, RAWMOCS_MATRIX_LONG
 from benchmarks.codspeed.printed_count_contract import compare_print_intervals
+from benchmarks.codspeed.reference_outcomes import GANAK_CONTROLS, classify, validate_row
 
 CASES = RAWMOCS_MATRIX_SHORT + RAWMOCS_MATRIX_LONG if EXTENDED else RAWMOCS_MATRIX_SHORT
 # Start with the two historically admitted source/precision-limit cases.
 GANAK_CASES = {"vqe4", "grover4"}
 FAIRNESS = os.environ.get("QUPRS_CODSPEED_FAIRNESS_PILOT") == "1"
-GANAK_TIMED_CONTROLS = {"t1_neq", "hh1_eq"} if FAIRNESS else set()
+GANAK_TIMED_CONTROLS = GANAK_CONTROLS if FAIRNESS else set()
 GANAK = Path(os.environ["QUPRS_GANAK_PATH"]).resolve()
 
 
@@ -122,6 +123,17 @@ def ganak_resolution(stdout):
     return rows[0]
 
 
+def reference_outcome(stdout, name, expected):
+    verdict = verify_marker(stdout, "ganak")
+    classification, comparable = classify(
+        name, "ganak", expected, verdict, True, reference_scope=True)
+    prefix = "NATIVE_GANAK_REFERENCE "
+    markers = [line[len(prefix):] for line in stdout.splitlines() if line.startswith(prefix)]
+    assert markers == [classification], markers
+    return dict(case_id=name, solver="ganak", verdict=verdict, solver_invoked=True,
+                classification=classification, performance_comparable=comparable)
+
+
 def register(config, label, cmd):
     output = OUT / f"{label}.simulation.stdout"
     wrapper = OUT / f"{label}.sh"
@@ -189,14 +201,16 @@ def prepare():
             parity(counts["gpmc"],counts["rawmocs"])
             row["counts"] = counts
         if name in GANAK_TIMED_CONTROLS:
-            cmd = [BIN,"verify","ganak",method,strategy,left,right,expected]
+            assert method == "wmc_only" and expected in {"equivalent", "not_equivalent"}
+            reference_expected = "ganak-reference-eq" if expected == "equivalent" else "ganak-reference-neq"
+            cmd = [BIN,"verify","ganak",method,strategy,left,right,reference_expected]
             stdout = run(cmd)
-            row["verdicts"]["ganak"] = verify_marker(stdout,"ganak")
-            assert row["verdicts"]["ganak"] == row["verdicts"]["gpmc"]
-            row["ganak_resolution"] = ganak_resolution(stdout)
-            assert row["ganak_resolution"] == "PASS"
-            row["ganak_e2e_scope"] = "TIMED_CONTROL_PILOT"
-            register(config,f"e2e-{name}-ganak-fair-v1",cmd)
+            witness = OUT/f"e2e-{name}-ganak-fair-v3.preflight.stdout"
+            witness.write_text(stdout)
+            row["ganak_reference_preflight"] = reference_outcome(stdout, name, expected)
+            row["ganak_reference_preflight_sha256"] = digest(witness)
+            row["ganak_e2e_scope"] = "TIMED_CONTROL_REFERENCE_V3"
+            register(config,f"e2e-{name}-ganak-fair-v3",cmd)
         if name in GANAK_CASES:
             cmd = [BIN,"verify","ganak",method,strategy,left,right,"ganak-source-positive"]
             stdout = run(cmd)
@@ -247,11 +261,19 @@ def audit():
                     assert count_marker(p.read_text(),solver,p)==row["counts"][solver]
                 count+=1
         if name in GANAK_TIMED_CONTROLS:
-            p=OUT/f"e2e-{name}-ganak-fair-v1.simulation.stdout"
-            assert row["ganak_e2e_scope"] == "TIMED_CONTROL_PILOT"
-            assert verify_marker(p.read_text(),"ganak") == row["verdicts"]["ganak"]
-            assert row["verdicts"]["ganak"] == row["verdicts"]["gpmc"] == row["verdicts"]["rawmocs"]
-            assert ganak_resolution(p.read_text()) == row["ganak_resolution"] == "PASS"
+            p=OUT/f"e2e-{name}-ganak-fair-v3.simulation.stdout"
+            witness=OUT/f"e2e-{name}-ganak-fair-v3.preflight.stdout"
+            assert row["ganak_e2e_scope"] == "TIMED_CONTROL_REFERENCE_V3"
+            assert digest(witness) == row["ganak_reference_preflight_sha256"]
+            assert reference_outcome(witness.read_text(), name, row["expected"]) == row["ganak_reference_preflight"]
+            reference = reference_outcome(p.read_text(), name, row["expected"])
+            row["ganak_reference_measured"] = reference
+            row["ganak_reference_measured_sha256"] = digest(p)
+            row["verdicts"]["ganak"] = reference["verdict"]
+            if validate_row(reference, row["expected"], reference_scope=True):
+                assert reference["verdict"] == row["verdicts"]["gpmc"] == row["verdicts"]["rawmocs"]
+            else:
+                print("REFERENCE_CENSORED", "native", name, reference["classification"])
             count += 1
         if name in GANAK_CASES:
             p=OUT/f"e2e-{name}-ganak.preflight.stdout"

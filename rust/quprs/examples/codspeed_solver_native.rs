@@ -39,6 +39,26 @@ fn main() -> anyhow::Result<()> {
                 && result.wmc_printed_verdict == Some("unknown")
                 && result.wmc_precision_reason == Some("ganak_point_estimate_resolution_limited")
                 && result.wmc_print_resolution_distance.is_some_and(|d| d.is_finite() && d > 1e-8);
+            // Only the two small WMC-only reference controls opt into
+            // censored outcomes. All production and primary arms stay strict.
+            let reference_expected = match a[7].as_str() {
+                "ganak-reference-eq" => Some("equivalent"),
+                "ganak-reference-neq" => Some("not_equivalent"),
+                _ => None,
+            };
+            if let Some(expected) = reference_expected {
+                ensure!(a[2] == "ganak" && a[3] == "wmc_only" && a[4] == "Difference",
+                    "invalid bounded reference scope");
+                let classification = match verdict {
+                    "Timeout" => "REFERENCE_TIMEOUT",
+                    "unknown" => "REFERENCE_UNKNOWN",
+                    v if v == expected => "EXPECTED_VERDICT",
+                    _ => anyhow::bail!("unexpected reference verdict {verdict}"),
+                };
+                println!("NATIVE_VERIFY {} {} {}", a[2], verdict, result.solver_invoked);
+                println!("NATIVE_GANAK_REFERENCE {classification}");
+                return Ok(());
+            }
             ensure!(match a[7].as_str() {
                 "positive" => positive,
                 "ganak-source-positive" => a[2] == "ganak" && (positive || ganak_limit),

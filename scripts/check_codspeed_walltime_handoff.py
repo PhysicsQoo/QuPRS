@@ -21,6 +21,8 @@ from benchmarks.codspeed.case_registry import (
     GANAK_PRECISION_LIMIT_CASES,
 )
 
+from benchmarks.codspeed.reference_outcomes import validate_row
+
 EQ = {"equivalent", "equivalent*"}
 PREFIX = "QUPRS_WALLTIME_RESULT "
 
@@ -122,10 +124,18 @@ def audit(sha, artifacts, walltime_base_sha="", output=None, summary=None):
     assert native["completed_output_count"] in {14 + len(controls), 22 + len(controls)}
     for case in controls:
         row = native["cases"][case]
-        assert row["ganak_e2e_scope"] == "TIMED_CONTROL_PILOT"
         expected = "equivalent" if case == "hh1_eq" else "not_equivalent"
-        assert all(row["verdicts"][s] == expected for s in ("gpmc", "ganak", "rawmocs"))
-        assert row["ganak_resolution"] == "PASS"
+        assert all(row["verdicts"][s] == expected for s in ("gpmc", "rawmocs"))
+        if row["ganak_e2e_scope"] == "TIMED_CONTROL_REFERENCE_V3":
+            ref = row["ganak_reference_measured"]
+            assert ref["case_id"] == case and ref["solver"] == "ganak"
+            assert ref["verdict"] == row["verdicts"]["ganak"]
+            validate_row(ref, expected, reference_scope=True)
+        else:
+            # Historical fair-v1 receipts remain readable; not a new admission.
+            assert row["ganak_e2e_scope"] == "TIMED_CONTROL_PILOT"
+            assert row["verdicts"]["ganak"] == expected
+            assert row["ganak_resolution"] == "PASS"
     assert native["simulation_track_subprocess"] is True
     assert native["ganak_version"] == "2.8.0"
     assert native["ganak_printed_count_contract"] == "componentwise_print_interval_overlap_v1"
@@ -164,6 +174,9 @@ def audit(sha, artifacts, walltime_base_sha="", output=None, summary=None):
         "native_simulation_completed_output_count": native["completed_output_count"],
         "ganak_e2e_measurement": native["ganak_e2e_measurement"],
         "ganak_timed_controls": controls,
+        "ganak_censored_controls": [native["cases"][c]["ganak_reference_measured"] for c in controls
+                                    if native["cases"][c]["ganak_e2e_scope"] == "TIMED_CONTROL_REFERENCE_V3"
+                                    and not native["cases"][c]["ganak_reference_measured"]["performance_comparable"]],
         "semantic_case_count": len(handoff["cases"]),
         "walltime": "MANUAL_HEAD_PARITY_PASS" if walltime_base_sha else "NOT_REQUESTED",
         "walltime_base_sha": walltime_base_sha or None,

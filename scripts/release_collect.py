@@ -145,3 +145,71 @@ def compare_external(old, new, old_expected, new_expected, source_old, source_ne
     return {"binary_equal": a == b, "source_equal": all(source_old[n] == source_new[n] for n in source_inventory),
             "binary_count": len(b), "source_count": len(source_inventory), "binary": b,
             "status": "DELTA_FACTS_ONLY", "distribution_authorized": False, "publication_authorized": False}
+
+
+def tar_inventory(stream, metadata=None, root=None):
+    """Hash regular members without extracting untrusted archive paths."""
+    result, seen = {}, set()
+    with tarfile.open(fileobj=stream, mode='r|gz') as t:
+        for m in t:
+            require(safe(m.name) and m.name not in seen and (m.isfile() or m.isdir()), 'unsafe tar member')
+            require(root is None or m.name == root or m.name.startswith(root + '/'), 'source root')
+            seen.add(m.name)
+            if m.isfile():
+                with t.extractfile(m) as f:
+                    if metadata is not None and (m.name.endswith(('/.cargo-checksum.json', '/rust/Cargo.lock')) or m.name in ('native-source/source-candidate.json', 'native-source/rawmocs-release.json')):
+                        require(m.size <= 16 * 1024 * 1024, 'oversized source metadata')
+                        metadata[m.name] = f.read()
+                        result[m.name] = sha(metadata[m.name])
+                    else:
+                        result[m.name] = hashlib.file_digest(f, 'sha256').hexdigest()
+    return result
+
+
+def source_member_facts(sdist_stream, source_stream, receipt, sdist):
+    """Compare expanded source and locked vendor files, using pinned archive streams."""
+    import tomllib
+    metadata = {}
+    members = tar_inventory(source_stream, metadata, root='native-source')
+    project = 'native-source/' + sdist['name'].removesuffix('.tar.gz')
+    lock_name = project + '/rust/Cargo.lock'
+    require(members.get('native-source/' + sdist['name']) == receipt['sdist']['sha256']
+            and members.get(lock_name) == receipt['lock_sha256'], 'embedded sdist or lock mismatch')
+    original = tar_inventory(sdist_stream)
+    require(original and all(members.get('native-source/' + n) == h for n, h in original.items())
+            and {n.removeprefix('native-source/') for n in members if n.startswith(project + '/')} == set(original),
+            'expanded source differs from sdist')
+    require({'native-source/source-candidate.json', 'native-source/rawmocs-release.json', lock_name} <= metadata.keys(), 'missing source metadata')
+    embedded = load(metadata['native-source/source-candidate.json'])
+    require(embedded == {k: v for k, v in receipt.items() if k != 'archive'}, 'embedded source receipt')
+    packages = tomllib.loads(metadata[lock_name].decode())['package']
+    require(all(not p.get('source') or p['source'].startswith('registry+') for p in packages), 'unsupported source closure')
+    registry = {p['name'] + '-' + p['version']: p for p in packages if p.get('source', '').startswith('registry+')}
+    require(len(registry) == receipt['registry_count'] == sum(p.get('source', '').startswith('registry+') for p in packages), 'registry inventory')
+    vendor = 'native-source/vendor/'
+    vendor_files = {}
+    for n, h in members.items():
+        if n.startswith(vendor):
+            package_name, sep, rel = n[len(vendor):].partition('/')
+            require(sep and rel, 'invalid vendor member')
+            vendor_files.setdefault(package_name, {})[rel] = h
+    require(set(vendor_files) == set(registry), 'vendor package inventory')
+    for name, p in registry.items():
+        prefix = vendor + name + '/'
+        require(prefix + '.cargo-checksum.json' in metadata, 'missing vendor checksum')
+        checks = load(metadata[prefix + '.cargo-checksum.json'])
+        files = {n: h for n, h in vendor_files[name].items() if n != '.cargo-checksum.json'}
+        require(digest(p['checksum']) and checks['package'] == p['checksum'] and checks['files'] == files,
+                'vendor checksum mismatch: ' + name)
+    pin = load(metadata['native-source/rawmocs-release.json'])
+    raw = [p for p in registry.values() if p['name'] == 'rawmocs']
+    require(len(raw) == 1 and raw[0]['version'] == pin['version'] == receipt['rawmocs_version']
+            and raw[0]['checksum'] == pin['assets']['rawmocs-' + pin['version'] + '.crate']['sha256'], 'RaWMoCS source pin')
+    notices = {}
+    for n, h in members.items():
+        if n.startswith(vendor):
+            p = PurePosixPath(n)
+            if p.name.upper().startswith(('LICENSE', 'COPYING', 'NOTICE', 'COPYRIGHT', 'AUTHORS')) and p.suffix.lower() not in ('.rs', '.c', '.h', '.py'):
+                notices['third-party/registry/' + n[len(vendor):]] = h
+    require(notices, 'missing registry notices')
+    return notices

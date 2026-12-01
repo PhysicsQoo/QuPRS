@@ -28,15 +28,23 @@ class NativeChainTests(unittest.TestCase):
     def setUp(self):
         f = self.f = fixture.MatrixTests(); f.setUp(); self.addCleanup(f.doCleanups)
         self.tree = f.ctx["tree"]
-        sdist = b"sealed source"; sname = "quprs-1.2.3.tar.gz"
+        sname = "quprs-1.2.3.tar.gz"
+        pin = sha(b"rawmocs crate")
+        lock = ('[[package]]\nname="rawmocs"\nversion="0.5.1"\nsource="registry+https://github.com/rust-lang/crates.io-index"\nchecksum="' + pin + '"\n').encode()
+        original = {"quprs-1.2.3/rust/Cargo.lock": lock, "quprs-1.2.3/src/a.py": b"code"}
+        sdist = tarred(original)
         self.package("sdist", "shared", sname, sdist, [(os,"3.12") for os in ("ubuntu-latest","macos-15")])
-        self.notice_name = "third-party/registry/pkg-1/LICENSE"
+        self.notice_name = "third-party/registry/rawmocs-0.5.1/LICENSE"
         self.notice_data = b"license text"
         r = dict(schema=1, status="RUST_SOURCE_CANDIDATE_ONLY", revision=f.ctx["revision"], tree=self.tree,
-                 rustc="rustc 1.90.0", sdist=dict(name=sname,sha256=sha(sdist)), lock_sha256=sha(b"lock"),
+                 rustc="rustc 1.90.0", sdist=dict(name=sname,sha256=sha(sdist)), lock_sha256=sha(lock),
                  registry_count=1,rawmocs_version="0.5.1",distribution_authorized=False,publication_authorized=False,pending=[])
-        source = tarred({"native-source/"+sname:sdist,"native-source/source-candidate.json":canonical(r),
-                         "native-source/vendor/pkg-1/LICENSE":self.notice_data})
+        source_files = {"native-source/" + n: data for n, data in original.items()}
+        source_files.update({"native-source/"+sname:sdist,"native-source/source-candidate.json":canonical(r),
+                             "native-source/rawmocs-release.json":canonical(dict(version="0.5.1", assets={"rawmocs-0.5.1.crate": {"sha256":pin}})),
+                             "native-source/vendor/rawmocs-0.5.1/LICENSE":self.notice_data,
+                             "native-source/vendor/rawmocs-0.5.1/.cargo-checksum.json":canonical(dict(package=pin, files={"LICENSE":sha(self.notice_data)}))})
+        source = tarred(source_files)
         source_sha = sha(source); name="quprs-native-rust-source-candidate.tar.gz"
         r["archive"] = dict(name=name,sha256=source_sha)
         self.replace("quprs-native-rust-source-candidate",{name:source,"source-candidate.json":canonical(r)})

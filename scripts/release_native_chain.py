@@ -5,12 +5,10 @@ relink witness, or five-dimensional reuse decision.
 """
 import hashlib
 import re
-import tarfile
 from contextlib import contextmanager
-from pathlib import PurePosixPath
 
 from release_candidate_policy import PLATFORMS, transport_name
-from release_collect import open_zip, safe
+from release_collect import open_zip, source_member_facts
 from release_evidence import canonical, digest, load, require, sha
 from release_package_matrix import verify_matrix
 
@@ -25,31 +23,6 @@ def json_member(z, name, limit=16*1024*1024):
     require(name in z.namelist() and not z.getinfo(name).is_dir()
             and z.getinfo(name).file_size <= limit, "invalid JSON member: " + name)
     return load(z.read(name))
-
-
-def source_notices(stream, receipt, sdist):
-    """Recover notice hashes from the actual source tar, not a manifest claim."""
-    notices, seen, embedded = {}, set(), {}
-    with tarfile.open(fileobj=stream, mode="r|gz") as tar:
-        for row in tar:
-            name = row.name.rstrip("/")
-            require(safe(name) and name not in seen and (row.isfile() or row.isdir()), "unsafe source tar member")
-            seen.add(name)
-            path = PurePosixPath(name)
-            require(path.parts[0] == "native-source", "source root")
-            if not row.isfile():
-                continue
-            if name == "native-source/" + sdist["name"]:
-                require(hashlib.file_digest(tar.extractfile(row), "sha256").hexdigest() == sdist["sha256"], "embedded sdist mismatch")
-                embedded["sdist"] = True
-            elif name == "native-source/source-candidate.json":
-                require(row.size <= 1024*1024, "oversized source receipt")
-                require(canonical(load(tar.extractfile(row).read())) == canonical({k:v for k,v in receipt.items() if k != "archive"}), "embedded source receipt mismatch")
-                embedded["receipt"] = True
-            elif path.parts[:2] == ("native-source", "vendor") and path.name.upper().startswith(("LICENSE", "COPYING", "NOTICE", "COPYRIGHT", "AUTHORS")) and path.suffix.lower() not in (".rs", ".c", ".h", ".py"):
-                notices["third-party/registry/" + PurePosixPath(*path.parts[2:]).as_posix()] = hashlib.file_digest(tar.extractfile(row), "sha256").hexdigest()
-    require(set(embedded) == {"sdist", "receipt"} and notices, "incomplete native source evidence")
-    return notices
 
 
 def native_hashes(z):
@@ -105,8 +78,9 @@ def verify_native_chain(folder, request, trusted_request_sha):
         require(set(z.namelist()) == {name, "source-candidate.json"} and r["archive"]["name"] == name, "source ZIP inventory")
         source_sha = hash_member(z, name)
         require(r["archive"]["sha256"] == source_sha, "source archive mismatch")
-        with z.open(name) as stream:
-            notices = source_notices(stream, r, sdist)
+        with z.open(name) as stream, archive(sdist_row) as original:
+            with original.open(sdist["name"]) as sdist_stream:
+                notices = source_member_facts(sdist_stream, stream, r, sdist)
     with archive(notice) as z:
         require(z.namelist() == ["notices.zip"], "notice ZIP inventory")
         notice_sha = hash_member(z, "notices.zip")

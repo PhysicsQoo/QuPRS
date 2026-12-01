@@ -4,7 +4,7 @@ No third-party rebuild, publication authority, or claim of mathematical binary e
 import re
 from pathlib import Path
 
-from release_evidence import digest, require, sha
+from release_evidence import canonical, digest, require, sha
 from install_gpmc_release import read_pins, verify_archive, SOURCE_COMMIT
 
 TARGETS = {'ubuntu-latest': ('linux', 'x86_64'),
@@ -97,20 +97,22 @@ def verify_historical_review(row, solver, facts):
     required = MACS if solver == 'gpmc' else set(TARGETS)
     source = SOURCE_COMMIT if solver == 'gpmc' else GANAK_SOURCE
     repo = 'PhysicsQoo/GPMC' if solver == 'gpmc' else 'meelgroup/ganak'
-    require(set(row) == {'schema','status','solver','repository','source','run_id','release_id','publication_job_id','platforms'}
+    require(set(row) == {'schema','status','solver','repository','source','run_id','release_id','handoff_job_id','platforms'}
             and row['schema'] == 1 and row['status'] == 'HISTORICAL_UPSTREAM_LOG_OBSERVATIONS_ONLY'
             and row['solver'] == solver and row['repository'] == repo and row['source'] == source
-            and all(type(row[k]) is int and row[k]>0 for k in ('run_id','release_id','publication_job_id'))
+            and all(type(row[k]) is int and row[k]>0 for k in ('run_id','release_id','handoff_job_id'))
             and set(row['platforms']) == required, 'upstream reviewed identity')
     for os in required:
         p = row['platforms'][os]
         actual = facts[os][solver]
-        require(set(p) == {'job_id','archive','archive_sha256','compiler_log','source_log','publication_log'}
+        require(set(p) == {'job_id','archive','archive_sha256','compiler_log','source_log','handoff_log','producer_artifact_id','producer_zip_sha256','handoff_digest_log'}
                 and type(p['job_id']) is int and p['job_id']>0
                 and (p['archive'],p['archive_sha256']) == (actual['archive'],actual['archive_sha256'])
                 and re.search(r'The CXX compiler identification is (?:AppleClang|GNU|Clang) [0-9.]+$',p['compiler_log'])
-                and source in p['source_log'] and p['archive'] in p['publication_log'],
+                and source in p['source_log'] and p['archive'] in p['handoff_log']
+                and type(p['producer_artifact_id']) is int and p['producer_artifact_id'] > 0
+                and digest(p['producer_zip_sha256']) and p['producer_zip_sha256'] in p['handoff_digest_log'],
                 'upstream reviewed platform mismatch')
         if solver == 'gpmc':
-            require(p['archive_sha256'] in p['publication_log'], 'GPMC publication digest observation')
-    return sha(__import__('release_evidence').canonical(row))
+            require(p['archive_sha256'] in p['handoff_log'], 'GPMC publication digest observation')
+    return sha(canonical(row))

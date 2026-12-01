@@ -214,6 +214,8 @@ def produce(request, pin, folder, output):
             row = rows[0]
             log = api.get(f"repos/{REPO}/actions/jobs/{row['job_id']}/logs")
             require(sha(log) == row['job_log_sha256'], 'solver repair log changed')
+            with (acquired['ready']/f'{aid}.zip').open('rb') as stream:
+                require(hashlib.file_digest(stream, 'sha256').hexdigest() == row['zip_sha256'], 'solver linkage ZIP changed')
             with open_zip(acquired['ready']/f'{aid}.zip') as z:
                 upstream_archive = None
                 if os in MACS:
@@ -222,6 +224,7 @@ def produce(request, pin, folder, output):
                     require(sha(upstream_archive) == result['components']['release']['identity']['source'][f'gpmc-upstream-{os}'], 'GPMC upstream archive changed')
                 solver_facts[os] = verify_inputs(os, load(z.read('toolchain-environment.json')), wheel['native'],
                                                   load(z.read('native-linkage.json')), log, Path('.'), upstream_archive)
+        require(set(solver_facts) == set(PLATFORMS), 'solver platform inventory')
         for solver in ('gpmc','ganak'):
             raw = capture_member(solver)
             require(sha(raw) == sha(Path(f'releases/upstream-{solver}-toolchain.json').read_bytes()), 'upstream reviewed record differs from tracked source')

@@ -1,0 +1,29 @@
+{
+  "schema": "quprs-codspeed-runner-pin-v1",
+  "version": "5.8.0",
+  "upstream_action_revision": "b1f28b5eccf7cb5bfe6a2a89cb3053eb67f1150c",
+  "release_id": 453353582,
+  "repository": "CodSpeedHQ/codspeed",
+  "assets": {
+    "codspeed-runner-installer.sh": {
+      "id": 774006997,
+      "size": 59746,
+      "sha256": "30e6fdab9d113dbd636243848ab15a162ba731c56b4833174bc5c31f9d601c0c"
+    },
+    "codspeed-runner-x86_64-unknown-linux-musl.tar.gz": {
+      "id": 774007012,
+      "size": 13688696,
+      "sha256": "e2c236ce214333b2989dce5912d1ddb923b808bb6cba0bf5cd1fc335aa7ee340"
+    },
+    "codspeed-runner-aarch64-unknown-linux-musl.tar.gz": {
+      "id": 774006996,
+      "size": 12939655,
+      "sha256": "924ee5a0a0c59cee42f70af1d481d410401d29e55b1c34dcca72f1d950ac4034"
+    },
+    "codspeed-runner-aarch64-apple-darwin.tar.gz": {
+      "id": 774007002,
+      "size": 10955166,
+      "sha256": "a1defa558abcd459bb318f82036d6c820d2d73f226c7657924a0631a08497e0a"
+    }
+  }
+}

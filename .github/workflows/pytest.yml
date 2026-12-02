@@ -49,6 +49,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     outputs:
       run_heavy: ${{ steps.scope.outputs.run_heavy }}
     steps:

@@ -179,8 +179,7 @@ jobs:
           if [[ "$RUNNER_OS" == "macOS" ]]; then
             brew install gmp mpfr zlib
           else
-            sudo apt-get update
-            sudo apt-get install -y libgmp10 libmpfr6 zlib1g
+            sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT sh scripts/install_linux_deps.sh --apt-packages libgmp10 libmpfr6 zlib1g
           fi
       - name: Require exact producer artifact ID
         env:

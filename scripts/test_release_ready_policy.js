@@ -667,6 +667,8 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     const workflow=fs.readFileSync('.github/workflows/'+name+'.yml','utf8');
     assert.match(workflow,/sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT sh scripts\/install_linux_deps\.sh --apt-packages cmake libgmp-dev libmpfr-dev zlib1g-dev/);
   }
+  const wheel=fs.readFileSync('.github/workflows/platform-wheel-ci.yml','utf8');
+  assert.match(wheel,/sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT sh scripts\/install_linux_deps\.sh --apt-packages libgmp10 libmpfr6 zlib1g/);
   const fast=fs.readFileSync('.github/workflows/dev-fast.yml','utf8');
   assert.ok(fast.includes('python3 scripts/test_install_linux_deps.py'));
 }

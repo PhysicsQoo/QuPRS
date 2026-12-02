@@ -34,9 +34,86 @@ RECIPE = {'.github/workflows/release-ready-main.yml', '.github/workflows/release
           '.github/workflows/browser-workbench.yml', 'scripts/web/build-counter.sh', 'scripts/web/rawmocs-release.json'}
 
 
+ASSEMBLY_FILES = {
+    ".github/workflows/fixed-host-solver-validation.yml",
+    "scripts/verify_native_relink.py", "scripts/stage_v0182_source_assembly.py",
+    "scripts/prepare_browser_core_vendor.py", "scripts/prepare_external_relink_sources.py",
+    "scripts/replay_v0182_delivery.py", "scripts/stage_v0182_final_delivery.py",
+    "scripts/release_relink_delta.py", "scripts/prepare_admitted_release.py",
+    "scripts/release_delivery.py", "scripts/produce_release_seal.py", "scripts/release_seal.py",
+    "scripts/test_produce_release_seal.py", "scripts/test_release_relink_delta.py",
+    "scripts/replay_v0182_admission.py",
+}
+
+
+def assembly_identities(request, p):
+    """Independent request pins each actual producer, not a rewritten HEAD."""
+    policies = request["acquisition_policies"]
+    heads = {n: row["head_sha"] for n,row in policies.items()}
+    different = {n for n,h in heads.items() if h != p["head_sha"]}
+    if not different:
+        require("assembly" not in request and "acquisition_heads" not in p, "unexpected assembly identity")
+        return
+    require(p.get("acquisition_heads") == heads and set(request.get("assembly", {})) == different
+            and "ready" not in different, "assembly acquisition identity")
+    for label in different:
+        row = request["assembly"][label]
+        require(set(row)=={"head_sha","tree_sha","files"} and row["head_sha"]==heads[label]
+                and re.fullmatch(r"[a-f0-9]{40}",row["head_sha"])
+                and re.fullmatch(r"[a-f0-9]{40}",row["tree_sha"])
+                and row["files"] and set(row["files"])<=ASSEMBLY_FILES
+                and all(digest(h) for h in row["files"].values()),"assembly source pin")
+        require(policies[label]["workflow_path"]==".github/workflows/fixed-host-solver-validation.yml"
+                and policies[label]["event"]=="push" and policies[label]["workflow_path"] in row["files"],
+                "assembly producer route")
+
+
+def verify_assembly_sources(request, head):
+    """Review the exact bounded producer diff against the frozen engineering checkout."""
+    for label,row in request.get("assembly",{}).items():
+        rev=row["head_sha"]
+        require(subprocess.check_output(["git","rev-parse",rev+"^{tree}"],text=True).strip()==row["tree_sha"],
+                "assembly tree "+label)
+        subprocess.run(["git","merge-base","--is-ancestor",head,rev],check=True)
+        paths=subprocess.check_output(["git","diff","--name-only","--no-renames",head,rev],text=True).splitlines()
+        require(set(paths)==set(row["files"]) and len(paths)==len(set(paths)),"assembly diff "+label)
+        for path,h in row["files"].items():
+            require(sha(subprocess.check_output(["git","show",rev+":"+path]))==h,"assembly recipe "+path)
+
+
+def verify_ready_binding(r, native, acquired, receipt, stage, binding):
+    """Accept only original Ready bytes or their verified notice-only successor."""
+    from release_candidate_policy import transport_name
+    from release_collect import open_zip
+    from release_delivery import verify_notice_binding
+    original = {row["wheel"]:row for row in native["wheels"].values()}
+    require(set(r["wheels"])==set(original),"Ready wheel inventory")
+    if all(row["sha256"]==original[n]["sha256"] for n,row in r["wheels"].items()):
+        return {}
+    require(binding["tree"]==r["engineering_tree"] and binding["revision"]==r["revision"]
+            and len(binding["wheels"])==4,"notice binding inventory")
+    rows={row["wheel"]:row for row in binding["wheels"]}
+    require(set(rows)==set(original),"notice binding wheel set")
+    result={}
+    for os,row in native["wheels"].items():
+        n=row["wheel"];pin=r["wheels"][n];b=rows[n]
+        require(pin["original_sha256"]==row["sha256"]==b["versioned_wheel"]
+                and pin["sha256"]==b["staged_wheel_sha256"] and pin["platform"]==b["platform"],
+                "original to notice-bound request")
+        logical="all-builds-dist-wheels-"+os
+        selected=[v for v in receipt["artifacts"] if v["name"]==transport_name(logical,v["producer_attempt"])]
+        require(len(selected)==1,"original wheel producer")
+        with open_zip(acquired/f'{selected[0]["id"]}.zip') as z:
+            data=z.read(n)
+        result[n]=verify_notice_binding(data,(stage/"python"/n).read_bytes(),b,binding,
+                    r["revision"],r["engineering_tree"],native["source"]["sha256"])
+    return result
+
+
 def validate_review(request, pin):
     require(digest(pin) and sha(canonical(request)) == pin, 'independent review request pin')
-    require(set(request) == {'schema', 'version', 'policy', 'acquisition_policies', 'ready_request', 'delivery'}
+    fields = {'schema', 'version', 'policy', 'acquisition_policies', 'ready_request', 'delivery'}
+    require(set(request) in (fields, fields | {'assembly'})
             and type(request['schema']) is int and request['schema'] == 1, 'review request schema')
     require(re.fullmatch(r'\d+\.\d+\.\d+', request['version']), 'stable version')
     p, ready, delivery = request['policy'], request['ready_request'], request['delivery']
@@ -47,8 +124,8 @@ def validate_review(request, pin):
     require(set(p['acquisitions']) == set(request['acquisition_policies']) and 'ready' in p['acquisitions']
             and p['acquisitions']['ready'] == ready['acquisition_sha256'], 'review acquisition inventory')
     for label, policy in request['acquisition_policies'].items():
-        require(re.fullmatch(r'[a-z][a-z0-9_-]*', label) and policy['repository'] == REPO
-                and policy['head_sha'] == p['head_sha'], 'review acquisition identity')
+        require(re.fullmatch(r'[a-z][a-z0-9_-]*', label) and policy['repository'] == REPO, 'review acquisition identity')
+    assembly_identities(request,p)
     require(set(p['components']) == {'release'}, 'required release component')
     component = p['components']['release']; closure = component['closure']
     require(set(component['checks']) == CHECKS and len(component['checks']) == len(CHECKS)
@@ -130,6 +207,7 @@ def produce(request, pin, folder, output):
     tree = subprocess.check_output(['git','rev-parse','HEAD^{tree}'], text=True).strip()
     require((revision, tree) == (p['head_sha'], p['tree_sha']), 'review requires exact engineering checkout')
     require(not subprocess.check_output(['git','status','--porcelain','--untracked-files=no']), 'dirty engineering checkout')
+    verify_assembly_sources(request, revision)
     folder.mkdir(parents=True, exist_ok=True)
     acquired = {}
     api = GitHubReadOnly()
@@ -172,8 +250,7 @@ def produce(request, pin, folder, output):
         require(r['revision'] == revision and r['engineering_tree'] == tree and r['producer_run'] == ready['run_id'], 'delivery request/ready identity')
         native = facts['native_chain']
         require(native['source']['toolchain_capture'] and all(row['toolchain_capture'] for row in native['wheels'].values()), 'fresh build toolchain capture required')
-        require({n: row['sha256'] for n,row in r['wheels'].items()} == {row['wheel']:row['sha256'] for row in native['wheels'].values()}
-                and a['crate']['sha256'] == native['crate']['sha256'], 'delivery does not use admitted native bytes')
+        require(a['crate']['sha256'] == native['crate']['sha256'], 'delivery does not use admitted crate bytes')
         closure = p['components']['release']['closure']
         def bound(ref, aid, member):
             require(ref[1:] == [aid, member], 'reviewed delivery closure mismatch: ' + member)
@@ -182,9 +259,13 @@ def produce(request, pin, folder, output):
         bound(closure['source']['corresponding-source'], r['inputs']['source']['artifact_id'], r['source_archive']['name'])
         bound(closure['source']['relink-witness'], r['inputs']['relink']['artifact_id'], 'relink-witness.json')
         collect_inputs(a, r, stage, root, archive_reader=local_archive)
+        bp={**r['inputs']['binding'],'run_id':a['input_runs']['binding']}
+        with local_archive(bp,root,'binding') as z:
+            binding=load(z.read('versioned-binding.json'))
+        result['notice_binding']=verify_ready_binding(r,native,acquired['ready'],load((acquired['ready']/'acquisition-receipt.json').read_bytes()),stage,binding)
         successful_run(a['delivery']['run_id'])
         with local_archive(a['delivery'], root, 'final-delivery') as z:
-            delivery_receipt = stage_delivery(a, r, z, stage)
+            delivery_receipt = stage_delivery(a, r, z, stage, review_only=True)
         verify_staged_assets(result, request['version'], stage, list(r['wheels']))
         expected_captures = {f'wheel-{os}': {row['wheel']:row['sha256']} for os,row in native['wheels'].items()}
         expected_captures['sdist'] = {r['sdist']['name']:r['sdist']['sha256']}
@@ -261,7 +342,12 @@ def main():
     parser.add_argument('--directory', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
-    produce(load(args.request.read_bytes()), args.request_sha256, args.directory, args.output)
+    request=load(args.request.read_bytes())
+    if request.get("mode")=="reviewed-replay":
+        from seal_reviewed_replay import main as seal_replay
+        seal_replay(request,args.request_sha256,args.output)
+    else:
+        produce(request, args.request_sha256, args.directory, args.output)
 
 
 if __name__ == '__main__':

@@ -6,70 +6,35 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      admission_review_json:
-        description: Independently reviewed canonical request (leave empty for full Release-Ready)
-        required: false
-        type: string
-        default: ''
-      admission_review_sha256:
-        description: Independently fixed SHA256 of canonical review request
-        required: false
-        type: string
-        default: ''
 
 # Never publish on this workflow. Called package builder publishes only on v* tag pushes.
 permissions:
   contents: read
   actions: read
-  pull-requests: read
 
 jobs:
   source-correctness:
     name: Source correctness
-    if: ${{ github.event_name != 'workflow_dispatch' || (inputs.admission_review_json == '' && inputs.admission_review_sha256 == '') }}
     uses: ./.github/workflows/pytest.yml
 
   installed-artifacts:
     name: Installed artifacts
-    if: ${{ github.event_name != 'workflow_dispatch' || (inputs.admission_review_json == '' && inputs.admission_review_sha256 == '') }}
     # Independent source and built-artifact suites start together; the final
     # fail-closed aggregator still requires both full matrices to pass.
     uses: ./.github/workflows/release-artifact-ci.yml
 
   release-parity:
     name: Release builder/drift parity
-    if: ${{ github.event_name != 'workflow_dispatch' || (inputs.admission_review_json == '' && inputs.admission_review_sha256 == '') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Verify exact promotion checkout and retain tracked recipe
-        env:
-          PROMOTION_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
-          PROMOTION_BASE: ${{ github.event.pull_request.base.sha || '' }}
-          PROMOTION_HEAD_REF: ${{ github.event.pull_request.head.ref || '' }}
-          PROMOTION_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name || '' }}
-        shell: bash
-        run: |
-          python3 scripts/verify_release_checkout.py --output "$RUNNER_TEMP/quprs-release-recipe"
       - name: Verify matching build/smoke job definitions and intentional failure
         run: |
           python3 scripts/verify_release_artifact_workflow_parity.py --self-test
           python3 scripts/verify_release_artifact_workflow_parity.py
-      - name: Upload exact tracked recipe evidence
-        uses: actions/upload-artifact@v4
-        with:
-          name: quprs-release-recipe-attempt-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/quprs-release-recipe/
-          include-hidden-files: true
-          if-no-files-found: error
 
   policy-negative-tests:
     name: Release policy negative tests
-    if: ${{ github.event_name != 'workflow_dispatch' || (inputs.admission_review_json == '' && inputs.admission_review_sha256 == '') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -78,7 +43,7 @@ jobs:
 
   release-ready:
     name: Release-Ready / Required
-    if: ${{ always() && (github.event_name != 'workflow_dispatch' || (inputs.admission_review_json == '' && inputs.admission_review_sha256 == '')) }}
+    if: ${{ always() }}
     needs: [source-correctness, installed-artifacts, release-parity, policy-negative-tests]
     runs-on: ubuntu-latest
     permissions:
@@ -170,81 +135,3 @@ jobs:
             } else {
               core.info('Release-Ready complete: exact source and installed artifact matrices passed.');
             }
-
-      - name: Check out exact diagnostic classifier
-        if: ${{ always() && !cancelled() }}
-        continue-on-error: true
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          persist-credentials: false
-      - name: Record job outcome classes (diagnostic only)
-        if: ${{ always() && !cancelled() }}
-        continue-on-error: true
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const fs = require('node:fs');
-            const {classifyJobs} = require('./.github/scripts/ci-job-classification.cjs');
-            const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun,
-              {...context.repo,run_id:context.runId,filter:'latest',per_page:100});
-            const rows = classifyJobs(jobs);
-            fs.writeFileSync('ci-job-classification.json',JSON.stringify({
-              run_id:context.runId,attempt:Number(process.env.GITHUB_RUN_ATTEMPT),jobs:rows
-            },null,2)+'\n');
-            await core.summary.addRaw('### Job outcome classes (not a correctness waiver)\n\n'+
-              rows.map(r=>'- '+r.name+': '+r.classification+(r.step?' ('+r.step+')':'')).join('\n')+'\n').write();
-      - name: Preserve job outcome diagnostics
-        if: ${{ always() && !cancelled() }}
-        continue-on-error: true
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-job-classification-attempt-${{ github.run_attempt }}
-          path: ci-job-classification.json
-          if-no-files-found: warn
-
-  admission-seal:
-    name: Admission Seal / read-only replay
-    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.admission_review_json != '' || inputs.admission_review_sha256 != '') }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - name: Require protected engineering source and independent request pins
-        env:
-          REF_PROTECTED: ${{ github.ref_protected }}
-          REVIEW_JSON: ${{ inputs.admission_review_json }}
-          REVIEW_SHA256: ${{ inputs.admission_review_sha256 }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          [[ "$GITHUB_REPOSITORY" == PhysicsQoo/QuPRS && "$REF_PROTECTED" == true ]]
-          [[ "$GITHUB_REF" == refs/heads/dev || "$GITHUB_REF" == refs/heads/main ]]
-          [[ -n "$REVIEW_JSON" && "$REVIEW_SHA256" =~ ^[0-9a-f]{64}$ ]]
-          printf '%s' "$REVIEW_JSON" > "$RUNNER_TEMP/admission-review.json"
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Replay independently reviewed exact evidence
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REVIEW_SHA256: ${{ inputs.admission_review_sha256 }}
-          REF_PROTECTED: ${{ github.ref_protected }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          python3 scripts/produce_release_seal.py \
-            --request "$RUNNER_TEMP/admission-review.json" \
-            --request-sha256 "$REVIEW_SHA256" \
-            --directory "$RUNNER_TEMP/acquired-evidence" \
-            --output "$RUNNER_TEMP/admission-seal.json"
-      - name: Retain exact non-authorizing admission seal
-        uses: actions/upload-artifact@v4
-        with:
-          name: quprs-admission-seal-attempt-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/admission-seal.json
-          if-no-files-found: error
-          retention-days: 90

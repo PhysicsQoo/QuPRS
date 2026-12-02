@@ -23,12 +23,6 @@ PUBLISHER_PATHS={
     "scripts/release_delivery.py",
     "scripts/release_relink_delta.py",
     "scripts/test_release_relink_delta.py",
-    "scripts/produce_release_seal.py",
-    "scripts/release_seal.py",
-    "scripts/test_produce_release_seal.py",
-    "scripts/seal_reviewed_replay.py",
-    "scripts/test_release_seal.py",
-    ".github/workflows/release-ready-main.yml",
     ".github/workflows/website-publish.yml",
     "scripts/web/publish-stable-pages.sh",
     "scripts/web/verify_public_browser_assets.py",
@@ -99,13 +93,6 @@ def approval(path):
             and a.get("relink_review")=="PASS","RAWMOCS_NATIVE_DISTRIBUTION_HOLD: review not approved")
     require(isinstance(a.get("review_reference"),str) and a["review_reference"].strip(),"review reference missing")
     require(re.fullmatch(r"\d+\.\d+\.\d+",a["version"]) is not None,"stable version required")
-    # Historical signed releases predate the seal format; new releases cannot
-    # fall back to that format when a seal is absent.
-    if tuple(map(int, a["version"].split("."))) >= (0, 18, 2) or "admission_seal" in a:
-        seal_pin = a.get("admission_seal")
-        require(isinstance(seal_pin, dict) and set(seal_pin) == {"artifact_id", "run_id", "zip_sha256", "sha256", "policy_sha256"}
-                and all(type(seal_pin[k]) is int and seal_pin[k] > 0 for k in ("artifact_id", "run_id"))
-                and all(hex_digest(seal_pin[k]) for k in ("zip_sha256", "sha256", "policy_sha256")), "approved admission seal required")
     require(hex_digest(a["request"]["sha256"]) and hex_digest(a["crate"]["sha256"]),"request/crate digest")
     require(re.fullmatch(r"\d+\.\d+\.\d+",a["crate"]["rust_toolchain"]) is not None,"exact Rust toolchain required")
     require(a["source_delivery_url"].startswith("https://"),"public HTTPS source delivery required")
@@ -151,18 +138,18 @@ def check_source_scope(a,r,head):
         require(hex_digest(h) and Path(p).is_file() and sha(Path(p).read_bytes())==h,"publisher file digest "+p)
 
 
-def read_request(a,root,return_raw=False,archive_reader=archive):
+def read_request(a,root):
     successful_run(a["request"]["run_id"])
-    with archive_reader(a["request"],root,"request") as z:
+    with archive(a["request"],root,"request") as z:
         data=read(z,f"v{a['version']}-release-request-candidate.json")
         require(sha(data)==a["request"]["sha256"],"reviewed request digest")
         r=json.loads(data)
     require(r["status"]=="RELEASE_REQUEST_CANDIDATE_ONLY" and r["version"]==a["version"]
             and r["distribution_authorized"] is False and r["publication_authorized"] is False,"request status")
-    return (r, data) if return_raw else r
+    return r
 
 
-def collect_inputs(a,r,out,root,archive_reader=archive):
+def collect_inputs(a,r,out,root):
     """Verify and stage bytes only; this does not confer publication authority."""
     successful_run(r["producer_run"],r["revision"])
     successful_run(r["final_smoke_run"])
@@ -171,13 +158,12 @@ def collect_inputs(a,r,out,root,archive_reader=archive):
     pins=r["inputs"]
     require(set(pins)=={"binding","source","relink","sdist"},"request input set")
     pins={k:{**v,"run_id":a["input_runs"][k]} for k,v in pins.items()}
-    require(pins["sdist"]["run_id"]==r["producer_run"] and pins["source"]["run_id"]==r["source_relink_run"] and pins["relink"]["run_id"]==r.get("native_relink_run",r["source_relink_run"]),"producer run mapping")
-    successful_run(pins["relink"]["run_id"])
+    require(pins["sdist"]["run_id"]==r["producer_run"] and pins["source"]["run_id"]==pins["relink"]["run_id"]==r["source_relink_run"],"producer run mapping")
     successful_run(pins["binding"]["run_id"])
     dist=out/"python";native=out/"native";source=out/"source"
     for p in (dist,native,source):
         p.mkdir(parents=True)
-    with archive_reader(pins["binding"],root,"binding") as z:
+    with archive(pins["binding"],root,"binding") as z:
         b=read_json(z,"versioned-binding.json")
         require(b["tree"]==r["engineering_tree"] and not b["errors"],"binding tree")
         require({x["platform"] for x in r["wheels"].values()}==PLATFORMS and len(r["wheels"])==4,"wheel inventory")
@@ -186,23 +172,23 @@ def collect_inputs(a,r,out,root,archive_reader=archive):
             data=read(z,row["platform"]+"/"+name)
             require(sha(data)==row["sha256"],"wheel SHA256 "+name)
             (dist/name).write_bytes(data)
-    with archive_reader(pins["sdist"],root,"sdist") as z:
+    with archive(pins["sdist"],root,"sdist") as z:
         name=r["sdist"]["name"]
         require(name==f"quprs-{a['version']}.tar.gz","sdist filename")
         data=read(z,name)
         require(sha(data)==r["sdist"]["sha256"],"sdist digest")
         (dist/name).write_bytes(data)
-    with archive_reader(pins["source"],root,"source") as z:
+    with archive(pins["source"],root,"source") as z:
         name=r["source_archive"]["name"]
         require(name==f"quprs-v{a['version']}-source-only-candidate.tar.gz","source name")
         data=read(z,name)
         require(sha(data)==r["source_archive"]["sha256"],"source archive digest")
         (source/name).write_bytes(data)
-    with archive_reader(pins["relink"],root,"relink") as z:
+    with archive(pins["relink"],root,"relink") as z:
         receipt=read_json(z,"relink-witness.json")
         require(receipt["tree"]==r["engineering_tree"] and receipt["status"]=="QUPRS_MODIFIED_MPFR_RELINK_WITNESS_PASS" and receipt["modified_wheel_distributed"] is False,"relink witness")
     successful_run(a["crate"]["run_id"])
-    with archive_reader(a["crate"],root,"crate") as z:
+    with archive(a["crate"],root,"crate") as z:
         receipt=read_json(z,"crate-admission.json")
         name=f"quprs-{a['version']}.crate"
         require(receipt["status"]=="CRATE_ADMISSION_PASS" and receipt["tree"]==r["engineering_tree"]
@@ -216,41 +202,15 @@ def collect_inputs(a,r,out,root,archive_reader=archive):
     (source/"release-request.json").write_text(json.dumps(r,sort_keys=True,indent=2)+"\n")
 
 
-def verify_seal_producer(pin,receipt):
-    row=successful_run(pin["run_id"])
-    if receipt["components"].get("release",{}).get("mode")=="REVIEWED_REPLAY":
-        require(row["event"]=="workflow_dispatch" and row["path"]==".github/workflows/release-ready-main.yml"
-                and row["head_branch"] in ("dev","main") and row["head_sha"]==receipt["producer_head"],
-                "reviewed replay seal must originate from protected workflow")
-        require(run("git","rev-parse",receipt["producer_head"]+"^{tree}").decode().strip()==receipt["producer_tree"],
-                "reviewed replay seal producer tree")
-        subprocess.run(["git","merge-base","--is-ancestor",receipt["producer_head"],"HEAD"],check=True)
-    return row
-
-
 def prepare(a,out,root):
-    r,raw=read_request(a,root,return_raw=True)
+    r=read_request(a,root)
     check_tree(a,r)
     collect_inputs(a,r,out,root)
-    (out/"source"/"release-request.json").write_bytes(raw)
     from release_delivery import stage_delivery
     successful_run(a["delivery"]["run_id"])
     with archive(a["delivery"],root,"final-delivery") as z:
         stage_delivery(a,r,z,out)
     source=out/"source"
-    if "admission_seal" in a:
-        from release_evidence import load, canonical
-        from release_seal import verify_staged_delivery
-        pin = a["admission_seal"]
-        successful_run(pin["run_id"])
-        with archive(pin, root, "admission-seal") as z:
-            require(z.namelist() == ["admission-seal.json"], "seal archive inventory")
-            receipt = load(read(z, "admission-seal.json"))
-        verify_seal_producer(pin,receipt)
-        result = verify_staged_delivery(receipt, pin, REPO, r["revision"], r["engineering_tree"],
-                                        a["version"], out, list(r["wheels"]))
-        (source / "admission-seal.json").write_bytes(canonical(receipt) + b"\n")
-        print(result["status"], result["seal_sha256"], flush=True)
     source_delivery(a["source_delivery_url"],r["source_archive"]["sha256"])
     source_delivery(a["source_guide_url"],a["delivery"]["guide_sha256"])
     (source/"source-guide-url.txt").write_text(a["source_guide_url"]+"\n")
@@ -258,49 +218,11 @@ def prepare(a,out,root):
     print("EXACT_RELEASE_ARTIFACT_ADMISSION_PASS",r["engineering_tree"],flush=True)
 
 
-
-def verify_handoff(a, partition, directory, root):
-    """Recheck approved bytes after transport; no mutation or new approval."""
-    require(os.environ.get("GITHUB_REPOSITORY")==REPO and os.environ.get("GITHUB_REF")==f"refs/tags/v{a['version']}"
-            and run("git","rev-parse","HEAD").decode().strip()==os.environ["GITHUB_SHA"], "publisher tag checkout")
-    if "admission_seal" not in a:
-        # The approval parser rejects missing seals for all new versions.
-        print("LEGACY_RELEASE_HANDOFF", a["version"], flush=True)
-        return
-    from release_evidence import load
-    from release_seal import verify_publisher_partition
-    pin=a["admission_seal"]
-    successful_run(pin["run_id"])
-    with archive(pin,root,"admission-seal") as z:
-        require(z.namelist()==["admission-seal.json"],"seal archive inventory")
-        receipt=load(read(z,"admission-seal.json"))
-    verify_seal_producer(pin,receipt)
-    count=verify_publisher_partition(receipt,pin,REPO,a["version"],directory,partition)
-    if partition=="native":
-        name=f"quprs-{a['version']}.crate"
-        require((directory/"SHA256SUMS").read_text()==a["crate"]["sha256"]+"  "+name+"\n"
-                and (directory/"rust-toolchain.txt").read_text()==a["crate"]["rust_toolchain"]+"\n"
-                and receipt["assets"][name]["sha256"]==a["crate"]["sha256"],"native handoff metadata")
-    if partition=="source":
-        from release_evidence import canonical
-        require(sha((directory/"release-request.json").read_bytes())==a["request"]["sha256"]
-                and sha((directory/"final-delivery-candidate.json").read_bytes())==a["delivery"]["sha256"]
-                and sha(canonical(load((directory/"admission-seal.json").read_bytes())))==pin["sha256"]
-                and (directory/"source-guide-url.txt").read_text()==a["source_guide_url"]+"\n"
-                and (directory/"source-delivery-url.txt").read_text()==a["source_delivery_url"]+"\n",
-                "source handoff metadata")
-    print("SEALED_PUBLISHER_HANDOFF_PASS", partition, count, flush=True)
-
-
 def main():
+    require(len(sys.argv)==2,"usage: prepare_admitted_release.py OUTPUT")
     a=approval(REQUEST_PATH)
     with tempfile.TemporaryDirectory() as tmp:
-        if len(sys.argv)==4 and sys.argv[1]=="--verify-handoff":
-            require(sys.argv[2] in ("python","native","source"),"publisher partition")
-            verify_handoff(a,sys.argv[2],Path(sys.argv[3]).absolute(),Path(tmp))
-        else:
-            require(len(sys.argv)==2,"usage: prepare_admitted_release.py OUTPUT | --verify-handoff PARTITION DIRECTORY")
-            prepare(a,Path(sys.argv[1]).resolve(),Path(tmp))
+        prepare(a,Path(sys.argv[1]).resolve(),Path(tmp))
 
 
 if __name__=="__main__":

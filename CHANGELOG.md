@@ -2,14 +2,13 @@
 
 ## Unreleased
 
-## v0.18.2 — Unified release admission and CI reliability (candidate)
+## v0.18.2 — CI maintenance and solver-inclusive benchmarking (candidate)
 
-- Consolidate candidate evidence, protected Release-Ready replay, Admission Seal and exact-byte publication; retain independent license, corresponding-source, relink and owner approval gates.
-- Harden artifact acquisition and bounded recovery, registry reconciliation, Pages publication checkpoints, and Docker digest promotion.
-- Use adaptive CodSpeed sharding and a bounded three-solver comparison with routine Native E2E-only simulation. Retain numerical diagnostics outside timing and preserve explicit resource-inconclusive outcomes.
-- Retire unused pytest benchmark/reporting dependencies; retain the admitted solver pins and verifier semantics.
-
-This is a versioned source candidate only. Formal Release-Ready, Final Delivery, reviewed upstream toolchain closure, Admission Seal, explicit owner approval and signed-tag publication remain pending.
+- Retire unused pytest-benchmark and HTML reporting; retain JUnit, coverage XML and scientific correctness checks.
+- Keep bounded three-solver CodSpeed fairness, adaptive sharding and Native E2E-only routine simulation.
+- Retain bounded signed APT recovery on hosted Ubuntu, including configured architecture variants, without relaxing package signature/hash checks or retrying dpkg configuration.
+- Restore the v0.18.1 release admission and publisher contract: exact admitted bytes, complete source/installed matrices, independently reviewed corresponding source, license, relink and Final Delivery, owner approval and signed tag. Defer the new mandatory Admission Seal and coupled evidence/publisher restructuring; do not promote historical candidate evidence automatically.
+- No verifier, solver pin, numerical tolerance or public API change. Formal exact-source acceptance and current-version distribution/publication approvals remain required.
 
 ## v0.18.1 — Pages publication reliability and solver-inclusive CI (candidate)
 

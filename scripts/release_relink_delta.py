@@ -228,65 +228,6 @@ def load_history(tag, commit, tag_object, root, *, publishing=False):
             "request_raw": request_raw, "delivery_raw": delivery_raw, "guide": guide, "source": source}
 
 
-def historical_witness(history, approval, old_request, old, old_guide, om, omraw, members):
-    """Keep the actual witness identity; replay one already approved delta.
-
-    Only one intermediate hop is supported. The signed predecessor approval
-    pins its exact delta; all root/previous source and recipe bytes are checked.
-    No runtime witness is synthesized and no current approval is granted.
-    """
-    witness = old_guide[WITNESS]
-    if PROOF not in old_guide:
-        require("external_relink_delta_sha256" not in approval["delivery"]
-                and "external_relink_delta_sha256" not in old["delivery"], "missing historical delta")
-        return check_witness(witness, old_request["engineering_tree"],
-                             old_request["source_archive"]["sha256"], members), {}
-    raw, p = check_delta_pin(approval, old, old_guide)
-    require(version_key(p["historical_tag"].removeprefix("v")) < version_key(approval["version"]),
-            "historical delta order")
-    import tempfile
-    with tempfile.TemporaryDirectory(prefix="quprs-relink-root-") as tmp:
-        root = load_history(p["historical_tag"], p["historical_commit"], p["historical_tag_object"], Path(tmp))
-        ra = json.loads(root["approval_raw"]); rr = json.loads(root["request_raw"])
-        rd = check_receipt(ra, rr, root["delivery_raw"])
-        with zipfile.ZipFile(io.BytesIO(root["guide"])) as z:
-            rg = entries(z)
-        require(PROOF not in rg and "external_relink_delta_sha256" not in ra["delivery"]
-                and "external_relink_delta_sha256" not in rd["delivery"], "historical chain exceeds bounded scope")
-        require(witness == rg[WITNESS] and sha(witness) == rd["delivery"]["external_relink_witness_sha256"],
-                "original witness bytes changed")
-        rm, rmraw = source_inventory(root["source"], rr["source_archive"]["sha256"], rr["engineering_tree"])
-        retained = source_delta(rm, rmraw, om, ra["version"], approval["version"], rr["source_archive"]["sha256"])
-        root_members = {v["platform"]: external_members(v["native_members"]) for v in rd["wheels"].values()}
-        prev_members = {v["platform"]: external_members(v["native_members"]) for v in old["wheels"].values()}
-        require(set(root_members) == set(prev_members) == PLATFORMS and root_members == prev_members == members,
-                "historical external member chain")
-        require(om["external_exact_identity"] == sum(map(len, members.values()))
-                and om["staged_wheels"] == {v["platform"]: v["sha256"] for v in old_request["wheels"].values()},
-                "historical intermediate wheel binding")
-        w = check_witness(witness, rr["engineering_tree"], rr["source_archive"]["sha256"], members)
-        recipe = recipe_delta(rg, old_guide, rr, old_request, len(rm["sources"]), len(om["sources"]))
-        expected = {
-            "schema": 1, "status": "EXTERNAL_RELINK_DELTA_CANDIDATE_ONLY",
-            "historical_tag": root["tag"], "historical_commit": root["commit"],
-            "historical_tag_object": root["tag_object"], "historical_approval_sha256": sha(root["approval_raw"]),
-            "historical_request_sha256": sha(root["request_raw"]), "historical_delivery_sha256": sha(root["delivery_raw"]),
-            "historical_guide_sha256": sha(root["guide"]), "historical_tree": rr["engineering_tree"],
-            "historical_source_sha256": rr["source_archive"]["sha256"], "historical_witness_sha256": sha(witness),
-            "historical_scope": w["scope"], "current_tree": old_request["engineering_tree"],
-            "current_source_sha256": old_request["source_archive"]["sha256"], "external_native_members": members,
-            "retained_source_members": retained, "recipient_reconstruction_sha256": recipe,
-            "historical_route_files": {n: sha(rg[n]) for n in ROUTE_FILES},
-            "distribution_authorized": False, "publication_authorized": False,
-        }
-        require(raw == encode(expected), "signed intermediate delta replay mismatch")
-        origin = {"witness_origin_tag": root["tag"], "witness_origin_commit": root["commit"],
-                  "witness_origin_tag_object": root["tag_object"], "witness_origin_tree": rr["engineering_tree"],
-                  "witness_origin_source_sha256": rr["source_archive"]["sha256"],
-                  "intermediate_delta_sha256": sha(raw)}
-        return w, origin
-
-
 def derive_delta(history, r, guide, source, dist):
     """Recompute exact proof from trusted history and current admitted bytes."""
     a = json.loads(history["approval_raw"])
@@ -310,7 +251,7 @@ def derive_delta(history, r, guide, source, dist):
             "current source wheel binding")
     witness = old_guide[WITNESS]
     require(sha(witness) == old["delivery"]["external_relink_witness_sha256"], "historical witness digest")
-    w, origin = historical_witness(history, a, old_request, old, old_guide, om, omraw, members)
+    w = check_witness(witness, old_tree, old_source, members)
     recipe = recipe_delta(old_guide, guide, old_request, r, len(om["sources"]), len(nm["sources"]))
     return {
         "schema": 1, "status": "EXTERNAL_RELINK_DELTA_CANDIDATE_ONLY",
@@ -326,18 +267,13 @@ def derive_delta(history, r, guide, source, dist):
         "external_native_members": members, "retained_source_members": retained,
         "recipient_reconstruction_sha256": recipe,
         "historical_route_files": {n: sha(old_guide[n]) for n in ROUTE_FILES},
-        **origin,
         "distribution_authorized": False, "publication_authorized": False,
     }
 
 
-def check_delta_pin(a, d, guide, *, review_only=False):
-    if review_only:
-        require(a["distribution_authorized"] is False and a["publication_authorized"] is False,
-                "candidate replay cannot authorize")
-    else:
-        require(a["distribution_authorized"] is True and a["publication_authorized"] is True
-                and a["relink_review"] == "PASS", "explicit current relink approval required")
+def check_delta_pin(a, d, guide):
+    require(a["distribution_authorized"] is True and a["publication_authorized"] is True
+            and a["relink_review"] == "PASS", "explicit current relink approval required")
     raw = guide[PROOF]
     expected = a["delivery"]["external_relink_delta_sha256"]
     require(digest(expected) and sha(raw) == expected == d["delivery"]["external_relink_delta_sha256"],
@@ -349,9 +285,9 @@ def check_delta_pin(a, d, guide, *, review_only=False):
     return raw, p
 
 
-def verify_delta(a, r, d, guide, source, dist, *, review_only=False):
+def verify_delta(a, r, d, guide, source, dist):
     import tempfile
-    raw, p = check_delta_pin(a, d, guide, review_only=review_only)
+    raw, p = check_delta_pin(a, d, guide)
     with tempfile.TemporaryDirectory() as tmp:
         history = load_history(p["historical_tag"], p["historical_commit"], p["historical_tag_object"],
                                Path(tmp), publishing=True)

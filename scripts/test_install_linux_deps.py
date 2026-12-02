@@ -39,7 +39,7 @@ for arg in "$@"; do
       official=true
       cat "${arg#*=}" >> "$LOG"
       if [ "$VARIANT" = amd64v3 ]; then
-        if grep -Eq '(^|[[:space:]\[])arch=' "${arg#*=}"; then
+        if grep -Fq 'arch=' "${arg#*=}"; then
           echo "APT_VARIANT_TARGET_LOST" >&2; exit 100
         fi
       fi ;;

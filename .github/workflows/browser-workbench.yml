@@ -53,23 +53,14 @@ jobs:
           cp rust/target/release/examples/native_check build-evidence/native-check
           cp rust/Cargo.lock build-evidence/Cargo.lock
       - name: Build actual QuPRS core as WebAssembly
-        env:
-          LEGACY_RELEASE_SOURCE: ${{ inputs.release_tag != '' && inputs.source_sha != '' }}
         run: |
-          set -euo pipefail
           if ! command -v wasm-bindgen || [[ "$(wasm-bindgen --version)" != 'wasm-bindgen 0.2.100' ]]; then
             cargo install wasm-bindgen-cli --locked --version 0.2.100 --force
           fi
           RUSTFLAGS='-C link-arg=--max-memory=536870912' cargo build --locked --manifest-path rust/Cargo.toml --release --target wasm32-unknown-unknown -p quprs-web
           wasm-bindgen rust/target/wasm32-unknown-unknown/release/quprs_web.wasm --target web --out-dir web/pkg
           cp rust/Cargo.lock build-evidence/Cargo.lock
-          if [[ -f scripts/capture_release_toolchain.py ]]; then
-            python3 scripts/capture_release_toolchain.py browser --component browser-core --output build-evidence/browser-core-toolchain.json
-          else
-            test "$LEGACY_RELEASE_SOURCE" = true
-          fi
-      - name: Retain browser core and toolchain evidence
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: quprs-core
@@ -119,13 +110,7 @@ jobs:
             sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y libgmp-dev libmpfr-dev zlib1g-dev
           fi
           bash scripts/web/build-counter.sh
-          if [[ -f scripts/capture_release_toolchain.py ]]; then
-            python3 scripts/capture_release_toolchain.py browser --component browser-counter --output web/engines/browser-counter-toolchain.json
-          else
-            test "$LEGACY_RELEASE_SOURCE" = true
-          fi
-      - name: Retain browser counter and toolchain evidence
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: quprs-gpmc
           path: web/engines
@@ -238,35 +223,7 @@ jobs:
             export QUWEB_SOURCE_SHA
             taskset -c "$core" node web/tests/solver-e2e.cjs
           fi
-      - name: Verify exact browser toolchain evidence against tested WASM
-        if: ${{ success() }}
-        env:
-          LEGACY_RELEASE_SOURCE: ${{ inputs.release_tag != '' && inputs.source_sha != '' }}
-        run: |
-          set -euo pipefail
-          if [[ -f scripts/capture_release_toolchain.py ]]; then
-            PYTHONPATH=scripts python3 - <<'PY'
-          import os,json
-          from pathlib import Path
-          from capture_release_toolchain import identity,file_sha,verify_browser_capture
-          root=Path(os.environ["RUNNER_TEMP"]); site=root/"site"; dest=root/"qa-results"
-          ctx=identity(Path.cwd())
-          for component, source, names in [
-              ("browser-core",root/"core/build-evidence/browser-core-toolchain.json",["pkg/quprs_web_bg.wasm"]),
-              ("browser-counter",root/"counter/browser-counter-toolchain.json",["engines/gpmc.wasm","engines/phase.wasm"])]:
-              raw=source.read_bytes()
-              verify_browser_capture(json.loads(raw),component,ctx["revision"],ctx["tree"],{n:file_sha(site/n) for n in names})
-              (dest/source.name).write_bytes(raw)
-          pin=json.loads(Path("scripts/web/rawmocs-release.json").read_text())
-          raw=site/"engines"/("rawmocs-v"+pin["version"])/"wasm-provenance.json"
-          assert file_sha(raw)==pin["assets"]["wasm-provenance.json"]["sha256"]
-          (dest/"upstream-rawmocs-wasm-provenance.json").write_bytes(raw.read_bytes())
-          PY
-          else
-            test "$LEGACY_RELEASE_SOURCE" = true
-          fi
-      - name: Retain browser validation evidence
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: browser-validation

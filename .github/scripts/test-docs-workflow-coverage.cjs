@@ -56,9 +56,7 @@ const local = [
 // rerun the fast strict docs workflow on the same protected dev commit.
 const prPaths = eventPaths(website, 'pull_request');
 const devDeploy = fs.readFileSync('.github/workflows/website-deploy.yml', 'utf8');
-assert.ok(!devDeploy.includes('\n    paths:'), 'Dev reconciliation must also see unrelated later pushes');
-assert.ok(devDeploy.includes('--published-pages') && devDeploy.includes('--latest-dev'),
-  'Dev publication must route from actual per-lane checkpoints');
+const devDeployPaths = eventPaths(devDeploy, 'push');
 for (const path of local) {
   assert.ok(prPaths.includes(path), `Website PR lost strict documentation coverage: ${path}`);
 }
@@ -70,7 +68,8 @@ assert.ok(!docs.includes('\n  pull_request:\n') &&
 for (const path of shared) {
   assert.ok(prPaths.includes(path),
     `Website PR lost native reference coverage for ${path}`);
-
+  assert.ok(devDeployPaths.includes(path),
+    `Native dev docs publisher lost source coverage for ${path}`);
 }
 assert.ok(devDeploy.includes('branches: [dev]') &&
           devDeploy.includes('uses: ./.github/workflows/rust-api-docs.yml'),

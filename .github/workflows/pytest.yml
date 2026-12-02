@@ -24,12 +24,6 @@ on:
       - 'pyproject.toml'
       - 'scripts/check_coverage_xml.py'
       - 'scripts/check_pytest_plugins.py'
-      - 'scripts/install_linux_deps.sh'
-      - '.github/actions/cache-ganak-release/**'
-      - 'scripts/install_gpmc_release.py'
-      - 'scripts/check_gpmc_release_runtime.py'
-      - 'scripts/stage_rust_crate_candidate.py'
-      - 'scripts/ci_native_matrix_fingerprint.py'
       - '.github/workflows/pytest.yml'
       - '.github/scripts/ci-pytest-push-impact.cjs'
       - '.github/scripts/test-pytest-push-impact.cjs'
@@ -48,8 +42,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      actions: read
-      pull-requests: read
     outputs:
       run_heavy: ${{ steps.scope.outputs.run_heavy }}
     steps:
@@ -75,7 +67,6 @@ jobs:
             });
             core.setOutput('run_heavy', String(verdict.run));
             core.info(verdict.reason);
-            await core.summary.addRaw('### Pytest source responsibility\n\n'+verdict.reason+'\n').write();
   build:
     needs: [source-admission]
     if: ${{ needs.source-admission.outputs.run_heavy == 'true' }}
@@ -112,7 +103,6 @@ jobs:
       - name: Check out repository code
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.sha || github.sha }}
           submodules: false
           fetch-depth: 0
       - name: Enforce submodule-free source checkout for default Python/Rust builds
@@ -297,7 +287,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: pytest-results-xml-${{ matrix.os }}-${{ matrix.python-version }}-attempt-${{ github.run_attempt }}
+          name: pytest-results-xml-${{ matrix.os }}-${{ matrix.python-version }}
           path: |
             pytest-results.xml
             benchmark-evidence.json
@@ -307,7 +297,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: coverage-report-xml-${{ matrix.os }}-${{ matrix.python-version }}-attempt-${{ github.run_attempt }}
+          name: coverage-report-xml-${{ matrix.os }}-${{ matrix.python-version }}
           path: coverage.xml
 
       # Keep a diagnostic XML artifact when tests fail, but only publish valid

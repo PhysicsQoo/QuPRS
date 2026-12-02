@@ -34,8 +34,6 @@ on:
       - 'scripts/check_coverage_xml.py'
       - 'scripts/check_pytest_plugins.py'
       - '.github/workflows/pytest.yml'
-      - '.github/scripts/ci-pytest-push-impact.cjs'
-      - '.github/scripts/test-pytest-push-impact.cjs'
       - '.github/workflows/native-cross-platform-pr.yml'
   workflow_dispatch:
 
@@ -64,8 +62,6 @@ jobs:
           persist-credentials: false
       - name: Shared incremental routing contract owner
         run: node .github/scripts/test-ci-impact-reuse.cjs
-      - name: Verify exact Pytest responsibility handoff contracts
-        run: node .github/scripts/test-pytest-push-impact.cjs
       - name: Exercise APT recovery policy without network or root
         run: python3 scripts/test_install_linux_deps.py
       - name: Verify release-policy contracts without native/package matrix

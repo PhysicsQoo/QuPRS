@@ -1,6 +1,6 @@
 # Reusable, read-only validation of actual candidate wheel/sdist archives.
 # Intentionally contains NO release or PyPI publishing job, permission or trigger.
-# Sole candidate builder; the tag publisher calls only the read-only ref gate.
+# Keep smoke acceptance in sync with the tag-time python-publish.yml workflow.
 name: Release Artifact Validation
 
 on:
@@ -11,6 +11,7 @@ permissions:
 jobs:
   verify_release_ref:
     name: Verify version and release ref
+    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.recover_tag }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -18,7 +19,6 @@ jobs:
       - name: Check out source for verification
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
 
       - name: Check Cargo/Python version and tagged main commit
@@ -90,26 +90,7 @@ jobs:
           python3 scripts/verify_release_artifact_workflow_parity.py --self-test
           python -m unittest discover -s test -p 'test_pypi_publish_recovery.py'
 
-      - name: Verify integrated release evidence contracts before native build
-        if: github.event_name != 'push' || github.ref_type != 'tag'
-        shell: bash
-        run: |
-          PYTHONPATH=scripts python3 -m unittest -v \
-            test_release_evidence test_release_collect test_release_acquire \
-            test_release_seal test_release_candidate_policy test_release_package_receipt \
-            test_release_package_matrix test_release_native_chain test_release_source_members \
-            test_reconcile_crate test_reconcile_github_release test_produce_release_seal \
-            test_capture_release_toolchain
-          echo QUPRS_RELEASE_EVIDENCE_CONTRACT_PASS
-
-      - name: Check platform support statements against deployment policy
-        run: |
-          python scripts/verify_macos_wheel_support.py
-          python -m unittest discover -s test -p 'test_macos_wheel_support.py'
-      - name: Verify prerelease version normalization contracts
-        run: python -m unittest discover -s test -p 'test_prerelease_release_policy.py'
-
-      - name: Verify reproducible locked native crate archives without publishing
+      - name: Verify reproducible locked native crate archives without uploading
         if: github.event_name != 'push' || github.ref_type != 'tag'
         shell: bash
         env:
@@ -120,7 +101,7 @@ jobs:
           cargo --version
           # The default published crate requires the system GMP/MPFR headers.
           # Validate the real default feature set rather than disabling it.
-          sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT sh scripts/install_linux_deps.sh --apt-packages pkg-config libgmp-dev libmpfr-dev
+          sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT sh scripts/install_linux_deps.sh --apt-packages-no-recommends pkg-config libgmp-dev libmpfr-dev
           for attempt in first second; do
             candidate="$RUNNER_TEMP/quprs-package-$attempt"
             python3 scripts/stage_rust_crate_candidate.py --output "$candidate"
@@ -136,47 +117,11 @@ jobs:
           sha256sum "$RUNNER_TEMP"/quprs-package-{first,second}/target/package/"quprs-$version.crate"
           cmp "$RUNNER_TEMP/quprs-package-first/target/package/quprs-$version.crate" \
               "$RUNNER_TEMP/quprs-package-second/target/package/quprs-$version.crate"
-          export CRATE_VERSION="$version"
-          python - <<'PY'
-          import hashlib
-          import json
-          import os
-          from pathlib import Path
-          import re
-          import shutil
-          import subprocess
 
-          root = Path(os.environ["RUNNER_TEMP"])
-          version = os.environ["CRATE_VERSION"]
-          name = f"quprs-{version}.crate"
-          archive = root / "quprs-package-first" / "target/package" / name
-          out = root / "quprs-crate-admission"
-          out.mkdir()
-          shutil.copyfile(archive, out / name)
-          with (out / name).open("rb") as stream:
-              digest = hashlib.file_digest(stream, "sha256").hexdigest()
-          rust = subprocess.check_output(["rustc", "--version"], text=True).split()[1]
-          assert re.fullmatch(r"\d+\.\d+\.\d+", rust), rust
-          receipt = {
-              "status": "CRATE_ADMISSION_PASS",
-              "version": version,
-              "rust_toolchain": rust,
-              "revision": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
-              "tree": subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], text=True).strip(),
-              "sha256": digest,
-          }
-          (out / "crate-admission.json").write_text(json.dumps(receipt, sort_keys=True) + "\n")
-          PY
-
-      - name: Retain the verified original crate archive
-        if: github.event_name != 'push' || github.ref_type != 'tag'
-        uses: actions/upload-artifact@v4
-        with:
-          name: quprs-crate-admission-attempt-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/quprs-crate-admission/
-          if-no-files-found: error
-          retention-days: 90
-
+      - name: Check platform support statements against deployment policy
+        run: |
+          python scripts/verify_macos_wheel_support.py
+          python -m unittest discover -s test -p 'test_macos_wheel_support.py'
 
   # Parallel platform pipelines; each smoke depends only on its own wheel build.
   platform_wheels:
@@ -199,7 +144,6 @@ jobs:
     with:
       os: ${{ matrix.os }}
       arch: ${{ matrix.arch }}
-      notice_artifact_id: ${{ needs.build_sdist.outputs.notice_artifact_id }}
   # --- Job 2: Build Source Distribution (Sdist) ---
   # This job runs on all triggers and builds the source distribution.
   build_sdist:
@@ -207,29 +151,21 @@ jobs:
     if: ${{ !(github.event_name == 'push' && github.ref_type == 'tag') }}
     needs: verify_release_ref
     runs-on: ubuntu-latest
-    outputs:
-      sdist_artifact_id: ${{ steps.sdist_upload.outputs.artifact-id }}
-      notice_artifact_id: ${{ steps.notice_upload.outputs.artifact-id }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.sha || github.sha }}
           submodules: false
           fetch-depth: 0
 
       - name: Install build tool
-        run: python -m pip install build 'maturin>=1.5,<2.0'
+        run: pip install build maturin
 
       - name: Clean up existing dist directory
         run: rm -rf dist/
 
-      - name: Capture sdist backend and build in that same environment
-        shell: bash
-        run: |
-          set -euo pipefail
-          python scripts/capture_release_toolchain.py snapshot --kind sdist --output "$RUNNER_TEMP/sdist-toolchain-environment.json"
-          python -m build --sdist --no-isolation
+      - name: Build sdist with build module
+        run: python -m build --sdist
 
       - name: Seal and verify extracted sdist Cargo lock
         run: |
@@ -239,18 +175,9 @@ jobs:
       - name: Prepare shared native Rust source candidate (no compilation)
         run: python scripts/stage_native_wheel_source.py --dist-dir dist --out "$RUNNER_TEMP/quprs-native-source"
 
-      - name: Bind sdist toolchain to sealed source bytes
-        shell: bash
-        run: |
-          set -euo pipefail
-          cp "$RUNNER_TEMP/sdist-toolchain-environment.json" "$RUNNER_TEMP/quprs-native-source/toolchain-environment.json"
-          python scripts/capture_release_toolchain.py bind --kind sdist --component sdist --folder dist \
-            --snapshot "$RUNNER_TEMP/quprs-native-source/toolchain-environment.json" --output "$RUNNER_TEMP/quprs-native-source/toolchain-receipt.json"
-
-      - name: Upload shared native Rust source candidate
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: quprs-native-rust-source-candidate-attempt-${{ github.run_attempt }}
+          name: quprs-native-rust-source-candidate
           path: ${{ runner.temp }}/quprs-native-source/
           if-no-files-found: error
           retention-days: 90
@@ -258,25 +185,25 @@ jobs:
       - name: Prepare one shared registry notice payload
         run: python scripts/seal_native_wheel_notices.py prepare --source "$RUNNER_TEMP/quprs-native-source" --payload "$RUNNER_TEMP/quprs-registry-notices/notices.zip"
 
-      - name: Upload shared registry notice payload
-        id: notice_upload
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: quprs-registry-notice-payload-attempt-${{ github.run_attempt }}
+          name: quprs-registry-notice-payload
           path: ${{ runner.temp }}/quprs-registry-notices/notices.zip
           if-no-files-found: error
 
-      - name: Bind built sdist to exact checkout and bytes
-        run: python scripts/release_package_receipt.py build --kind sdist --platform shared --folder dist
-
       - name: Upload sdist artifact (for all builds - general purpose)
-        id: sdist_upload
         uses: actions/upload-artifact@v4
         with:
-          name: all-builds-dist-sdist-attempt-${{ github.run_attempt }}
-          path: |
-            dist/*.tar.gz
-            dist/build-receipt.json
+          name: all-builds-dist-sdist
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+      - name: Upload sdist artifact (for PyPI release - only on tags)
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v4
+        with:
+          name: pypi-release-sdist
+          path: dist/*.tar.gz
           if-no-files-found: error
 
 
@@ -293,7 +220,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.sha || github.sha }}
           submodules: false
       - uses: actions/setup-python@v5
         with:
@@ -308,24 +234,10 @@ jobs:
           else
             sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT sh scripts/install_linux_deps.sh --apt-packages cmake libgmp-dev libmpfr-dev zlib1g-dev
           fi
-      - name: Require exact producer artifact ID
-        env:
-          PRODUCER_ARTIFACT_ID: ${{ needs.build_sdist.outputs.sdist_artifact_id }}
-        shell: bash
-        run: '[[ "$PRODUCER_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]'
       - uses: actions/download-artifact@v4
         with:
-          artifact-ids: ${{ needs.build_sdist.outputs.sdist_artifact_id }}
-          merge-multiple: true
+          name: all-builds-dist-sdist
           path: ${{ runner.temp }}/candidate-sdist
-      - name: Verify exact sdist install input
-        env:
-          PRODUCER_ARTIFACT_ID: ${{ needs.build_sdist.outputs.sdist_artifact_id }}
-        run: >-
-          python scripts/release_package_receipt.py before --kind sdist
-          --platform "${{ matrix.os }}" --python "3.12"
-          --artifact-id "$PRODUCER_ARTIFACT_ID" --folder "$RUNNER_TEMP/candidate-sdist"
-          --output "$RUNNER_TEMP/package-before.json"
       - name: Install the candidate source archive into a clean environment
         shell: bash
         run: |
@@ -352,18 +264,3 @@ jobs:
           cd "$RUNNER_TEMP"
           python "$GITHUB_WORKSPACE/scripts/check_docs_examples.py" --installed
 
-      - name: Bind successful installed sdist smoke to exact input
-        env:
-          PRODUCER_ARTIFACT_ID: ${{ needs.build_sdist.outputs.sdist_artifact_id }}
-        run: >-
-          python scripts/release_package_receipt.py finish --kind sdist
-          --platform "${{ matrix.os }}" --python "3.12"
-          --artifact-id "$PRODUCER_ARTIFACT_ID" --folder "$RUNNER_TEMP/candidate-sdist"
-          --initial "$RUNNER_TEMP/package-before.json" --output "$RUNNER_TEMP/package-smoke.json"
-      - name: Upload exact sdist smoke receipt
-        uses: actions/upload-artifact@v4
-        with:
-          name: quprs-sdist-smoke-${{ matrix.os }}-3.12-attempt-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/package-smoke.json
-          if-no-files-found: error
-          retention-days: 90

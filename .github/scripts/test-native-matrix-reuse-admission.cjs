@@ -52,6 +52,6 @@ assert.match(push, /python-version: \["3\.11", "3\.12", "3\.13", "3\.14"\]/);
 assert.match(push, /os: \[ubuntu-latest, ubuntu-24\.04-arm, macos-15-intel, macos-15\]/);
 assert.match(dev, /pull_request:\n    branches: \[dev\]/);
 assert.match(dev, /python -m pytest -n auto -q -ra/);
-assert.match(release, /source-correctness:\n    name: Source correctness\n    if: [^\n]+\n    uses: \.\/\.github\/workflows\/pytest\.yml/);
+assert.match(release, /source-correctness:\n    name: Source correctness\n    uses: \.\/\.github\/workflows\/pytest\.yml/);
 assert.match(release, /\['Source correctness \/ build \(', 16\]/);
 process.stdout.write('native-matrix phase ownership: explicit PR, full integration and release contracts passed\n');

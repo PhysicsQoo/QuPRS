@@ -17,26 +17,6 @@ mod diagnostics {
 mod solver_process;
 use std::path::{Path, PathBuf};
 
-
-fn capture_wheel_toolchain(root: &Path, cmake_cache: Option<&Path>) {
-    let Some(dir) = env::var_os("QUPRS_BUILD_CAPTURE_DIR") else { return; };
-    let dir = PathBuf::from(dir);
-    // cibuildwheel copies the Linux project into its isolated container.
-    // The existing /host mount carries only this run's evidence back out.
-    let output_dir = if cfg!(target_os = "linux") && env::var_os("CIBUILDWHEEL").is_some() {
-        Path::new("/host").join(dir.strip_prefix("/").expect("absolute capture path"))
-    } else { dir };
-    assert!(output_dir.is_dir(), "CI capture directory missing");
-    let python = env::var("PYO3_PYTHON").or_else(|_| env::var("PYTHON_SYS_EXECUTABLE"))
-        .unwrap_or_else(|_| "python3".into());
-    let mut cmd = std::process::Command::new(python);
-    cmd.arg(root.join("scripts/capture_release_toolchain.py"))
-        .args(["snapshot", "--kind", "wheel", "--root"]).arg(root)
-        .arg("--output").arg(output_dir.join("toolchain-environment.json"));
-    if let Some(cache) = cmake_cache { cmd.arg("--cmake-cache").arg(cache); }
-    assert!(cmd.status().expect("capture producer Python").success(), "wheel toolchain capture failed");
-}
-
 fn main() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     // Compilation features never select a verification method or solver
@@ -44,7 +24,6 @@ fn main() {
     // solver provisioning; an extracted registry crate requires external
     // executables and never downloads or writes into a Python package.
     println!("cargo:rerun-if-env-changed=QUPRS_SOLVER_PROVISION");
-    println!("cargo:rerun-if-env-changed=QUPRS_BUILD_CAPTURE_DIR");
     let repo_root = manifest_dir.parent().and_then(Path::parent);
     let is_source_checkout = repo_root.is_some_and(|root|
         root.join("src/QuPRS/__init__.py").is_file()
@@ -166,7 +145,6 @@ fn main() {
         println!("cargo:rerun-if-changed={}", source.join("CMakeLists.txt").display());
         println!("cargo:rerun-if-changed={}", target.display());
         println!("cargo:warning=GPMC manylinux native source build verified v1.0.2 source SHA");
-        capture_wheel_toolchain(repo_root.unwrap(), Some(&built.join("build/CMakeCache.txt")));
         return;
     }
 
@@ -192,7 +170,6 @@ fn main() {
         .arg("--system").arg(&target_os).arg("--machine").arg(&target_arch)
         .status().expect("Python required for pinned GPMC release provisioning");
     assert!(status.success(), "Pinned GPMC release provisioning failed");
-    capture_wheel_toolchain(root, None);
     println!("cargo:rustc-env=GPMC_BIN_PATH={}", binary.display());
     println!("cargo:rerun-if-changed={}", binary.display());
 }

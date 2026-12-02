@@ -1,4 +1,4 @@
-# Temporary release-only final delivery; never merge this workflow.
+# Temporary read-only review of fixed release assets. Never merge or publish.
 name: Opt-in Native Solver Lifecycle and Fixed-host Evidence
 on:
   push:
@@ -8,13 +8,13 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: quprs-v0182-final-delivery
+  group: quprs-v0182-final-byte-review
   cancel-in-progress: false
 jobs:
-  final-delivery:
-    name: Assemble exact release request and final delivery (no builds)
+  review:
+    name: Review exact existing final delivery (no builds or publication)
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,25 +23,75 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Verify frozen engineering source and bounded historical witness policy
+      - name: Replay existing publisher admission read-only
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           test "$(git rev-parse c1ade7c0862bb5f6ab041083e0dfd970362701b1^{tree})" = 'ad8aa5c7ad7f309782b94486edb78aa51f58a193'
           git merge-base --is-ancestor c1ade7c0862bb5f6ab041083e0dfd970362701b1 HEAD
-          python scripts/test_release_relink_delta.py
-      - name: Stage request and exact final delivery using reviewed source and wheel bytes
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python scripts/stage_v0182_final_delivery.py "$RUNNER_TEMP/final-input" "$RUNNER_TEMP/final-output"
+          test "$(git hash-object scripts/release_relink_delta.py)" = '0a01cf5642b8247773b6f79f5ed182dd9331a565'
+          test "$(git hash-object scripts/release_delivery.py)" = '8eda1bac39165eb0730884e9ca8ecc0ee4ce2483'
+          PYTHONPATH=scripts python - <<'PY'
+          import email.parser,hashlib,io,json,os,tempfile,zipfile
+          from pathlib import Path
+          from prepare_admitted_release import read_request,collect_inputs,archive,successful_run,api,require,sha
+          from release_delivery import stage_delivery,entries,verify_record,check_site
+          from release_relink_delta import source_inventory,native_members,encode
+          a={"version":"0.18.2","distribution_authorized":False,"publication_authorized":False,
+             "request":{"artifact_id":15628036885,"run_id":46921274614,"sha256":"f2383307459ee4d9db9b5f66f8805e858a52f44e802e0ef46cfd5990c6975261","zip_sha256":"162101e0d6df5a62931dd9368e49439f25bfc591ead5aba25c022a40b8fdd0bb"},
+             "crate":{"artifact_id":15624318882,"run_id":46915527966,"rust_toolchain":"1.100.0","sha256":"78d3ab76d8c19b2b5224c18761dd149dfa263c1ae6733c7feb1a036179efc1a0","zip_sha256":"580e681b0ceec1dc48c1cb05ab922e5c4cba15ea5495f8c70fa0c3cb455581b6"},
+             "delivery":{"artifact_id":15628076870,"run_id":46921274614,"sha256":"01a09477c706c1a3eb2fa79399b0f6286360115dabf92d27d83c8337612c69c3","zip_sha256":"3b6c5b61e3652ea55b2b0cd7d09a11b19da59b5f99c93df202f83d494d88364c","guide_sha256":"bad28ceb9b5a215577b9f2d846651c28c92d4d03315d2b62995399e21042f758","browser_sha256":"4e1b06aa23a5d85ef1f5b6f0ebf1d0223d2a88db2502fea41a68a6bc99059fe3","browser_source_revision":"c1ade7c0862bb5f6ab041083e0dfd970362701b1","external_relink_delta_sha256":"8ef074305103ece424bfc08e71ec129c2d198e75d33a24f83658b1b84f4a24b3"},
+             "input_runs":{"binding":46918581632,"source":46919944707,"relink":46919944707,"sdist":46886181236},
+             "source_delivery_url":"https://github.com/PhysicsQoo/QuPRS/releases/download/source-v0.18.2/quprs-v0.18.2-source-only-candidate.tar.gz",
+             "source_guide_url":"https://github.com/PhysicsQoo/QuPRS/releases/download/source-v0.18.2/quprs-v0.18.2-source-delivery.zip"}
+          outdir=Path(os.environ["RUNNER_TEMP"])/"release-review";outdir.mkdir()
+          with tempfile.TemporaryDirectory() as tmp:
+              root=Path(tmp);out=root/"staged"
+              for run_id,head,attempt in [(46921274614,"6fb0ea9b71ba820a3da32a23fad729a65ef88dd7",1),(46915527966,"eac44ae0841e9b7308aab89910c5080d70c89290",1),(46918581632,"284f8b3adb3d9bb8b312dc248460580db1ac02a1",1),(46919944707,"9df096d10494d9a9261abbfe3d6b31c6472ca2d7",1),(46886181236,"c1ade7c0862bb5f6ab041083e0dfd970362701b1",5),(46886166745,"c1ade7c0862bb5f6ab041083e0dfd970362701b1",2)]:
+                  require(successful_run(run_id,head)["run_attempt"]==attempt,"producer attempt")
+              r=read_request(a,root)
+              require(r["engineering_tree"]=="ad8aa5c7ad7f309782b94486edb78aa51f58a193" and r["revision"]==r["dev_revision"]=="c1ade7c0862bb5f6ab041083e0dfd970362701b1" and r["producer_run"]==46886181236 and r["source_relink_run"]==r["final_smoke_run"]==46919944707,"request identity")
+              collect_inputs(a,r,out,root)
+              originals={"linux-x64":(15607501757,"61b174be0cd6b96e23903a94db296e55e47501687e384ed68da4c776c40f1de1"),"linux-arm64":(15608686543,"60035933f1cd9a7588f4660916aae2b39e4fac9ad8d453831a6d5e686e872560"),"macos-intel":(15608134596,"d8a9b24877f4965e1db29e1153121aceeb07d3ce4004c74924511ad8427b8f8e"),"macos-arm64":(15609806429,"e8e9f0313dc1a351d3950cfb7a9f25d411ac710e07c5c31a05912603993b9634")}
+              for name,row in r["wheels"].items():
+                  ident,h=originals[row["platform"]]
+                  with archive({"artifact_id":ident,"run_id":46886181236,"zip_sha256":h},root,"original-"+row["platform"]) as z:
+                      raw=z.read(name)
+                  require(sha(raw)==row["original_sha256"],"original wheel identity")
+                  bound=(out/"python"/name).read_bytes()
+                  with zipfile.ZipFile(io.BytesIO(raw)) as x,zipfile.ZipFile(io.BytesIO(bound)) as y:
+                      before,after=entries(x),entries(y)
+                      meta,=[n for n in before if n.endswith(".dist-info/METADATA")]
+                      prefix=meta.removesuffix("METADATA");rec=prefix+"RECORD"
+                      verify_record(before,rec);verify_record(after,rec)
+                      require(all(after[n]==v for n,v in before.items() if n not in (meta,rec)),"bound original payload")
+                      require(all(n.startswith(prefix+"licenses/third-party/") or n==prefix+"quprs-external-source-review.json" for n in set(after)-set(before)),"bound added member scope")
+                  require(native_members(raw)==native_members(bound),"bound native bytes")
+              with archive(a["delivery"],root,"final-delivery") as z:
+                  d=stage_delivery(a,r,z,out,review_only=True)
+              source=out/"source"/r["source_archive"]["name"];m,_=source_inventory(source,r["source_archive"]["sha256"],r["engineering_tree"])
+              require(len(m["sources"])==146 and m["external_exact_identity"]==20,"source inventory")
+              for name,row in d["wheels"].items():
+                  with zipfile.ZipFile(out/"python"/name) as z:
+                      e=entries(z);meta,=[n for n in e if n.endswith(".dist-info/METADATA")];prefix=meta.removesuffix("METADATA")
+                      msg=email.parser.BytesParser().parsebytes(e[meta]);licenses=msg.get_all("License-File",[])
+                      require(len(licenses)==len(set(licenses))==row["license_file_count"]==548 and all(prefix+"licenses/"+n in e for n in licenses),"final license inventory")
+                      verify_record(e,prefix+"RECORD")
+              with archive({"artifact_id":15607516434,"run_id":46886166745,"zip_sha256":"4842b62cefded6fd31f219eed2993928d472c42800f4f15719d8806d6b042b9c"},root,"tested-browser") as z:original=entries(z)
+              final=check_site((out/"source"/d["browser"]["name"]).read_bytes(),d)
+              require(set(original)<=set(final) and {n for n,v in original.items() if final[n]!=v}=={"NOTICE.md"},"tested Browser payload")
+              require(len(final)==319 and len(d["browser"]["wasm"])==4,"final Browser inventory")
+              def pin(k,name,expected):
+                  p={"source":{**r["inputs"]["source"],"run_id":46919944707},"guide":a["delivery"]}[k]
+                  return {"artifact_id":p["artifact_id"],"run_id":p["run_id"],"producer_head":{ "source":"9df096d10494d9a9261abbfe3d6b31c6472ca2d7","guide":"6fb0ea9b71ba820a3da32a23fad729a65ef88dd7"}[k],"workflow_path":".github/workflows/fixed-host-solver-validation.yml","zip_sha256":p["zip_sha256"],"name":name,"sha256":expected}
+              review={"schema":1,"status":"SOURCE_DELIVERY_REVIEW_CANDIDATE_ONLY","version":"0.18.2","tag":"source-v0.18.2","target":"c1ade7c0862bb5f6ab041083e0dfd970362701b1","engineering_tree":"ad8aa5c7ad7f309782b94486edb78aa51f58a193","publisher_revision":"8b78b4749a2290b9469b1c55b74135c6ed8427a7","request_sha256":a["request"]["sha256"],"delivery_receipt_sha256":a["delivery"]["sha256"],"external_relink_delta_sha256":a["delivery"]["external_relink_delta_sha256"],"browser_sha256":a["delivery"]["browser_sha256"],"inputs":{"source":pin("source",r["source_archive"]["name"],r["source_archive"]["sha256"]),"guide":pin("guide","quprs-v0.18.2-source-delivery.zip",a["delivery"]["guide_sha256"])},"review_scope":"Independent read-only publisher byte replay and original payload/license inventory checks; historical representative external relink scope retained; no new external runtime rebuild or legal certification. Explicit owner review remains required.","source_publication_authorized":False,"distribution_authorized":False,"publication_authorized":False}
+              data=encode(review);(outdir/"source-delivery-review-candidate.json").write_bytes(data)
+              print("INDEPENDENT_BYTE_REVIEW_PASS",sha(data),"source",len(m["sources"]),"wheel",len(d["wheels"]),"browser",len(final),flush=True)
+          PY
       - uses: actions/upload-artifact@v4
         with:
-          name: quprs-v0182-release-request-candidate
-          path: ${{ runner.temp }}/request-output/
-          if-no-files-found: error
-          retention-days: 90
-      - uses: actions/upload-artifact@v4
-        with:
-          name: quprs-v0182-final-delivery-candidate
-          path: ${{ runner.temp }}/final-output/
+          name: quprs-v0182-source-delivery-review-candidate
+          path: ${{ runner.temp }}/release-review/
           if-no-files-found: error
           retention-days: 90

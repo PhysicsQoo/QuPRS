@@ -18,7 +18,6 @@ jobs:
     env:
       QUPRS_SOLVER_INCLUSIVE_SIMULATION: '1'
       QUPRS_PARSER_BASE: '1fe8b06ee0cbaaa1b45ed1f694eec4ada3c89651'
-      QUPRS_PAIR_EVIDENCE: ${{ runner.temp }}/qasm-parser-pair
     steps:
       - uses: actions/checkout@v4
         with:
@@ -26,6 +25,8 @@ jobs:
           fetch-depth: 0
           submodules: recursive
           persist-credentials: false
+      - name: Set runner-local evidence directory
+        run: echo "QUPRS_PAIR_EVIDENCE=$RUNNER_TEMP/qasm-parser-pair" >> "$GITHUB_ENV"
       - name: Prepare pinned official CodSpeed tools
         uses: ./.github/actions/prepare-codspeed
         with:

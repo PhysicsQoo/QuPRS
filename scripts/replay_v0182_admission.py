@@ -98,12 +98,111 @@ def test_transport_recovery():
     print("ACQUISITION_TRANSPORT_RECOVERY_TEST_PASS",flush=True)
 
 
+class LogReadOnly(RetryingReadOnly):
+    """Read the exact job-log bytes via the REST redirect, not gh's log transport.
+
+    Token is sent only to api.github.com; never to the signed storage endpoint.
+    No redirect URLs, response bodies on error, or credentials enter diagnostics.
+    """
+    @staticmethod
+    def storage_url(url):
+        from urllib.parse import urlsplit
+        p=urlsplit(url)
+        return (p.scheme=="https" and not p.username and not p.password
+                and p.port in (None,443) and not p.fragment
+                and bool(p.hostname) and any(p.hostname.endswith(s) for s in
+                (".blob.core.windows.net",".githubusercontent.com",".actions.githubusercontent.com",".github.com")))
+
+    def log_once(self,endpoint):
+        import os,urllib.request,urllib.error
+        class NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self,*args,**kwargs):return None
+        token=os.environ.get("GH_TOKEN")
+        require(bool(token),"GH_TOKEN absent")
+        opener=urllib.request.build_opener(NoRedirect())
+        url="https://api.github.com/"+endpoint
+        for hop in range(5):
+            headers={"User-Agent":"QuPRS exact evidence replay","Accept":"application/vnd.github+json"}
+            if hop==0:
+                headers.update(Authorization="Bearer "+token,**{"X-GitHub-Api-Version":"2022-11-28"})
+            else:require(self.storage_url(url),"untrusted log redirect host")
+            try:
+                response=opener.open(urllib.request.Request(url,headers=headers,method="GET"),timeout=60)
+            except urllib.error.HTTPError as e:
+                try:
+                    if e.code in (301,302,303,307,308):
+                        url=e.headers.get("Location","")
+                        require(self.storage_url(url),"untrusted log redirect")
+                        continue
+                    raise LogTransportError("http-"+str(e.code),e.code in (408,429,500,502,503,504,618)) from None
+                finally:e.close()
+            except (urllib.error.URLError,TimeoutError,OSError) as e:
+                raise LogTransportError(type(e).__name__,True) from None
+            with response:
+                require(response.status==200,"unexpected log response")
+                try:raw=response.read(64*1024*1024+1)
+                except (OSError,TimeoutError,EOFError) as e:
+                    raise LogTransportError(type(e).__name__,True) from None
+                require(0<len(raw)<=64*1024*1024,"log size")
+                require(not raw.startswith((b"<!DOCTYPE html",b"<html",b"PK\\x03\\x04")),"unexpected log payload")
+                return raw
+        raise ValueError("too many log redirects")
+
+    def get(self,endpoint,output=None):
+        import re
+        if not re.fullmatch(r"repos/PhysicsQoo/QuPRS/actions/jobs/[0-9]+/logs",endpoint):
+            return super().get(endpoint,output)
+        require(output is None,"unexpected log output")
+        for attempt in range(1,self.attempts+1):
+            try:
+                raw=self.log_once(endpoint)
+                print("EXACT_JOB_LOG_GET_PASS",endpoint,len(raw),flush=True)
+                return raw
+            except LogTransportError as e:
+                print("LOG_HTTP_TRANSPORT_FAILURE",endpoint,attempt,e.kind,flush=True)
+                if not e.retry or attempt==self.attempts:
+                    raise RuntimeError("log REST download failed: "+endpoint+" "+e.kind) from None
+                self.sleep(min(2**attempt,8))
+        raise AssertionError("unreachable log retry")
+
+
+class LogTransportError(Exception):
+    def __init__(self,kind,retry):
+        self.kind=kind
+        self.retry=retry
+
+
+def test_log_transport():
+    from unittest.mock import patch
+    import urllib.request,urllib.error,io,os
+    from email.message import Message
+    url="https://test.blob.core.windows.net/logs/example?sig=mock"
+    headers=Message();headers["Location"]=url
+    calls=[]
+    class Response(io.BytesIO):
+        status=200
+    class Opener:
+        def open(self,req,timeout):
+            calls.append(req)
+            if len(calls)==1:raise urllib.error.HTTPError(req.full_url,302,"Found",headers,io.BytesIO())
+            return Response(b"exact log bytes")
+    with patch.dict(os.environ,{"GH_TOKEN":"mock-test-token"}),patch.object(urllib.request,"build_opener",return_value=Opener()):
+        require(LogReadOnly().log_once("repos/PhysicsQoo/QuPRS/actions/jobs/123/logs")==b"exact log bytes","log bytes")
+    require(calls[0].get_header("Authorization")=="Bearer mock-test-token" and calls[1].get_header("Authorization") is None,"redirect authorization isolation")
+    for bad in ("http://test.blob.core.windows.net/a","https://evil.example/a","https://test.blob.core.windows.net.evil.example/a","https://user@test.blob.core.windows.net/a"):
+        require(not LogReadOnly.storage_url(bad),"unsafe redirect")
+    with patch.object(LogReadOnly,"log_once",side_effect=[LogTransportError("http-618",True),b"verified"]) as p:
+        require(LogReadOnly(sleep=lambda _:None).get("repos/PhysicsQoo/QuPRS/actions/jobs/123/logs")==b"verified" and p.call_count==2,"fresh log redirect retry")
+    print("LOG_REST_TRANSPORT_TEST_PASS",flush=True)
+
+
 def main(root,out):
     require(subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()==HEAD and subprocess.check_output(["git","rev-parse","HEAD^{tree}"],text=True).strip()==TREE,"frozen engineering checkout")
     require(not subprocess.check_output(["git","status","--porcelain","--untracked-files=no"]),"dirty engineering checkout")
     root.mkdir();out.mkdir()
     test_transport_recovery()
-    api=RetryingReadOnly()
+    test_log_transport()
+    api=LogReadOnly()
     ready=compile_policy(api,READY,sha(canonical(READY)))
     require({r["name"]:[r["id"],r["zip_sha256"]] for r in ready["artifacts"]}==READY_PINS,"independent Ready inventory")
     policies={"ready":ready,**POLICIES};scopes={}

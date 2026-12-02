@@ -86,6 +86,15 @@ class RelinkDeltaTests(unittest.TestCase):
             with self.subTest(n=n), self.assertRaises(ValueError):
                 recipe_delta(old, changed, a, b, 134, 143)
 
+    def test_candidate_delta_replay_not_approval(self):
+        p={"status":"EXTERNAL_RELINK_DELTA_CANDIDATE_ONLY","distribution_authorized":False,"publication_authorized":False}
+        raw=encode(p);a={"distribution_authorized":False,"publication_authorized":False,"delivery":{"external_relink_delta_sha256":sha(raw)}}
+        d={"delivery":{"external_relink_delta_sha256":sha(raw)}}
+        self.assertEqual(check_delta_pin(a,d,{PROOF:raw},review_only=True),(raw,p))
+        with self.assertRaises(ValueError):check_delta_pin(a,d,{PROOF:raw})
+        with self.assertRaises(ValueError):check_delta_pin({**a,"publication_authorized":True},d,{PROOF:raw},review_only=True)
+        with self.assertRaises(ValueError):check_delta_pin(a,d,{PROOF:raw+b" "},review_only=True)
+
     def test_explicit_delta_approval(self):
         p = {"status": "EXTERNAL_RELINK_DELTA_CANDIDATE_ONLY", "distribution_authorized": False,
              "publication_authorized": False}

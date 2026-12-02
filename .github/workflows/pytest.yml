@@ -2,7 +2,8 @@
 
 name: Python Pytest CI
 
-# Full cross-platform integration coverage for dev/main pushes and explicit reusable/manual invocations.
+# Full source correctness on dev/main pushes unless the exact release PR owns it.
+# Reusable/manual callers always run their full matrix; no synthetic PASS evidence.
 on:
   workflow_call:
     inputs:
@@ -42,6 +43,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
+      pull-requests: read
     outputs:
       run_heavy: ${{ steps.scope.outputs.run_heavy }}
     steps:
@@ -67,6 +70,10 @@ jobs:
             });
             core.setOutput('run_heavy', String(verdict.run));
             core.info(verdict.reason);
+            if (verdict.ownerRun) {
+              core.notice(verdict.reason);
+              await core.summary.addRaw(`### Source matrix ownership\n\n${verdict.reason}\n\nThis push does not claim a new 16-slot PASS. Release-Ready retains its complete required matrix.\n`).write();
+            }
   build:
     needs: [source-admission]
     if: ${{ needs.source-admission.outputs.run_heavy == 'true' }}
@@ -249,6 +256,7 @@ jobs:
         run: cargo test --locked --manifest-path rust/Cargo.toml -p quprs
 
       - name: Run tests (Unix)
+        id: pytest-unix
         if: matrix.os != 'windows-latest'
         # faulthandler below emits stacks after 180 s, but does NOT fail tests.
         # Do not impose a short pytest-only timeout on potentially slow runners.
@@ -259,6 +267,7 @@ jobs:
           --junitxml=pytest-results.xml \
           --cov=src/QuPRS --cov-report=xml
       - name: Run tests (Windows)
+        id: pytest-windows
         if: matrix.os == 'windows-latest'
         shell: msys2 {0}
         run: >
@@ -267,7 +276,7 @@ jobs:
           --cov=src/QuPRS --cov-report=xml
 
       - name: Audit representative benchmark outcomes
-        if: ${{ always() && !cancelled() }}
+        if: ${{ always() && !cancelled() && (steps.pytest-unix.outcome == 'success' || steps.pytest-unix.outcome == 'failure' || steps.pytest-windows.outcome == 'success' || steps.pytest-windows.outcome == 'failure') }}
         run: python scripts/check_benchmark_evidence.py --junit pytest-results.xml --json benchmark-evidence.json --require-ganak-distribution
 
       # Report-only provenance for possible exact-tree PR→dev evidence reuse.
@@ -305,7 +314,7 @@ jobs:
       # coverage from a successful matrix job to the Codecov dashboard.
       - name: Validate coverage XML for reporting
         id: validate-coverage
-        if: ${{ always() && !cancelled() }}
+        if: ${{ always() && !cancelled() && (steps.pytest-unix.outcome == 'success' || steps.pytest-unix.outcome == 'failure' || steps.pytest-windows.outcome == 'success' || steps.pytest-windows.outcome == 'failure') }}
         run: python scripts/check_coverage_xml.py coverage.xml
 
       - name: Upload coverage to Codecov

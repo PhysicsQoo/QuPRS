@@ -121,7 +121,67 @@ async function tests(){
   await run({eventName:'pull_request'},'reusable PR caller must run');
   await run({forceFullMatrix:true},'reusable workflow called from a push must run');
 
+  // Exact release owner fixtures; source-only standalone callers must not
+  // satisfy Release-Ready's required gate, nor skip a failed/missing owner.
+  const repoId=1000013052,repo={id:repoId,full_name:'PhysicsQoo/QuPRS'};
+  const sourceSHA='b'.repeat(40), mergedSHA='c'.repeat(40), tree='d'.repeat(40), baseSHA='a'.repeat(40);
+  async function ownerFixture(opts={}) {
+    const {main=false,active=false,bad=null,force=false}=opts,head=sourceSHA,after=main?mergedSHA:head;
+    const pr={id:44,number:338,state:main?'closed':'open',merged_at:main?'2026-12-02T06:00:00Z':null,
+      merge_commit_sha:main?after:null,head:{ref:'dev',sha:head,repo},base:{ref:'main',sha:baseSHA,repo}};
+    const run={id:55,workflow_id:389243652,path:'.github/workflows/release-ready-main.yml',
+      event:'pull_request',head_sha:head,head_branch:'dev',repository:repo,head_repository:repo,
+      status:active?'in_progress':'completed',conclusion:active?null:'success',run_attempt:2,
+      pull_requests:[pr]};
+    const job=(name,i)=>({id:i,run_id:55,head_sha:head,run_attempt:2,name,status:'completed',conclusion:'success',
+      steps:[{name:'Run tests (Unix)',conclusion:'success'}]});
+    const rows=['3.11','3.12','3.13','3.14'].flatMap(py=>['ubuntu-latest','ubuntu-24.04-arm','macos-15-intel','macos-15']
+      .map(os=>'Source correctness / build ('+py+', '+os+')')).map((n,i)=>job(n,i+1));
+    rows.push(job('Source correctness / Pytest push source admission',17));
+    if(active)Object.assign(rows[0],{status:'queued',conclusion:null});
+    else rows.push(job('Release-Ready / Required',18));
+    if(bad==='failed')Object.assign(run,{status:'completed',conclusion:'failure'});
+    if(bad==='wrong-head')run.head_sha='e'.repeat(40);
+    if(bad==='foreign')run.head_repository={id:999};
+    if(bad==='wrong-workflow')run.workflow_id=123;
+    if(bad==='wrong-base')run.pull_requests=[{...pr,base:{...pr.base,sha:'e'.repeat(40)}}];
+    if(bad==='missing-slot')rows.shift();
+    if(bad==='duplicate-slot')rows[1].name=rows[0].name;
+    if(bad==='failed-slot')rows[0].conclusion='failure';
+    if(bad==='wrong-job-attempt')rows[0].run_attempt=1;
+    if(bad==='no-pytest')rows[0].steps=[];
+    if(bad==='missing-final')rows.pop();
+    if(bad==='wrong-pr')run.pull_requests=[{...pr,id:999}];
+    const ref=main?'refs/heads/main':'refs/heads/dev';
+    const context={eventName:'push',ref,sha:after,repo:{owner:'PhysicsQoo',repo:'QuPRS'},
+      payload:{ref,before:baseSHA,after,created:false,deleted:false,forced:false,repository:repo}};
+    const gh={rest:{pulls:{list:async()=>({data:[pr]})},repos:{
+      listPullRequestsAssociatedWithCommit:async()=>({data:[pr]}),
+      getCommit:async({ref})=>({data:{sha:ref,commit:{tree:{sha:bad==='tree-drift'&&ref===after?'e'.repeat(40):tree}},
+        parents:bad==='wrong-parent'?[{sha:baseSHA},{sha:'e'.repeat(40)}]:[{sha:baseSHA},{sha:head}]}}),
+      compareCommits:async()=>{throw Error('no Rustdoc proof')}
+    },actions:{
+      listWorkflowRuns:async()=>({data:{total_count:1,workflow_runs:[run]}}),
+      listJobsForWorkflowRunAttempt:async()=>({data:{total_count:rows.length,jobs:rows}})
+    }}};
+    return decide({github:gh,context,forceFullMatrix:force});
+  }
+  assert.equal((await ownerFixture()).run,false,'exact completed release matrix owns dev push');
+  assert.match((await ownerFixture({active:true})).reason,/DELEGATED_NOT_RUN/);
+  assert.equal((await ownerFixture({main:true})).run,false,'exact tree merged release covers main push');
+  assert.equal((await ownerFixture({main:true,active:true})).run,true,'main needs completed gate');
+  assert.equal((await ownerFixture({force:true})).run,true,'reusable force-full never delegates');
+  for(const bad of ['failed','wrong-head','foreign','wrong-workflow','wrong-base','missing-slot','duplicate-slot',
+    'failed-slot','wrong-job-attempt','no-pytest','missing-final','wrong-pr']){
+    assert.equal((await ownerFixture({bad})).run,true,'fail closed: '+bad);
+  }
+  for(const bad of ['tree-drift','wrong-parent'])assert.equal((await ownerFixture({main:true,bad})).run,true,'main: '+bad);
+
   const workflow=fs.readFileSync('.github/workflows/pytest.yml','utf8');
+  assert.match(workflow,/id: pytest-unix/);
+  assert.match(workflow,/id: pytest-windows/);
+  const auditGuard=/always\(\) && !cancelled\(\) && \(steps\.pytest-unix\.outcome == 'success' \|\| steps\.pytest-unix\.outcome == 'failure' \|\| steps\.pytest-windows\.outcome == 'success' \|\| steps\.pytest-windows\.outcome == 'failure'\)/g;
+  assert.equal([...workflow.matchAll(auditGuard)].length,2,'audit and coverage only run after pytest actually executes');
   assert.match(workflow, /workflow_call:\n    inputs:\n      require_full_matrix:\n/);
   assert.match(workflow, /required: false\n        default: true/);
   assert.match(workflow, /^  workflow_dispatch:/m);

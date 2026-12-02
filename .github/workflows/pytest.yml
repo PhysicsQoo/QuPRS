@@ -24,6 +24,12 @@ on:
       - 'pyproject.toml'
       - 'scripts/check_coverage_xml.py'
       - 'scripts/check_pytest_plugins.py'
+      - 'scripts/install_linux_deps.sh'
+      - '.github/actions/cache-ganak-release/**'
+      - 'scripts/install_gpmc_release.py'
+      - 'scripts/check_gpmc_release_runtime.py'
+      - 'scripts/stage_rust_crate_candidate.py'
+      - 'scripts/ci_native_matrix_fingerprint.py'
       - '.github/workflows/pytest.yml'
       - '.github/scripts/ci-pytest-push-impact.cjs'
       - '.github/scripts/test-pytest-push-impact.cjs'
@@ -42,6 +48,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
     outputs:
       run_heavy: ${{ steps.scope.outputs.run_heavy }}
     steps:
@@ -67,6 +74,7 @@ jobs:
             });
             core.setOutput('run_heavy', String(verdict.run));
             core.info(verdict.reason);
+            await core.summary.addRaw('### Pytest source responsibility\n\n'+verdict.reason+'\n').write();
   build:
     needs: [source-admission]
     if: ${{ needs.source-admission.outputs.run_heavy == 'true' }}
@@ -145,7 +153,7 @@ jobs:
       # ==========================================
       - name: Install system dependencies (Linux)
         if: runner.os == 'Linux'
-        run: sudo sh scripts/install_linux_deps.sh --apt-packages cmake libgmp-dev libmpfr-dev zlib1g-dev
+        run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT sh scripts/install_linux_deps.sh --apt-packages cmake libgmp-dev libmpfr-dev zlib1g-dev
       
       - name: Install system dependencies (macOS)
         if: runner.os == 'macOS'

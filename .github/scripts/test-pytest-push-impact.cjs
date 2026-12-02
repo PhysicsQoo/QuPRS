@@ -15,7 +15,7 @@ function fixture(o={}) {
     before=oldSHA,after=newSHA,contextSHA=after,
     compareStatus='ahead',behind=0,baseCommit=before,total=1,
     commits=[after],failCompare=false,failGet=false,badContent=null,
-    forceFullMatrix=false
+    forceFullMatrix=false, handoff=null
   }=o;
   const context={
     eventName, ref, sha:contextSHA, repo:{owner:'PhysicsQoo',repo:'QuPRS'},
@@ -41,6 +41,34 @@ function fixture(o={}) {
         content:data.toString('base64')}};
     }
   }}};
+  if(handoff) {
+    const head='c'.repeat(40), tree='d'.repeat(40), number=338, runId=12345;
+    const identity={full_name:'PhysicsQoo/QuPRS'};
+    const slotNames=['3.11','3.12','3.13','3.14'].flatMap(py=>
+      ['ubuntu-latest','ubuntu-24.04-arm','macos-15-intel','macos-15'].map(os=>
+        'Source correctness / build ('+py+', '+os+')'));
+    github.rest.repos.getCommit=async ({ref})=>({data:ref===after?
+      {sha:after,parents:[{sha:before},{sha:head}],commit:{tree:{sha:tree}}}:
+      {sha:head,commit:{tree:{sha:handoff.treeMismatch?'e'.repeat(40):tree}}}});
+    github.rest.repos.listPullRequestsAssociatedWithCommit=async()=>({data:[{
+      number,merge_commit_sha:after,merged_at:'2026-12-02T00:00:00Z',
+      head:{ref:'dev',sha:head,repo:identity},base:{ref:'main',repo:identity}
+    }]});
+    github.rest.actions={listWorkflowRuns:async()=>({data:{total_count:1,workflow_runs:[{
+      id:runId,run_attempt:2,event:'pull_request',head_sha:head,
+      path:'.github/workflows/release-ready-main.yml',head_repository:identity,
+      status:'completed',conclusion:handoff.failedRun?'failure':'success',
+      pull_requests:[{number,head:{sha:head},base:{sha:handoff.baseMismatch?'e'.repeat(40):before}}]
+    }]}}),listJobsForWorkflowRun:()=>{}};
+    const jobs=[...slotNames,'Release-Ready / Required'].map(name=>({
+      name,status:'completed',conclusion:'success',run_id:runId
+    }));
+    if(handoff.missingSlot) jobs.shift();
+    if(handoff.failedSlot) jobs[0].conclusion='timed_out';
+    if(handoff.duplicateSlot) jobs.push({...jobs[0]});
+    if(handoff.failedGate) jobs[jobs.length-1].conclusion='failure';
+    github.paginate=async()=>jobs;
+  }
   return decide({github,context,forceFullMatrix});
 }
 async function tests(){
@@ -120,6 +148,16 @@ async function tests(){
   await run({eventName:'workflow_dispatch'},'manual must run');
   await run({eventName:'pull_request'},'reusable PR caller must run');
   await run({forceFullMatrix:true},'reusable workflow called from a push must run');
+
+  const promotion={ref:'refs/heads/main',files:[{filename:'src/QuPRS/pathsum/core.py',status:'modified'}]};
+  const accepted=await fixture({...promotion,handoff:{}});
+  assert.equal(accepted.run,false,'exact-tree successful release promotion owns matrix');
+  assert.equal(accepted.handoff.runId,12345);
+  for(const fault of ['treeMismatch','failedRun','baseMismatch','missingSlot','failedSlot','duplicateSlot','failedGate'])
+    await run({...promotion,handoff:{[fault]:true}},'invalid release handoff: '+fault);
+  await run({...promotion,ref:'refs/heads/dev',handoff:{}},'dev integration still runs full');
+  await run({...promotion,handoff:{},forceFullMatrix:true},'reusable caller retains full matrix');
+  await run({...promotion,handoff:{},eventName:'workflow_dispatch'},'manual retains full matrix');
 
   const workflow=fs.readFileSync('.github/workflows/pytest.yml','utf8');
   assert.match(workflow, /workflow_call:\n    inputs:\n      require_full_matrix:\n/);

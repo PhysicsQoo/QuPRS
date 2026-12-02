@@ -170,6 +170,38 @@ jobs:
               core.info('Release-Ready complete: exact source and installed artifact matrices passed.');
             }
 
+      - name: Check out exact diagnostic classifier
+        if: ${{ always() && !cancelled() }}
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Record job outcome classes (diagnostic only)
+        if: ${{ always() && !cancelled() }}
+        continue-on-error: true
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('node:fs');
+            const {classifyJobs} = require('./.github/scripts/ci-job-classification.cjs');
+            const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun,
+              {...context.repo,run_id:context.runId,filter:'latest',per_page:100});
+            const rows = classifyJobs(jobs);
+            fs.writeFileSync('ci-job-classification.json',JSON.stringify({
+              run_id:context.runId,attempt:Number(process.env.GITHUB_RUN_ATTEMPT),jobs:rows
+            },null,2)+'\n');
+            await core.summary.addRaw('### Job outcome classes (not a correctness waiver)\n\n'+
+              rows.map(r=>'- '+r.name+': '+r.classification+(r.step?' ('+r.step+')':'')).join('\n')+'\n').write();
+      - name: Preserve job outcome diagnostics
+        if: ${{ always() && !cancelled() }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-job-classification-attempt-${{ github.run_attempt }}
+          path: ci-job-classification.json
+          if-no-files-found: warn
+
   admission-seal:
     name: Admission Seal / read-only replay
     if: ${{ github.event_name == 'workflow_dispatch' && (inputs.admission_review_json != '' || inputs.admission_review_sha256 != '') }}

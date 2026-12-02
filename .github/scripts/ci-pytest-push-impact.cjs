@@ -2,11 +2,65 @@
 
 // Conservative post-merge Pytest source gate. Unlike CodSpeed, changes to
 // arbitrary test/**, fixtures, build scripts and metadata are NEVER ignored.
-// Only changed full-file Rustdoc lines in Rust source may skip the 16-slot
-// push matrix. Reusable and manual callers always run their full matrix.
+// Only admitted exact-tree main promotions and verified full-file Rustdoc
+// changes may skip the push matrix. Reusable/manual calls always run full.
 const {isRustDocOnlyChange} = require('./codspeed-pr-impact.cjs');
 const validSHA = s => typeof s === 'string' && /^[0-9a-f]{40}$/.test(s) &&
   s !== '0'.repeat(40);
+
+// Responsibility handoff, not a claim of new post-merge measurement.
+// Only normal same-repository dev -> main merge commits whose exact tree was
+// already exercised by Release-Ready can omit the duplicate push matrix.
+// Any unavailable, ambiguous, incomplete or non-successful receipt runs full.
+async function admittedMainPromotion({github, owner, repo, before, after}) {
+  const args = {owner, repo};
+  const merged = (await github.rest.repos.getCommit({...args,ref:after})).data;
+  if (merged?.sha !== after || !Array.isArray(merged.parents) ||
+      merged.parents.length !== 2 || merged.parents[0]?.sha !== before ||
+      !validSHA(merged.parents[1]?.sha) || !validSHA(merged.commit?.tree?.sha)) return null;
+  const head = merged.parents[1].sha;
+  const associated = (await github.rest.repos.listPullRequestsAssociatedWithCommit({
+    ...args,commit_sha:after,per_page:100
+  })).data;
+  if (!Array.isArray(associated) || associated.length >= 100) return null;
+  const matching = associated.filter(p=>p.merge_commit_sha===after && p.merged_at &&
+    p.base?.ref==='main' && p.head?.ref==='dev' && p.head?.sha===head &&
+    p.base?.repo?.full_name===owner+'/'+repo && p.head?.repo?.full_name===owner+'/'+repo &&
+    Number.isSafeInteger(p.number) && p.number>0);
+  if (matching.length !== 1) return null;
+  const pr=matching[0];
+  const origin=(await github.rest.repos.getCommit({...args,ref:head})).data;
+  if (origin?.sha!==head || origin.commit?.tree?.sha!==merged.commit.tree.sha) return null;
+  const result=await github.rest.actions.listWorkflowRuns({...args,
+    workflow_id:'release-ready-main.yml',event:'pull_request',head_sha:head,per_page:100});
+  const runs=result?.data?.workflow_runs;
+  if (!Array.isArray(runs) || runs.length>=100 ||
+      result.data.total_count!==runs.length) return null;
+  const eligible=runs.filter(r=>r.event==='pull_request' && r.head_sha===head &&
+    r.path==='.github/workflows/release-ready-main.yml' &&
+    r.head_repository?.full_name===owner+'/'+repo &&
+    r.status==='completed' && r.conclusion==='success' &&
+    Number.isSafeInteger(r.id) && r.id>0 && Number.isSafeInteger(r.run_attempt) &&
+    r.run_attempt>0 && Array.isArray(r.pull_requests) && r.pull_requests.some(p=>
+      p.number===pr.number && p.head?.sha===head && p.base?.sha===before));
+  for (const run of eligible) {
+    const jobs=await github.paginate(github.rest.actions.listJobsForWorkflowRun,
+      {...args,run_id:run.id,filter:'latest',per_page:100});
+    if (!Array.isArray(jobs)) continue;
+    const passed=name=>{
+      const match=jobs.filter(j=>j.name===name);
+      return match.length===1 && match[0].status==='completed' &&
+        match[0].conclusion==='success' && match[0].run_id===run.id;
+    };
+    const slots=['3.11','3.12','3.13','3.14'].flatMap(py=>
+      ['ubuntu-latest','ubuntu-24.04-arm','macos-15-intel','macos-15'].map(os=>
+        'Source correctness / build ('+py+', '+os+')'));
+    if (jobs.filter(j=>j.name.startsWith('Source correctness / build (')).length!==16 ||
+        !slots.every(passed) || !passed('Release-Ready / Required')) continue;
+    return {runId:run.id, attempt:run.run_attempt, head, tree:merged.commit.tree.sha, pr:pr.number};
+  }
+  return null;
+}
 
 module.exports = async function decidePytestPush({github, context, forceFullMatrix = false}) {
   const run = reason => ({run: true, reason});
@@ -25,6 +79,16 @@ module.exports = async function decidePytestPush({github, context, forceFullMatr
       context.sha !== after ||
       p.created !== false || p.deleted !== false || p.forced !== false)
     return run('Missing, forced, initial, deleted or inconsistent push SHAs.');
+
+  if (ref==='refs/heads/main') {
+    try {
+      const handoff=await admittedMainPromotion({github,owner,repo,before,after});
+      if (handoff) return {...skip('Release-Ready owns exact-tree main promotion; '+
+        'PR #'+handoff.pr+' run '+handoff.runId+' attempt '+handoff.attempt+
+        ' measured '+handoff.head+' tree '+handoff.tree+
+        '. No new post-merge source measurement is claimed.'), handoff};
+    } catch (_) { /* Missing API/evidence: retain the conservative source gate. */ }
+  }
 
   try {
     const response=await github.rest.repos.compareCommits({

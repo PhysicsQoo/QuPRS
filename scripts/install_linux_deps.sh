@@ -22,7 +22,10 @@ apt_recommends=true
 # signed source list, keeping the same suite/architecture and APT verification.
 # Do not change the runner's system sources, use stale indexes, or retry dpkg.
 ubuntu_official_fallback() (
-    [ "${GITHUB_ACTIONS:-}" = true ] && [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] || exit 100
+    [ "${GITHUB_ACTIONS:-}" = true ] && [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] || {
+        echo "APT_FALLBACK_NOT_HOSTED: official fallback requires explicit hosted runner context" >&2
+        exit 100
+    }
     . /etc/os-release
     [ "${ID:-}" = ubuntu ] || exit 100
     case "${VERSION_CODENAME:-}" in ''|*[!a-z]*) exit 100 ;; esac
@@ -52,12 +55,12 @@ ubuntu_official_fallback() (
     # Run the bounded network phase under timeout without changing shell policy.
     timeout -k 10s 120s apt-get -o Dir::Etc::sourcelist="$temp/ubuntu.list" -o Dir::Etc::sourceparts=- \
         -o Dir::State::lists="$temp/lists" -o Acquire::Retries=2 -o Acquire::https::Timeout=20 \
-        update -o APT::Update::Error-Mode=any || exit 100
+        update -o APT::Update::Error-Mode=any || { echo "APT_OFFICIAL_INDEX_FAILED: INFRASTRUCTURE_FAILURE" >&2; exit 100; }
     timeout -k 10s 120s apt-get -o Dir::Etc::sourcelist="$temp/ubuntu.list" -o Dir::Etc::sourceparts=- \
         -o Dir::State::lists="$temp/lists" -o Acquire::Retries=2 -o Acquire::https::Timeout=20 \
         -o APT::Keep-Downloaded-Packages=true -o APT::Install-Recommends="$apt_recommends" \
-        --download-only install -y "$@" || exit 100
-    apt_official --no-download install -y "$@"
+        --download-only install -y "$@" || { echo "APT_OFFICIAL_DOWNLOAD_FAILED: INFRASTRUCTURE_FAILURE" >&2; exit 100; }
+    apt_official --no-download install -y "$@" || { rc=$?; echo "APT_CONFIGURATION_FAILED: exit=$rc" >&2; exit "$rc"; }
 )
 
 install_apt_packages() {
@@ -79,7 +82,7 @@ install_apt_packages() {
             fi
             if [ "$attempt" -ge 2 ]; then
                 echo "APT_DOWNLOAD_FAILED: regional retry budget exhausted" >&2
-                ubuntu_official_fallback "$@" || return $?
+                ubuntu_official_fallback "$@" || { rc=$?; echo "APT_RECOVERY_FAILED: exit=$rc" >&2; return "$rc"; }
                 # The fallback completes installation using its own signed indexes.
                 apt_packages_installed "$@" || { echo "APT_INSTALL_VERIFICATION_FAILED" >&2; return 1; }
                 dpkg-query -W -f='${Package}\t${Version}\n' "$@"
@@ -90,7 +93,7 @@ install_apt_packages() {
             attempt=$((attempt + 1))
         done
         # Do not retry maintainer scripts or hide package configuration errors.
-        apt-get -o APT::Install-Recommends="$apt_recommends" --no-download install -y "$@" || return $?
+        apt-get -o APT::Install-Recommends="$apt_recommends" --no-download install -y "$@" || { rc=$?; echo "APT_CONFIGURATION_FAILED: exit=$rc" >&2; return "$rc"; }
     fi
     apt_packages_installed "$@" || {
         echo "APT_INSTALL_VERIFICATION_FAILED" >&2

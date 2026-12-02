@@ -27,6 +27,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 # Supersede only stale runs of this workflow for this PR.
 # Jobs within a run still execute independently and concurrently.

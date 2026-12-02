@@ -26,6 +26,8 @@ PUBLISHER_PATHS={
     "scripts/produce_release_seal.py",
     "scripts/release_seal.py",
     "scripts/test_produce_release_seal.py",
+    "scripts/seal_reviewed_replay.py",
+    "scripts/test_release_seal.py",
     ".github/workflows/release-ready-main.yml",
     ".github/workflows/website-publish.yml",
     "scripts/web/publish-stable-pages.sh",
@@ -214,6 +216,18 @@ def collect_inputs(a,r,out,root,archive_reader=archive):
     (source/"release-request.json").write_text(json.dumps(r,sort_keys=True,indent=2)+"\n")
 
 
+def verify_seal_producer(pin,receipt):
+    row=successful_run(pin["run_id"])
+    if receipt["components"].get("release",{}).get("mode")=="REVIEWED_REPLAY":
+        require(row["event"]=="workflow_dispatch" and row["path"]==".github/workflows/release-ready-main.yml"
+                and row["head_branch"] in ("dev","main") and row["head_sha"]==receipt["producer_head"],
+                "reviewed replay seal must originate from protected workflow")
+        require(run("git","rev-parse",receipt["producer_head"]+"^{tree}").decode().strip()==receipt["producer_tree"],
+                "reviewed replay seal producer tree")
+        subprocess.run(["git","merge-base","--is-ancestor",receipt["producer_head"],"HEAD"],check=True)
+    return row
+
+
 def prepare(a,out,root):
     r,raw=read_request(a,root,return_raw=True)
     check_tree(a,r)
@@ -232,6 +246,7 @@ def prepare(a,out,root):
         with archive(pin, root, "admission-seal") as z:
             require(z.namelist() == ["admission-seal.json"], "seal archive inventory")
             receipt = load(read(z, "admission-seal.json"))
+        verify_seal_producer(pin,receipt)
         result = verify_staged_delivery(receipt, pin, REPO, r["revision"], r["engineering_tree"],
                                         a["version"], out, list(r["wheels"]))
         (source / "admission-seal.json").write_bytes(canonical(receipt) + b"\n")
@@ -259,6 +274,7 @@ def verify_handoff(a, partition, directory, root):
     with archive(pin,root,"admission-seal") as z:
         require(z.namelist()==["admission-seal.json"],"seal archive inventory")
         receipt=load(read(z,"admission-seal.json"))
+    verify_seal_producer(pin,receipt)
     count=verify_publisher_partition(receipt,pin,REPO,a["version"],directory,partition)
     if partition=="native":
         name=f"quprs-{a['version']}.crate"

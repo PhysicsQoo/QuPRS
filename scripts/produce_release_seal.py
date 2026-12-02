@@ -342,7 +342,12 @@ def main():
     parser.add_argument('--directory', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
-    produce(load(args.request.read_bytes()), args.request_sha256, args.directory, args.output)
+    request=load(args.request.read_bytes())
+    if request.get("mode")=="reviewed-replay":
+        from seal_reviewed_replay import main as seal_replay
+        seal_replay(request,args.request_sha256,args.output)
+    else:
+        produce(request, args.request_sha256, args.directory, args.output)
 
 
 if __name__ == '__main__':

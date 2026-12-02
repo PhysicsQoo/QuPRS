@@ -204,6 +204,10 @@ class DeliverySealTests(unittest.TestCase):
     def test_extra_file(self):
         (self.out/'python'/'extra.whl').write_bytes(b'extra')
         with self.assertRaisesRegex(ValueError,'staged delivery inventory'): self.check()
+    def test_replay_candidate_rejected(self):
+        self.receipt["status"]="ADMISSION_SEAL_CANDIDATE_ONLY";self.repin()
+        with self.assertRaises(ValueError):self.check()
+        with self.assertRaises(ValueError):self.check_handoff()
     def test_candidate_cannot_grant_authority(self):
         self.receipt['publication_authorized']=True;self.repin()
         with self.assertRaisesRegex(ValueError,'seal source'): self.check()

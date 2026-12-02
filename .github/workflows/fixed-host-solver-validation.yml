@@ -1,20 +1,17 @@
-# Isolated read-only release admission replay. Do not merge.
+# Isolated non-authorizing publisher handoff test; do not merge.
 name: Opt-in Native Solver Lifecycle and Fixed-host Evidence
 on:
   push:
     branches: [experiment/v0182-release-assembly]
-    paths: ['.github/workflows/fixed-host-solver-validation.yml', 'scripts/replay_v0182_admission.py']
+    paths: ['.github/workflows/fixed-host-solver-validation.yml', 'scripts/seal_reviewed_replay.py']
 permissions:
   contents: read
   actions: read
-concurrency:
-  group: quprs-v0182-admission-replay
-  cancel-in-progress: false
 jobs:
-  replay:
-    name: Replay exact existing engineering and assembly admission evidence (no builds)
+  seal-handoff:
+    name: Review-pinned Replay to Seal and Publisher candidate handoff
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,28 +20,24 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Verify publisher contract focused regression tests
+      - name: Focused seal and Publisher regression
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse ec442a4fef126179b8e410d727c109f6a65ea792^{tree})" = 'f8160d53a2a70a8c35958d1eacd3138abd40b73e'
-          git merge-base --is-ancestor ec442a4fef126179b8e410d727c109f6a65ea792 HEAD
-          python -m py_compile scripts/replay_v0182_admission.py scripts/produce_release_seal.py scripts/release_seal.py scripts/release_delivery.py scripts/prepare_admitted_release.py scripts/release_relink_delta.py
-          for test in test_produce_release_seal.py test_release_seal.py test_release_relink_delta.py; do
-            PYTHONPATH=scripts python -m unittest discover -s scripts -p "$test"
-          done
-          git worktree add --detach "$RUNNER_TEMP/engineering" 'ec442a4fef126179b8e410d727c109f6a65ea792'
-      - name: Acquire original producer receipts and replay existing exact bytes
+          python -m py_compile scripts/seal_reviewed_replay.py scripts/prepare_admitted_release.py scripts/produce_release_seal.py
+          PYTHONPATH=scripts python -m unittest discover -s scripts -p test_release_seal.py
+          PYTHONPATH=scripts python -m unittest discover -s scripts -p test_release_relink_delta.py
+          PYTHONPATH=scripts python -m unittest discover -s scripts -p test_produce_release_seal.py
+      - name: Replay existing exact delivery into candidate seal and publisher partitions
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          cd "$RUNNER_TEMP/engineering"
-          python "$GITHUB_WORKSPACE/scripts/replay_v0182_admission.py" "$RUNNER_TEMP/evidence-input" "$RUNNER_TEMP/evidence-output"
-      - name: Retain non-authorizing replay and producer receipts
+          PIN="$(sha256sum releases/v0182-admission-replay-review.json | cut -d' ' -f1)"
+          python scripts/seal_reviewed_replay.py --review releases/v0182-admission-replay-review.json --review-sha256 "$PIN" --candidate-only --output "$RUNNER_TEMP/admission-seal-candidate.json"
+      - name: Retain non-authorizing publisher handoff candidate
         uses: actions/upload-artifact@v4
         with:
-          name: quprs-v0182-assembly-admission-replay
-          path: ${{ runner.temp }}/evidence-output/
+          name: quprs-v0182-seal-handoff-candidate
+          path: ${{ runner.temp }}/admission-seal-candidate.json
           if-no-files-found: error
           retention-days: 90

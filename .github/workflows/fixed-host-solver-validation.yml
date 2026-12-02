@@ -1,4 +1,4 @@
-# Temporary exact publisher-only promotion proof. Never merge this workflow.
+# Temporary CI routing validation; never merge this workflow.
 name: Opt-in Native Solver Lifecycle and Fixed-host Evidence
 on:
   push:
@@ -7,75 +7,39 @@ on:
 permissions:
   contents: read
   actions: read
+  pull-requests: read
 jobs:
-  verify-publisher-only:
-    name: Exact publisher-only candidate, protected boundary and staged partitions
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
+  source-owner:
+    name: Source matrix ownership and audit lifecycle (no native builds)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Check out only the reviewed publisher candidate
+      - name: Verify exact scoped candidate and local contract fixtures
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse 7f273466cce8a49e618232c7283924a789744896^{tree})" = '806345e730c27c64322d6dbb3ed3d4aab08997d9'
-          test "$(git show -s --format=%P 7f273466cce8a49e618232c7283924a789744896)" = 'ec442a4fef126179b8e410d727c109f6a65ea792'
-          git worktree add --detach "$RUNNER_TEMP/publisher" '7f273466cce8a49e618232c7283924a789744896'
-          cd "$RUNNER_TEMP/publisher"
-          python3 - <<'PY'
-          import subprocess,sys
-          from pathlib import Path
-          sys.path.insert(0,"scripts")
-          from prepare_admitted_release import PUBLISHER_PATHS
-          expected=set(".github/workflows/python-publish.yml|.github/workflows/release-ready-main.yml|scripts/prepare_admitted_release.py|scripts/produce_release_seal.py|scripts/release_delivery.py|scripts/release_relink_delta.py|scripts/release_seal.py|scripts/seal_reviewed_replay.py|scripts/test_produce_release_seal.py|scripts/test_release_relink_delta.py|scripts/test_release_seal.py".split('|'))
-          changed=set(subprocess.check_output(["git","diff","--name-only","--no-renames","ec442a4fef126179b8e410d727c109f6a65ea792","HEAD"],text=True).splitlines())
-          assert changed==expected and changed<=PUBLISHER_PATHS
-          for p in changed-{".github/workflows/python-publish.yml"}:
-              assert subprocess.check_output(["git","rev-parse","HEAD:"+p])==subprocess.check_output(["git","rev-parse","e667c48d49f4db28f6e057423d8631f8a4fb60c5:"+p])
-          text=Path(".github/workflows/python-publish.yml").read_text()
-          for start,end in (("  publish:\n","  publish_crates_io:\n"),("  github_release:\n","  recover")):
-              block=text.split(start,1)[1].split(end,1)[0]
-              assert "fetch-depth: 0" in block and "persist-credentials: false" in block
-          print("PUBLISHER_ONLY_DIFF_PASS",len(changed),"10 exact previously tested blobs; 2 history depth fixes")
-          PY
-      - name: Verify existing policy and focused publisher regressions
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP/publisher"
+          test "$(git rev-parse 9daa6b460e041583ca3222c970d08b5656c9f6f2^{tree})" = '74934c0f62eb9efe35f564078f1e036cff00c5f1'
+          test "$(git show -s --format=%P 9daa6b460e041583ca3222c970d08b5656c9f6f2)" = '0bab59b62440147374ce4b298363697beda47a19'
+          git worktree add --detach "$RUNNER_TEMP/source-owner" '9daa6b460e041583ca3222c970d08b5656c9f6f2'
+          cd "$RUNNER_TEMP/source-owner"
+          test "$(git diff --name-only 0bab59b62440147374ce4b298363697beda47a19 HEAD)" = "$(printf '%s\n' .github/scripts/ci-pytest-push-impact.cjs .github/scripts/test-pytest-push-impact.cjs .github/workflows/pytest.yml)"
+          node .github/scripts/test-pytest-push-impact.cjs
           node scripts/test_release_ready_policy.js
-          python3 scripts/verify_release_artifact_workflow_parity.py --self-test
-          python3 scripts/verify_release_artifact_workflow_parity.py
-          PYTHONPATH=scripts python3 -m unittest discover -s scripts -p test_release_seal.py
-          PYTHONPATH=scripts python3 -m unittest discover -s scripts -p test_release_relink_delta.py
-          PYTHONPATH=scripts python3 -m unittest discover -s scripts -p test_produce_release_seal.py
-      - name: Reject unprotected formal seal and verify existing publisher partitions
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP/publisher"
-          REVIEW="$GITHUB_WORKSPACE/releases/v0182-admission-replay-review.json"
-          PIN="$(sha256sum "$REVIEW" | cut -d' ' -f1)"
-          echo "REVIEW_CANONICAL_SHA256=$PIN"
-          if python3 scripts/seal_reviewed_replay.py --review "$REVIEW" --review-sha256 "$PIN" --output "$RUNNER_TEMP/forbidden-seal.json" > "$RUNNER_TEMP/protected-denial.log" 2>&1; then
-            echo "Unprotected formal Seal unexpectedly accepted" >&2
-            exit 1
-          fi
-          grep -F "protected replay seal caller" "$RUNNER_TEMP/protected-denial.log"
-          test ! -e "$RUNNER_TEMP/forbidden-seal.json"
-          python3 scripts/seal_reviewed_replay.py --review "$REVIEW" --review-sha256 "$PIN" --candidate-only --output "$RUNNER_TEMP/admission-seal-candidate.json"
-      - name: Retain exact publisher candidate evidence
-        uses: actions/upload-artifact@v4
+          python3 -m unittest discover -s test -p test_coverage_xml_validation.py
+      - name: Read actual completed Release-Ready owner without rerunning it
+        uses: actions/github-script@v7
         with:
-          name: quprs-v0182-publisher-only-candidate
-          path: |
-            ${{ runner.temp }}/admission-seal-candidate.json
-            ${{ runner.temp }}/protected-denial.log
-          if-no-files-found: error
-          retention-days: 90
+          script: |
+            const path=require('node:path');
+            const decide=require(path.join(process.env.RUNNER_TEMP,'source-owner','.github/scripts/ci-pytest-push-impact.cjs'));
+            const ref='refs/heads/dev',sha='0bab59b62440147374ce4b298363697beda47a19';
+            const synthetic={eventName:'push',ref,sha,repo:context.repo,payload:{
+              ref,before:'ec442a4fef126179b8e410d727c109f6a65ea792',after:sha,created:false,deleted:false,forced:false,
+              repository:{id:1000013052,full_name:'PhysicsQoo/QuPRS'}}};
+            const verdict=await decide({github,context:synthetic});
+            core.info(JSON.stringify(verdict));
+            if(verdict.run!==false || verdict.ownerRun!==46825093528 || !verdict.reason.startsWith('COVERED_BY_EXACT_RELEASE_MATRIX')) core.setFailed('Actual exact release owner not proven; preserve full matrix');

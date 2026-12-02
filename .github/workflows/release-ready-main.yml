@@ -16,6 +16,8 @@ jobs:
   source-correctness:
     name: Source correctness
     uses: ./.github/workflows/pytest.yml
+    with:
+      allow_dev_reuse: true
 
   installed-artifacts:
     name: Installed artifacts
@@ -54,6 +56,7 @@ jobs:
         uses: actions/github-script@v7
         env:
           SOURCE_RESULT: ${{ needs.source-correctness.result }}
+          SOURCE_REUSED_RUN: ${{ needs.source-correctness.outputs.reused_dev_run }}
           ARTIFACT_RESULT: ${{ needs.installed-artifacts.result }}
           PARITY_RESULT: ${{ needs.release-parity.result }}
           NEGATIVE_RESULT: ${{ needs.policy-negative-tests.result }}
@@ -93,6 +96,16 @@ jobs:
               filter: 'latest',
               per_page: 100
             });
+            const reused = process.env.SOURCE_REUSED_RUN || '';
+            if (reused) {
+              const admission = jobs.filter(j => j.name === 'Source correctness / Pytest push source admission');
+              if (!/^[1-9][0-9]*$/.test(reused) || context.eventName !== 'pull_request' ||
+                  context.payload.pull_request?.base?.ref !== 'main' ||
+                  admission.length !== 1 || admission[0].status !== 'completed' || admission[0].conclusion !== 'success' ||
+                  jobs.some(j => j.name.startsWith('Source correctness / build ('))) {
+                failures.push('Invalid source matrix reuse result');
+              } else core.info(`Source matrix verified by source admission: dev run ${reused}`);
+            }
             const requirements = [
               ['Source correctness / build (', 16],
               ['Installed artifacts / Verify version and release ref', 1],
@@ -102,6 +115,7 @@ jobs:
               ['Installed artifacts / Sdist smoke (', 2]
             ];
             for (const [token, expected] of requirements) {
+              if (reused && token === 'Source correctness / build (') continue;
               const found = jobs.filter(job => job.name.includes(token));
               const invalid = found.filter(job =>
                 job.status !== 'completed' || job.conclusion !== 'success'
@@ -127,6 +141,7 @@ jobs:
               requireExactlyOne(`Build wheels on ${os}`);
               for (const py of pyVersions) {
                 requireExactlyOne(`Wheel smoke (${os}, py${py})`);
+                if (!reused) requireExactlyOne(`Source correctness / build (${py}, ${os})`);
               }
             }
 

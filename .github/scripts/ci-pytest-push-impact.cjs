@@ -74,3 +74,85 @@ module.exports = async function decidePytestPush({github, context, forceFullMatr
       (error?.message || String(error)));
   }
 };
+
+/* Reuse a complete protected-dev source matrix for the identical promotion
+ * tree. No polling or evidence store; unverifiable evidence runs the matrix.
+ */
+module.exports.findReusableDevRun = async function ({github, context}) {
+  const {owner, repo} = context.repo || {};
+  const fullName = owner + '/' + repo, p = context.payload || {};
+  if (!owner || !repo || p.repository?.full_name !== fullName || !validSHA(context.sha)) return null;
+  const pr = p.pull_request;
+  let source, base;
+  if (context.eventName === 'pull_request' && pr?.base?.ref === 'main' &&
+      pr.head?.ref === 'dev' && pr.head.repo?.full_name === fullName &&
+      pr.base.repo?.full_name === fullName) {
+    source = pr.head.sha; base = pr.base.sha;
+    if (!validSHA(source)) return null;
+  } else if (context.eventName === 'push' && context.ref === 'refs/heads/main' &&
+      p.ref === context.ref && p.after === context.sha &&
+      p.created === false && p.deleted === false && p.forced === false) {
+    base = p.before;
+  } else return null;
+  if (!validSHA(base)) return null;
+  try {
+    const commit = async ref => (await github.rest.repos.getCommit({owner, repo, ref})).data;
+    const promotion = await commit(context.sha);
+    if (promotion?.sha !== context.sha || promotion.parents?.length !== 2 ||
+        promotion.parents[0].sha !== base) return null;
+    source = source || promotion.parents[1].sha;
+    if (!validSHA(source) || promotion.parents[1].sha !== source) return null;
+    const dev = await commit(source);
+    if (dev?.sha !== source || !validSHA(dev.commit?.tree?.sha) ||
+        promotion.commit?.tree?.sha !== dev.commit.tree.sha) return null;
+    const response = await github.rest.actions.listWorkflowRuns({
+      owner, repo, workflow_id: 'pytest.yml', event: 'push',
+      branch: 'dev', head_sha: source, per_page: 100
+    });
+    const runs = response.data?.workflow_runs;
+    // Never select an older successful run to hide a newer failure.
+    if (!Array.isArray(runs) || runs.length !== 1 || response.data.total_count !== 1) return null;
+    const run = runs[0];
+    if (!Number.isSafeInteger(run.id) || run.id <= 0 ||
+        !Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1 ||
+        run.path !== '.github/workflows/pytest.yml' || run.event !== 'push' ||
+        run.head_branch !== 'dev' || run.head_sha !== source ||
+        run.repository?.full_name !== fullName || run.head_repository?.full_name !== fullName ||
+        run.status !== 'completed' || run.conclusion !== 'success') return null;
+    const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
+      owner, repo, run_id: run.id, filter: 'latest', per_page: 100
+    });
+    if (!Array.isArray(jobs) || jobs.length !== 17) return null;
+    const complete = (name, requiredSteps) => {
+      const matches = jobs.filter(j => j.name === name);
+      if (matches.length !== 1) return false;
+      const j = matches[0];
+      return j.run_id === run.id && j.head_sha === source &&
+        Number.isSafeInteger(j.run_attempt) && j.run_attempt >= 1 && j.run_attempt <= run.run_attempt &&
+        j.status === 'completed' && j.conclusion === 'success' &&
+        Array.isArray(j.steps) && requiredSteps.every(name => {
+          const steps = j.steps.filter(s => s.name === name);
+          return steps.length === 1 && steps[0].status === 'completed' && steps[0].conclusion === 'success';
+        });
+    };
+    if (!complete('Pytest push source admission', [
+      'Test Pytest source-routing safety contracts',
+      'Test coverage XML positive and failure contracts',
+      'Verify exact push source before allocating 16-platform matrix'
+    ])) return null;
+    for (const py of ['3.11', '3.12', '3.13', '3.14']) {
+      for (const os of ['ubuntu-latest', 'ubuntu-24.04-arm', 'macos-15-intel', 'macos-15']) {
+        const steps = ['Check out repository code', 'Install and build (Unix)',
+          'Run tests (Unix)', 'Audit representative benchmark outcomes', 'Validate coverage XML for reporting'];
+        if (py === '3.12') steps.push('Verify pinned GPMC release archive and provenance',
+          'Verify source default GPMC release executes and matches Python SolverAdapter',
+          'Run Rust source tests (once per OS)');
+        if (py === '3.12' && os === 'macos-15') steps.push('Validate extracted quprs Rust crate on macOS ARM64');
+        if (!complete(`build (${py}, ${os})`, steps)) return null;
+      }
+    }
+    return run.id;
+  } catch {
+    return null;
+  }
+};

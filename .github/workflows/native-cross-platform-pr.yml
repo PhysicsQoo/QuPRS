@@ -91,6 +91,9 @@ jobs:
     needs: [ci-impact]
     if: ${{ needs.ci-impact.outputs.run_heavy == 'true' }}
     name: Native source correctness matrix
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/pytest.yml
     with:
       require_full_matrix: true

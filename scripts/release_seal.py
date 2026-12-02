@@ -35,13 +35,16 @@ def witness(data, name, key, checks, head=None, tree=None):
 
 def seal(policy, trusted_policy_sha, acquisitions, historical=None, historical_witnesses=None):
     require(digest(trusted_policy_sha) and sha(canonical(policy)) == trusted_policy_sha, "untrusted policy")
-    require(set(policy) == {"schema", "repository", "head_sha", "tree_sha", "acquisitions", "components",
-                           "assets", "historical"} and type(policy["schema"]) is int
+    fields = {"schema", "repository", "head_sha", "tree_sha", "acquisitions", "components", "assets", "historical"}
+    require(set(policy) in (fields, fields | {"acquisition_heads"}) and type(policy["schema"]) is int
             and policy["schema"] == 1, "seal policy schema")
     head, tree = policy["head_sha"], policy["tree_sha"]
     require(git_sha(head) and git_sha(tree), "source identity")
     pins = inventory(policy["acquisitions"])
     require(set(acquisitions) == set(pins), "acquisition inventory")
+    heads = policy.get("acquisition_heads", {label: head for label in pins})
+    require(set(heads) == set(pins) and all(git_sha(v) for v in heads.values())
+            and ("ready" not in heads or heads["ready"] == head), "acquisition head inventory")
     prior = policy["historical"]
     if prior is None:
         require(historical is None and not historical_witnesses, "unrequested history")
@@ -60,7 +63,7 @@ def seal(policy, trusted_policy_sha, acquisitions, historical=None, historical_w
             receipt = load((folder / "acquisition-receipt.json").read_bytes())
             require(sha(canonical(receipt)) == pin and type(receipt["schema"]) is int
                     and receipt["schema"] == 1 and receipt["status"] == "ACQUIRED_ONLY"
-                    and receipt["repository"] == policy["repository"] and receipt["head_sha"] == head
+                    and receipt["repository"] == policy["repository"] and receipt["head_sha"] == heads[label]
                     and receipt["distribution_authorized"] is False and receipt["publication_authorized"] is False,
                     "acquisition binding")
             rows = receipt["artifacts"]

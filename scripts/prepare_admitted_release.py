@@ -23,6 +23,12 @@ PUBLISHER_PATHS={
     "scripts/release_delivery.py",
     "scripts/release_relink_delta.py",
     "scripts/test_release_relink_delta.py",
+    "scripts/produce_release_seal.py",
+    "scripts/release_seal.py",
+    "scripts/test_produce_release_seal.py",
+    "scripts/seal_reviewed_replay.py",
+    "scripts/test_release_seal.py",
+    ".github/workflows/release-ready-main.yml",
     ".github/workflows/website-publish.yml",
     "scripts/web/publish-stable-pages.sh",
     "scripts/web/verify_public_browser_assets.py",
@@ -165,7 +171,8 @@ def collect_inputs(a,r,out,root,archive_reader=archive):
     pins=r["inputs"]
     require(set(pins)=={"binding","source","relink","sdist"},"request input set")
     pins={k:{**v,"run_id":a["input_runs"][k]} for k,v in pins.items()}
-    require(pins["sdist"]["run_id"]==r["producer_run"] and pins["source"]["run_id"]==pins["relink"]["run_id"]==r["source_relink_run"],"producer run mapping")
+    require(pins["sdist"]["run_id"]==r["producer_run"] and pins["source"]["run_id"]==r["source_relink_run"] and pins["relink"]["run_id"]==r.get("native_relink_run",r["source_relink_run"]),"producer run mapping")
+    successful_run(pins["relink"]["run_id"])
     successful_run(pins["binding"]["run_id"])
     dist=out/"python";native=out/"native";source=out/"source"
     for p in (dist,native,source):
@@ -209,6 +216,18 @@ def collect_inputs(a,r,out,root,archive_reader=archive):
     (source/"release-request.json").write_text(json.dumps(r,sort_keys=True,indent=2)+"\n")
 
 
+def verify_seal_producer(pin,receipt):
+    row=successful_run(pin["run_id"])
+    if receipt["components"].get("release",{}).get("mode")=="REVIEWED_REPLAY":
+        require(row["event"]=="workflow_dispatch" and row["path"]==".github/workflows/release-ready-main.yml"
+                and row["head_branch"] in ("dev","main") and row["head_sha"]==receipt["producer_head"],
+                "reviewed replay seal must originate from protected workflow")
+        require(run("git","rev-parse",receipt["producer_head"]+"^{tree}").decode().strip()==receipt["producer_tree"],
+                "reviewed replay seal producer tree")
+        subprocess.run(["git","merge-base","--is-ancestor",receipt["producer_head"],"HEAD"],check=True)
+    return row
+
+
 def prepare(a,out,root):
     r,raw=read_request(a,root,return_raw=True)
     check_tree(a,r)
@@ -227,6 +246,7 @@ def prepare(a,out,root):
         with archive(pin, root, "admission-seal") as z:
             require(z.namelist() == ["admission-seal.json"], "seal archive inventory")
             receipt = load(read(z, "admission-seal.json"))
+        verify_seal_producer(pin,receipt)
         result = verify_staged_delivery(receipt, pin, REPO, r["revision"], r["engineering_tree"],
                                         a["version"], out, list(r["wheels"]))
         (source / "admission-seal.json").write_bytes(canonical(receipt) + b"\n")
@@ -254,6 +274,7 @@ def verify_handoff(a, partition, directory, root):
     with archive(pin,root,"admission-seal") as z:
         require(z.namelist()==["admission-seal.json"],"seal archive inventory")
         receipt=load(read(z,"admission-seal.json"))
+    verify_seal_producer(pin,receipt)
     count=verify_publisher_partition(receipt,pin,REPO,a["version"],directory,partition)
     if partition=="native":
         name=f"quprs-{a['version']}.crate"

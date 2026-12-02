@@ -331,9 +331,13 @@ def derive_delta(history, r, guide, source, dist):
     }
 
 
-def check_delta_pin(a, d, guide):
-    require(a["distribution_authorized"] is True and a["publication_authorized"] is True
-            and a["relink_review"] == "PASS", "explicit current relink approval required")
+def check_delta_pin(a, d, guide, *, review_only=False):
+    if review_only:
+        require(a["distribution_authorized"] is False and a["publication_authorized"] is False,
+                "candidate replay cannot authorize")
+    else:
+        require(a["distribution_authorized"] is True and a["publication_authorized"] is True
+                and a["relink_review"] == "PASS", "explicit current relink approval required")
     raw = guide[PROOF]
     expected = a["delivery"]["external_relink_delta_sha256"]
     require(digest(expected) and sha(raw) == expected == d["delivery"]["external_relink_delta_sha256"],
@@ -345,9 +349,9 @@ def check_delta_pin(a, d, guide):
     return raw, p
 
 
-def verify_delta(a, r, d, guide, source, dist):
+def verify_delta(a, r, d, guide, source, dist, *, review_only=False):
     import tempfile
-    raw, p = check_delta_pin(a, d, guide)
+    raw, p = check_delta_pin(a, d, guide, review_only=review_only)
     with tempfile.TemporaryDirectory() as tmp:
         history = load_history(p["historical_tag"], p["historical_commit"], p["historical_tag_object"],
                                Path(tmp), publishing=True)

@@ -49,6 +49,49 @@ def check_receipt(a,r,data):
         require(Path(n).name==n and row["filename"]==n and row["platform"]==r["wheels"][n]["platform"] and row["original_sha256"]==r["wheels"][n]["sha256"],"original wheel binding")
     return d
 
+def verify_notice_binding(original, bound, row, receipt, revision, tree, source_sha):
+    """Verify the notice-only intermediate Wheel, before final source URLs."""
+    from release_relink_delta import native_members, external_members
+    require(sha(original)==row["versioned_wheel"] and sha(bound)==row["staged_wheel_sha256"],
+            "notice binding wheel digest")
+    require(receipt["tree"]==tree and receipt["revision"]==revision
+            and receipt["rust_source_sha256"]==source_sha
+            and receipt["distribution_authorized"] is False and receipt["publication_authorized"] is False,
+            "notice binding identity")
+    with zipfile.ZipFile(io.BytesIO(original)) as a, zipfile.ZipFile(io.BytesIO(bound)) as b:
+        x,y=entries(a),entries(b)
+        old_modes={i.filename:(i.external_attr,i.create_system) for i in a.infolist()}
+        new_modes={i.filename:(i.external_attr,i.create_system) for i in b.infolist()}
+    require(all(new_modes.get(n)==v for n,v in old_modes.items()),"notice binding original modes")
+    meta,=[n for n in x if n.endswith(".dist-info/METADATA")]
+    prefix=meta.removesuffix("METADATA");record=prefix+"RECORD";review=prefix+"quprs-external-source-review.json"
+    added=set(y)-set(x)
+    require(set(x)<=set(y) and added==set(row["added_members"])
+            and all(sha(y[n])==h for n,h in row["added_members"].items()),"notice binding added inventory")
+    require(review in added and all(n==review or n.startswith(prefix+"licenses/third-party/external-candidates/")
+                or n.startswith(prefix+"licenses/third-party/rust-toolchain/") for n in added),
+            "notice binding non-license addition")
+    require(all(x[n]==y[n] for n in x if n not in (meta,record)),"notice binding original payload changed")
+    header,sep,body=x[meta].partition(b"\n\n")
+    expected=header+b"".join(b"\nLicense-File: "+n.removeprefix(prefix+"licenses/").encode()
+                            for n in sorted(added-{review}))+sep+body
+    require(sep and y[meta]==expected,"notice binding metadata drift")
+    verify_record(x,record);verify_record(y,record)
+    native=native_members(original);require(native==native_members(bound)==row["native_members"]
+            and external_members(native)==row["external_unchanged"] and not row["external_changed"],
+            "notice binding native drift")
+    er=json.loads(y[review])
+    require(er["tree"]==tree and er["revision"]==revision and er["build_revision"]==revision
+            and er["original_wheel_sha256"]==sha(original) and er["rust_source_sha256"]==source_sha
+            and er["distribution_authorized"] is False and er["external_exact_identity"]==row["external_unchanged"],
+            "notice binding review identity")
+    require(all(prefix+"licenses/"+n in y and sha(y[prefix+"licenses/"+n])==h for n,h in er["notice_files"].items())
+            and set(added-{review})<={prefix+"licenses/"+n for n in er["notice_files"]},
+            "notice binding notice hashes")
+    return {"original_sha256":sha(original),"bound_sha256":sha(bound),"native_members":native,
+            "added_members":row["added_members"]}
+
+
 def check_wheel(original,modified,row,delivery):
     require(sha(original)==row["original_sha256"] and sha(modified)==row["sha256"],"wheel digest")
     with zipfile.ZipFile(io.BytesIO(original)) as a,zipfile.ZipFile(io.BytesIO(modified)) as b:
@@ -84,7 +127,7 @@ def check_site(data,d):
     require(d["delivery"]["guide_url"].encode() in e[prefix+"NOTICE.md"],"Browser guide pointer")
     return {n.removeprefix(prefix):v for n,v in e.items()}
 
-def stage_delivery(a,r,z,out):
+def stage_delivery(a,r,z,out,*,review_only=False):
     raw=read(z,"final-delivery-candidate.json");d=check_receipt(a,r,raw)
     source=out/"source";dist=out/"python"
     guide_name=f"quprs-v{a['version']}-source-delivery.zip"
@@ -96,7 +139,7 @@ def stage_delivery(a,r,z,out):
                        or "external_relink_delta_sha256" in a["delivery"])
         if delta_present:
             from release_relink_delta import verify_delta
-            verify_delta(a,r,d,e,source/r["source_archive"]["name"],dist)
+            verify_delta(a,r,d,e,source/r["source_archive"]["name"],dist,review_only=review_only)
         else:
             require(sha(e["external-modified-mpfr-witness.json"])==d["delivery"]["external_relink_witness_sha256"] and w["status"]=="EXTERNAL_MODIFIED_MPFR_RELINK_WITNESS_PASS" and w["tree"]==r["engineering_tree"] and w["source_sha256"]==r["source_archive"]["sha256"] and set(w["solver_observations"])=={"ganak","gpmc"} and all(x["marker"] and x["original_count"]==x["modified_count"] for x in w["solver_observations"].values()) and w["rebuilt_executables_distributed"] is False,"external relink evidence")
         require(d["delivery"]["source_url"].encode() in e["RELINK.md"],"guide source URL")

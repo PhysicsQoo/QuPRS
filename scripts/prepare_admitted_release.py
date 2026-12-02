@@ -23,6 +23,10 @@ PUBLISHER_PATHS={
     "scripts/release_delivery.py",
     "scripts/release_relink_delta.py",
     "scripts/test_release_relink_delta.py",
+    "scripts/produce_release_seal.py",
+    "scripts/release_seal.py",
+    "scripts/test_produce_release_seal.py",
+    ".github/workflows/release-ready-main.yml",
     ".github/workflows/website-publish.yml",
     "scripts/web/publish-stable-pages.sh",
     "scripts/web/verify_public_browser_assets.py",
@@ -165,7 +169,8 @@ def collect_inputs(a,r,out,root,archive_reader=archive):
     pins=r["inputs"]
     require(set(pins)=={"binding","source","relink","sdist"},"request input set")
     pins={k:{**v,"run_id":a["input_runs"][k]} for k,v in pins.items()}
-    require(pins["sdist"]["run_id"]==r["producer_run"] and pins["source"]["run_id"]==pins["relink"]["run_id"]==r["source_relink_run"],"producer run mapping")
+    require(pins["sdist"]["run_id"]==r["producer_run"] and pins["source"]["run_id"]==r["source_relink_run"] and pins["relink"]["run_id"]==r.get("native_relink_run",r["source_relink_run"]),"producer run mapping")
+    successful_run(pins["relink"]["run_id"])
     successful_run(pins["binding"]["run_id"])
     dist=out/"python";native=out/"native";source=out/"source"
     for p in (dist,native,source):

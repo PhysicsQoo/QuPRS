@@ -17,6 +17,21 @@ class ProducerTests(unittest.TestCase):
         self.request=dict(schema=1,version='0.18.2',policy=self.p,acquisition_policies={'ready':dict(repository='PhysicsQoo/QuPRS',head_sha=self.head)},ready_request=dict(revision=self.head,head_sha=self.head,tree=self.tree,acquisition_sha256=h),delivery=dict(version='0.18.2',distribution_authorized=False,publication_authorized=False))
     def check(self):return validate_review(self.request,sha(canonical(self.request)))
     def test_valid_review(self):self.assertEqual(self.check(),self.p)
+    def test_assembly_identity_is_explicit(self):
+        head="c"*40;path=".github/workflows/fixed-host-solver-validation.yml"
+        self.request["acquisition_policies"]["assembly"]=dict(repository="PhysicsQoo/QuPRS",head_sha=head,workflow_path=path,event="push")
+        self.p["acquisitions"]["assembly"]=sha(b"assembly receipt")
+        with self.assertRaises(ValueError):self.check()
+        self.p["acquisition_heads"]={"ready":self.head,"assembly":head}
+        self.request["assembly"]={"assembly":dict(head_sha=head,tree_sha="d"*40,files={path:sha(b"workflow")})}
+        self.check()
+        for key,val in [("head_sha","e"*40),("files",{path:sha(b"workflow"),"rust/quprs/src/lib.rs":sha(b"code")})]:
+            old=self.request["assembly"]["assembly"][key];self.request["assembly"]["assembly"][key]=val
+            with self.subTest(key=key),self.assertRaises(ValueError):self.check()
+            self.request["assembly"]["assembly"][key]=old
+        self.request["acquisition_policies"]["assembly"]["event"]="pull_request"
+        with self.assertRaises(ValueError):self.check()
+
     def test_wrong_pin(self):
         with self.assertRaisesRegex(ValueError,'independent review request pin'):validate_review(self.request,'0'*64)
     def test_missing_closure(self):

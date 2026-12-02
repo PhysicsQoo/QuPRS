@@ -22,11 +22,88 @@ POLICIES=json.loads("{\"browser\":{\"repository\":\"PhysicsQoo/QuPRS\",\"reposit
 SCOPES=json.loads("{\"browser\":{\"head_sha\":\"2267aaaf7dd413f2af79e3b1bb498a0825c2d8b0\",\"tree_sha\":\"5b91472e8505251244f037c81592933d089d9ffe\",\"blobs\":{\".github/workflows/fixed-host-solver-validation.yml\":\"31d5cef32145829b9117525a644401924580380c\"}},\"relink\":{\"head_sha\":\"74571e53b5fa922ec063af1c049a59643b4d1f49\",\"tree_sha\":\"70b3b11ae900154a0111901480cf9039950edca8\",\"blobs\":{\".github/workflows/fixed-host-solver-validation.yml\":\"605c3b88a9a44e131418cc64d2cf30d725148f01\",\"scripts/verify_native_relink.py\":\"6f9c306b4b70127b784f4c62015bbfd91ac787f5\"}},\"source\":{\"head_sha\":\"3905c27e3fbc6b9b8ed3229750c116e9c8fb25a3\",\"tree_sha\":\"9370f1569b73892fc9d8dfb6df394764bf228059\",\"blobs\":{\".github/workflows/fixed-host-solver-validation.yml\":\"9b6776b94399bd64e4fb5997becf5772bb4d5da3\",\"scripts/stage_v0182_source_assembly.py\":\"ba3e9d73ae5dbdfcaacd869937f70b99e9524ac5\",\"scripts/verify_native_relink.py\":\"6f9c306b4b70127b784f4c62015bbfd91ac787f5\"}},\"recipient\":{\"head_sha\":\"66606a909d93c3e8bb76d8a83133238a64ef001c\",\"tree_sha\":\"4bdd4e7192e54021055e9cbef8db1d37f5eb1e32\",\"blobs\":{\".github/workflows/fixed-host-solver-validation.yml\":\"b809d50844801ec3e828f0e2e4190acb83c8b062\",\"scripts/prepare_browser_core_vendor.py\":\"7b20289c750cbd42997b89510ddc5d6d90c1e4a6\",\"scripts/prepare_external_relink_sources.py\":\"ff108e849ad8b30a6058ecacdcd60229e67bf3cc\",\"scripts/replay_v0182_delivery.py\":\"90e653b1dbcc2304350f94ef1c68b60a2b4d62b8\",\"scripts/stage_v0182_source_assembly.py\":\"ba3e9d73ae5dbdfcaacd869937f70b99e9524ac5\",\"scripts/verify_native_relink.py\":\"6f9c306b4b70127b784f4c62015bbfd91ac787f5\"}},\"final\":{\"head_sha\":\"ed0c1baed3d5266a56c1bb5815df250ee8e4b56e\",\"tree_sha\":\"8dc4c2ff401cd8cf729bbea25834e4af73cf3ea6\",\"blobs\":{\".github/workflows/fixed-host-solver-validation.yml\":\"5486f1f236788951b23a44cfae5af1af7c34c65c\",\"scripts/prepare_browser_core_vendor.py\":\"7b20289c750cbd42997b89510ddc5d6d90c1e4a6\",\"scripts/prepare_external_relink_sources.py\":\"ff108e849ad8b30a6058ecacdcd60229e67bf3cc\",\"scripts/release_relink_delta.py\":\"09a3c6466d834d2a23763f28a5156e107d104675\",\"scripts/replay_v0182_delivery.py\":\"90e653b1dbcc2304350f94ef1c68b60a2b4d62b8\",\"scripts/stage_v0182_final_delivery.py\":\"72c7a7f371abc3b602e001c60e27f890cb222abf\",\"scripts/stage_v0182_source_assembly.py\":\"ba3e9d73ae5dbdfcaacd869937f70b99e9524ac5\",\"scripts/verify_native_relink.py\":\"6f9c306b4b70127b784f4c62015bbfd91ac787f5\"}}}")
 FINAL_WHEELS={"linux-x64":"7e626472759a6c9ff0fd4dffffae4b6d3c81d93216c6ea90b5946067588e82b8","linux-arm64":"65129ff7d5068cf5baaf249947a57ed4d26d040a0e4a4814b60150f397dd4fb5","macos-intel":"7a646d552cdf58a0ce97363e93caab981f6d22ed092822ab13bbf116c17fac66","macos-arm64":"7c8913a8c96f6962b8c974e5691deaa80e6851e02aa5fae23de20ab4a5a5c539"}
 
+class RetryingReadOnly(GitHubReadOnly):
+    """Retry only read-only API transports, never evidence validation failures.
+
+    Every attempt starts at the canonical GitHub API endpoint (fresh redirect).
+    Keep stderr classifications, not signed URLs or credentials. A failed
+    partial ZIP is discarded; no accepted output may be overwritten.
+    """
+    def __init__(self, attempts=4, sleep=None):
+        import time
+        self.attempts=attempts
+        self.sleep=sleep or time.sleep
+
+    @staticmethod
+    def diagnostic(exc):
+        import re
+        if isinstance(exc,subprocess.TimeoutExpired):
+            return "timeout",True
+        raw=exc.stderr or b""
+        if isinstance(raw,bytes):raw=raw.decode("utf-8",errors="replace")
+        code=re.search(r"HTTP\s+(\d{3})",raw,re.I)
+        if code:
+            n=int(code.group(1))
+            return f"http-{n}",n in (408,429,500,502,503,504,618)
+        if re.search(r"rate limit|temporarily unavailable|connection reset|unexpected EOF|TLS handshake|i/o timeout|context deadline|network|could not resolve",raw,re.I):
+            return "transport",True
+        return "unclassified",True
+
+    def get(self,endpoint,output=None):
+        import re
+        require(re.fullmatch(r"repos/PhysicsQoo/QuPRS/actions/[A-Za-z0-9_./?=&-]+",endpoint)
+                and ".." not in endpoint,"read-only API endpoint")
+        if output is not None:
+            require(not output.exists(),"refuse to overwrite acquisition")
+        for attempt in range(1,self.attempts+1):
+            try:
+                return super().get(endpoint,output)
+            except (subprocess.CalledProcessError,subprocess.TimeoutExpired) as exc:
+                kind,retry=self.diagnostic(exc)
+                if output is not None and output.exists():output.unlink()
+                print("ACQUISITION_TRANSPORT_FAILURE",endpoint,attempt,kind,flush=True)
+                if not retry or attempt==self.attempts:
+                    raise RuntimeError("read-only acquisition failed: "+endpoint+" "+kind) from None
+                self.sleep(min(2**attempt,8))
+        raise AssertionError("unreachable acquisition retry")
+
+def test_transport_recovery():
+    from unittest.mock import patch
+    with tempfile.TemporaryDirectory() as tmp:
+        out=Path(tmp)/"artifact.zip";calls=[]
+        endpoint="repos/PhysicsQoo/QuPRS/actions/artifacts/123/zip"
+        def get(_self,route,output=None):
+            calls.append(route)
+            if len(calls)==1:
+                output.write_bytes(b"partial")
+                raise subprocess.CalledProcessError(1,["gh"],stderr=b"HTTP 618 signed redirect")
+            require(not output.exists(),"partial file was not removed")
+            output.write_bytes(b"complete")
+        with patch.object(GitHubReadOnly,"get",get):
+            RetryingReadOnly(sleep=lambda _:None).get(endpoint,out)
+        require(out.read_bytes()==b"complete" and calls==[endpoint,endpoint],"fresh API retry")
+        with patch.object(GitHubReadOnly,"get",side_effect=subprocess.CalledProcessError(1,["gh"],stderr=b"HTTP 403")) as p:
+            try:RetryingReadOnly(sleep=lambda _:None).get("repos/PhysicsQoo/QuPRS/actions/jobs/123/logs")
+            except RuntimeError:pass
+            else:raise AssertionError("403 accepted")
+            require(p.call_count==1,"terminal error retried")
+        with patch.object(GitHubReadOnly,"get",side_effect=subprocess.TimeoutExpired(["gh"],300)) as p:
+            try:RetryingReadOnly(attempts=2,sleep=lambda _:None).get("repos/PhysicsQoo/QuPRS/actions/jobs/123/logs")
+            except RuntimeError:pass
+            else:raise AssertionError("timeout accepted")
+            require(p.call_count==2,"bounded retries")
+        try:RetryingReadOnly().get(endpoint,out)
+        except ValueError:pass
+        else:raise AssertionError("existing output overwritten")
+    print("ACQUISITION_TRANSPORT_RECOVERY_TEST_PASS",flush=True)
+
+
 def main(root,out):
     require(subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()==HEAD and subprocess.check_output(["git","rev-parse","HEAD^{tree}"],text=True).strip()==TREE,"frozen engineering checkout")
     require(not subprocess.check_output(["git","status","--porcelain","--untracked-files=no"]),"dirty engineering checkout")
     root.mkdir();out.mkdir()
-    api=GitHubReadOnly()
+    test_transport_recovery()
+    api=RetryingReadOnly()
     ready=compile_policy(api,READY,sha(canonical(READY)))
     require({r["name"]:[r["id"],r["zip_sha256"]] for r in ready["artifacts"]}==READY_PINS,"independent Ready inventory")
     policies={"ready":ready,**POLICIES};scopes={}

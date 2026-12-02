@@ -29,7 +29,8 @@ def receipts(tmp_path):
     })
     native = put(tmp_path, "quprs-sha-rawmocs-cpu-rust/evidence.json", {
         "sha": SHA, "status": "NATIVE_SIMULATION_OUTPUT_PARITY_PASS",
-         "completed_output_count": 14, "simulation_track_subprocess": True,
+        "completed_output_count": 8, "simulation_track_subprocess": True,
+        "solver_only_measured": False, "e2e_output_count": 8, "solver_only_output_count": 0,
         "ganak_version": "2.8.0",
         "ganak_printed_count_contract": "componentwise_print_interval_overlap_v1",
         "ganak_e2e_measurement": "UNTIMED_SEMANTIC_ONLY",
@@ -127,7 +128,35 @@ def test_ganak_disjoint_interval_receipt_fails(receipts):
 def test_ganak_untimed_evidence_cannot_be_counted_as_simulation(receipts):
     root, _, native = receipts
     value = json.loads(native.read_text())
-    value["completed_output_count"] = 16
+    value["completed_output_count"] = 14
+    native.write_text(json.dumps(value))
+    with pytest.raises(AssertionError):
+        audit(SHA, root)
+
+
+def test_manual_solver_only_scope_is_explicit(receipts):
+    root, _, native = receipts
+    value = json.loads(native.read_text())
+    value.update(solver_only_measured=True, completed_output_count=22,
+                 e2e_output_count=12, solver_only_output_count=10)
+    native.write_text(json.dumps(value))
+    with pytest.raises(AssertionError):
+        audit(SHA, root)
+    receipt = audit(SHA, root, solver_only_requested=True)
+    assert receipt["native_e2e_output_count"] == 12
+    assert receipt["native_solver_only_output_count"] == 10
+
+
+def test_missing_requested_solver_only_fails(receipts):
+    root, _, _ = receipts
+    with pytest.raises(AssertionError):
+        audit(SHA, root, solver_only_requested=True)
+
+
+def test_routine_solver_only_count_rejected(receipts):
+    root, _, native = receipts
+    value = json.loads(native.read_text())
+    value.update(solver_only_output_count=6, completed_output_count=14)
     native.write_text(json.dumps(value))
     with pytest.raises(AssertionError):
         audit(SHA, root)

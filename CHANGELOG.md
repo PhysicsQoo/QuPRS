@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## v0.18.2 — CI maintenance and solver-inclusive benchmarking (candidate)
+
+- Retire unused pytest-benchmark and HTML reporting; retain JUnit, coverage XML and scientific correctness checks.
+- Keep bounded three-solver CodSpeed fairness, adaptive sharding and Native E2E-only routine simulation.
+- Retain bounded signed APT recovery on hosted Ubuntu, including configured architecture variants, without relaxing package signature/hash checks or retrying dpkg configuration.
+- Restore the v0.18.1 release admission and publisher contract: exact admitted bytes, complete source/installed matrices, independently reviewed corresponding source, license, relink and Final Delivery, owner approval and signed tag. Defer the new mandatory Admission Seal and coupled evidence/publisher restructuring; do not promote historical candidate evidence automatically.
+- No verifier, solver pin, numerical tolerance or public API change. Formal exact-source acceptance and current-version distribution/publication approvals remain required.
+
 ## v0.18.1 — Pages publication reliability and solver-inclusive CI (candidate)
 
 - Serialize and replay reviewed owned-path Pages updates with bounded non-force retries, preserve unrelated publication trees, and fail closed on conflicting owned-tree changes. Add immutable reviewed Docs artifact replay across trusted runs, deployment readback, and rollback checks.

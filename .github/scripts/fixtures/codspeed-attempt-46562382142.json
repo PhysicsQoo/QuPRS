@@ -1,0 +1,334 @@
+{
+  "runId": 46562382142,
+  "attempt": 2,
+  "sha": "86a390562d225af7c69ced18db57db9a1b73044a",
+  "required": [
+    [
+      "quprs-sha-simulation-0",
+      "Run benchmarks (3.12, 0, 5)"
+    ],
+    [
+      "quprs-sha-simulation-1",
+      "Run benchmarks (3.12, 1, 5)"
+    ],
+    [
+      "quprs-sha-simulation-2",
+      "Run benchmarks (3.12, 2, 5)"
+    ],
+    [
+      "quprs-sha-simulation-3",
+      "Run benchmarks (3.12, 3, 5)"
+    ],
+    [
+      "quprs-sha-simulation-4",
+      "Run benchmarks (3.12, 4, 5)"
+    ],
+    [
+      "quprs-sha-walltime-handoff",
+      "Run benchmarks (3.12, 0, 5)"
+    ],
+    [
+      "quprs-sha-rust-core-simulation",
+      "Same SHA native Rust CPU"
+    ],
+    [
+      "quprs-sha-rawmocs-cpu-rust",
+      "Same SHA RaWMoCS / GPMC CPU (rust)"
+    ]
+  ],
+  "attempts": [
+    {
+      "attempt": 1,
+      "jobs": [
+        {
+          "id": 142352978767,
+          "name": "Same SHA native Rust CPU",
+          "run_id": 46562382142,
+          "run_attempt": 1,
+          "head_sha": "86a390562d225af7c69ced18db57db9a1b73044a",
+          "status": "completed",
+          "conclusion": "success",
+          "started_at": "2026-12-01T02:37:08Z",
+          "completed_at": "2026-12-01T02:40:16Z"
+        },
+        {
+          "id": 142352978782,
+          "name": "Same SHA RaWMoCS / GPMC CPU (rust)",
+          "run_id": 46562382142,
+          "run_attempt": 1,
+          "head_sha": "86a390562d225af7c69ced18db57db9a1b73044a",
+          "status": "completed",
+          "conclusion": "failure",
+          "started_at": "2026-12-01T02:37:07Z",
+          "completed_at": "2026-12-01T02:37:48Z"
+        },
+        {
+          "id": 142352978918,
+          "name": "Run benchmarks (3.12, 2, 5)",
+          "run_id": 46562382142,
+          "run_attempt": 1,
+          "head_sha": "86a390562d225af7c69ced18db57db9a1b73044a",
+          "status": "completed",
+          "conclusion": "success",
+          "started_at": "2026-12-01T02:37:08Z",
+          "completed_at": "2026-12-01T02:46:10Z"
+        },
+        {
+          "id": 142352978920,
+          "name": "Run benchmarks (3.12, 0, 5)",
+          "run_id": 46562382142,
+          "run_attempt": 1,
+          "head_sha": "86a390562d225af7c69ced18db57db9a1b73044a",
+          "status": "completed",
+          "conclusion": "success",
+          "started_at": "2026-12-01T02:37:08Z",
+          "completed_at": "2026-12-01T02:45:11Z"
+        },
+        {
+          "id": 142352978955,
+          "name": "Run benchmarks (3.12, 3, 5)",
+          "run_id": 46562382142,
+          "run_attempt": 1,
+          "head_sha": "86a390562d225af7c69ced18db57db9a1b73044a",
+          "status": "completed",
+          "conclusion": "success",
+          "started_at": "2026-12-01T02:37:08Z",
+          "completed_at": "2026-12-01T02:43:17Z"
+        },
+        {
+          "id": 142352978995,
+          "name": "Run benchmarks (3.12, 4, 5)",
+          "run_id": 46562382142,
+          "run_attempt": 1,
+          "head_sha": "86a390562d225af7c69ced18db57db9a1b73044a",
+          "status": "completed",
+          "conclusion": "success",
+          "started_at": "2026-12-01T02:37:08Z",
+          "completed_at": "2026-12-01T02:44:32Z"
+        },
+        {
+          "id": 142352979024,
+          "name": "Run benchmarks (3.12, 1, 5)",
+          "run_id": 46562382142,
+          "run_attempt": 1,
+          "head_sha": "86a390562d225af7c69ced18db57db9a1b73044a",
+          "status": "completed",
+          "conclusion": "success",
+          "started_at": "2026-12-01T02:37:08Z",
+          "completed_at": "2026-12-01T02:43:22Z"
+        }
+      ]
+    },
+    {
+      "attempt": 2,
+      "jobs": [
+        {
+          "id": 142360093555,
+          "name": "Same SHA RaWMoCS / GPMC CPU (rust)",
+          "run_id": 46562382142,
+          "run_attempt": 2,
+          "head_sha": "86a390562d225af7c69ced18db57db9a1b73044a",
+          "status": "completed",
+          "conclusion": "success",
+          "started_at": "2026-12-01T02:54:13Z",
+          "completed_at": "2026-12-01T02:57:04Z"
+        },
+        {
+          "id": 142360095344,
+          "name": "Run benchmarks (3.12, 2, 5)",
+          "run_id": 46562382142,
+          "run_attempt": 2,
+          "head_sha": "86a390562d225af7c69ced18db57db9a1b73044a",
+          "status": "completed",
+          "conclusion": "success",
+          "started_at": "2026-12-01T02:37:08Z",
+          "completed_at": "2026-12-01T02:46:10Z"
+        },
+        {
+          "id": 142360095401,
+          "name": "Run benchmarks (3.12, 1, 5)",
+          "run_id": 46562382142,
+          "run_attempt": 2,
+          "head_sha": "86a390562d225af7c69ced18db57db9a1b73044a",
+          "status": "completed",
+          "conclusion": "success",
+          "started_at": "2026-12-01T02:37:08Z",
+          "completed_at": "2026-12-01T02:43:22Z"
+        },
+        {
+          "id": 142360095951,
+          "name": "Run benchmarks (3.12, 4, 5)",
+          "run_id": 46562382142,
+          "run_attempt": 2,
+          "head_sha": "86a390562d225af7c69ced18db57db9a1b73044a",
+          "status": "completed",
+          "conclusion": "success",
+          "started_at": "2026-12-01T02:37:08Z",
+          "completed_at": "2026-12-01T02:44:32Z"
+        },
+        {
+          "id": 142360138906,
+          "name": "Same SHA native Rust CPU",
+          "run_id": 46562382142,
+          "run_attempt": 2,
+          "head_sha": "86a390562d225af7c69ced18db57db9a1b73044a",
+          "status": "completed",
+          "conclusion": "success",
+          "started_at": "2026-12-01T02:37:08Z",
+          "completed_at": "2026-12-01T02:40:16Z"
+        },
+        {
+          "id": 142360144164,
+          "name": "Run benchmarks (3.12, 0, 5)",
+          "run_id": 46562382142,
+          "run_attempt": 2,
+          "head_sha": "86a390562d225af7c69ced18db57db9a1b73044a",
+          "status": "completed",
+          "conclusion": "success",
+          "started_at": "2026-12-01T02:37:08Z",
+          "completed_at": "2026-12-01T02:45:11Z"
+        },
+        {
+          "id": 142360147864,
+          "name": "Run benchmarks (3.12, 3, 5)",
+          "run_id": 46562382142,
+          "run_attempt": 2,
+          "head_sha": "86a390562d225af7c69ced18db57db9a1b73044a",
+          "status": "completed",
+          "conclusion": "success",
+          "started_at": "2026-12-01T02:37:08Z",
+          "completed_at": "2026-12-01T02:43:17Z"
+        }
+      ]
+    }
+  ],
+  "artifacts": [
+    {
+      "id": 15447485737,
+      "name": "quprs-sha-simulation-1-attempt-1",
+      "digest": "sha256:af5b1670eefc4d2b5fb76b37c0b2df025a5d406539635d2c372eac4522062e6e",
+      "expired": false,
+      "created_at": "2026-12-01T02:43:18Z",
+      "workflow_run": {
+        "id": 46562382142,
+        "repository_id": 1000013052,
+        "head_repository_id": 1000013052,
+        "head_branch": "dev",
+        "head_sha": "86a390562d225af7c69ced18db57db9a1b73044a"
+      }
+    },
+    {
+      "id": 15447226012,
+      "name": "quprs-sha-simulation-4-attempt-1",
+      "digest": "sha256:ca1ac00b03a77181f3ccdb8b20b2b3399849dc56300bba4c854da15a793d29c6",
+      "expired": false,
+      "created_at": "2026-12-01T02:44:28Z",
+      "workflow_run": {
+        "id": 46562382142,
+        "repository_id": 1000013052,
+        "head_repository_id": 1000013052,
+        "head_branch": "dev",
+        "head_sha": "86a390562d225af7c69ced18db57db9a1b73044a"
+      }
+    },
+    {
+      "id": 15447215710,
+      "name": "quprs-sha-simulation-0-attempt-1",
+      "digest": "sha256:54e2b3ccf01e78fe9151411f8571861652f291276020b6ee213e30dc5099cd2d",
+      "expired": false,
+      "created_at": "2026-12-01T02:44:49Z",
+      "workflow_run": {
+        "id": 46562382142,
+        "repository_id": 1000013052,
+        "head_repository_id": 1000013052,
+        "head_branch": "dev",
+        "head_sha": "86a390562d225af7c69ced18db57db9a1b73044a"
+      }
+    },
+    {
+      "id": 15447186295,
+      "name": "quprs-sha-simulation-3-attempt-1",
+      "digest": "sha256:e68f21c2a233e41f16e28f6e8a1169ce6ba20a430787957f8674d1f2ce878151",
+      "expired": false,
+      "created_at": "2026-12-01T02:43:13Z",
+      "workflow_run": {
+        "id": 46562382142,
+        "repository_id": 1000013052,
+        "head_repository_id": 1000013052,
+        "head_branch": "dev",
+        "head_sha": "86a390562d225af7c69ced18db57db9a1b73044a"
+      }
+    },
+    {
+      "id": 15447087627,
+      "name": "quprs-sha-rawmocs-cpu-rust-attempt-2",
+      "digest": "sha256:65649962e2d2e34b783782caa1d9fb2c0ec9b7504b7a44a6d6dd47abb6804e0d",
+      "expired": false,
+      "created_at": "2026-12-01T02:56:59Z",
+      "workflow_run": {
+        "id": 46562382142,
+        "repository_id": 1000013052,
+        "head_repository_id": 1000013052,
+        "head_branch": "dev",
+        "head_sha": "86a390562d225af7c69ced18db57db9a1b73044a"
+      }
+    },
+    {
+      "id": 15447086115,
+      "name": "quprs-sha-simulation-2-attempt-1",
+      "digest": "sha256:d8cf0dd0ecad14184ffbf85157f1c0d7c8a9d6b18b66f8a6b9a39d0407e2b650",
+      "expired": false,
+      "created_at": "2026-12-01T02:46:06Z",
+      "workflow_run": {
+        "id": 46562382142,
+        "repository_id": 1000013052,
+        "head_repository_id": 1000013052,
+        "head_branch": "dev",
+        "head_sha": "86a390562d225af7c69ced18db57db9a1b73044a"
+      }
+    },
+    {
+      "id": 15446985658,
+      "name": "quprs-sha-walltime-handoff-attempt-1",
+      "digest": "sha256:f00c1c060a9cb6ee57ef03161c598a6e2fcb433b0d39d87bce55c13bc97836ac",
+      "expired": false,
+      "created_at": "2026-12-01T02:39:22Z",
+      "workflow_run": {
+        "id": 46562382142,
+        "repository_id": 1000013052,
+        "head_repository_id": 1000013052,
+        "head_branch": "dev",
+        "head_sha": "86a390562d225af7c69ced18db57db9a1b73044a"
+      }
+    },
+    {
+      "id": 15446770515,
+      "name": "quprs-sha-rawmocs-cpu-rust-attempt-1",
+      "digest": "sha256:4b01c80a015493ae72e0d67d6e511b4e054cfd5d5b78b4f7f3ea356588d253a4",
+      "expired": false,
+      "created_at": "2026-12-01T02:37:46Z",
+      "workflow_run": {
+        "id": 46562382142,
+        "repository_id": 1000013052,
+        "head_repository_id": 1000013052,
+        "head_branch": "dev",
+        "head_sha": "86a390562d225af7c69ced18db57db9a1b73044a"
+      }
+    },
+    {
+      "id": 15445808784,
+      "name": "quprs-sha-rust-core-simulation-attempt-1",
+      "digest": "sha256:ac2672127df77c30d8cd8e5f7ff44332c8611a37a54e072c5d714d2493556258",
+      "expired": false,
+      "created_at": "2026-12-01T02:40:14Z",
+      "workflow_run": {
+        "id": 46562382142,
+        "repository_id": 1000013052,
+        "head_repository_id": 1000013052,
+        "head_branch": "dev",
+        "head_sha": "86a390562d225af7c69ced18db57db9a1b73044a"
+      }
+    }
+  ],
+  "fixtureNote": "Actual GitHub API job and artifact metadata from run 46562382142. Only historical artifact names are normalized to the proposed attempt-scoped convention using their original producer interval; no historical artifacts were changed. This fixture is not measured candidate evidence."
+}

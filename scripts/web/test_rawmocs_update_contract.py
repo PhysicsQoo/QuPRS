@@ -115,6 +115,36 @@ class UpdateContract(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"wheel manifest asset"):
             release.wheel_contract(p,broken,review)
 
+    def test_cached_official_wheel_hit_and_recovery(self):
+        p=copy.deepcopy(self.old)
+        v=p["version"];platform="manylinux_2_28_x86_64"
+        wheel=f"rawmocs-{v}-cp312-cp312-{platform}.whl"
+        wanted=("wheel-distribution.json","wheel-review.json",wheel)
+        import hashlib
+        payload={n:(b"{}" if n.endswith(".json") else b"wheel fixture") for n in wanted}
+        for n in wanted:p["assets"][n]["sha256"]=hashlib.sha256(payload[n]).hexdigest()
+        cache=self.root/"cache";cache.mkdir()
+        for n in wanted:(cache/n).write_bytes(payload[n])
+        with patch.object(release,"metadata") as lookup, patch.object(release.subprocess,"run") as download, patch.object(release,"wheel_contract"):
+            self.assertEqual(release.acquire_cached_wheel(p,cache,platform),cache/wheel)
+            lookup.assert_not_called();download.assert_not_called()
+        (cache/wheel).write_bytes(b"corrupt")
+        def recover(args,**kwargs):
+            self.assertEqual(args[-2:],["--pattern",wheel])
+            dest=Path(args[args.index("--dir")+1])
+            (dest/wheel).write_bytes(payload[wheel])
+        with patch.object(release,"metadata",return_value=p), patch.object(release.subprocess,"run",side_effect=recover), patch.object(release,"wheel_contract"):
+            self.assertEqual(release.acquire_cached_wheel(p,cache,platform),cache/wheel)
+        self.assertEqual((cache/wheel).read_bytes(),payload[wheel])
+        self.assertEqual(len(list(self.root.glob("rawmocs-wheel-quarantine-*/"+wheel))),1)
+        (cache/wheel).unlink()
+        def wrong(args,**kwargs):
+            dest=Path(args[args.index("--dir")+1]);(dest/wheel).write_bytes(b"wrong")
+        with patch.object(release,"metadata",return_value=p), patch.object(release.subprocess,"run",side_effect=wrong), patch.object(release,"wheel_contract"):
+            with self.assertRaisesRegex(ValueError,"wheel download digest mismatch"):
+                release.acquire_cached_wheel(p,cache,platform)
+        self.assertFalse((cache/wheel).exists())
+
     def test_bad_release_assets_fail_before_mutation(self):
         before=self.snapshot()
         with patch.object(release,"metadata",return_value=self.future()),              patch.object(release,"verify_downloads",side_effect=ValueError("bad digest")):

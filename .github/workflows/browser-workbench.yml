@@ -101,7 +101,7 @@ jobs:
           LEGACY_RELEASE_SOURCE: ${{ inputs.release_tag != '' && inputs.source_sha != '' }}
         run: |
           if grep -Fq -- '--apt-packages' scripts/install_linux_deps.sh; then
-            sudo sh scripts/install_linux_deps.sh --apt-packages libgmp-dev libmpfr-dev zlib1g-dev
+            sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT sh scripts/install_linux_deps.sh --apt-packages libgmp-dev libmpfr-dev zlib1g-dev
           else
             # Historical signed source does not contain the new helper.
             # Current dev and PR builds cannot bypass the shared policy.
@@ -168,7 +168,7 @@ jobs:
         run: |
           set -euo pipefail
           if grep -Fq -- '--apt-packages' scripts/install_linux_deps.sh; then
-            sudo sh scripts/install_linux_deps.sh --apt-packages libgmp-dev libmpfr-dev zlib1g-dev
+            sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT sh scripts/install_linux_deps.sh --apt-packages libgmp-dev libmpfr-dev zlib1g-dev
           else
             # Historical signed source does not contain the new helper.
             # Current dev and PR builds cannot bypass the shared policy.

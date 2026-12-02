@@ -1,5 +1,6 @@
 """Solver-inclusive Simulation identity and post-measurement receipts."""
 import os
+from benchmarks.codspeed.outcome import classify
 SUITE_ID="quprs-solver-inclusive-simulation-44-v1"
 SUFFIX="_solver_inclusive_v1"
 def enabled():
@@ -10,6 +11,16 @@ def canonical_uri(uri):
         raise ValueError(f"Missing solver-inclusive benchmark identity: {uri}")
     return head[:-len(SUFFIX)]+sep+tail
 def record_verification(record_property,result,solver=None):
-    record_property("quprs_solver_invoked",bool(result.wmc_solver_invoked))
+    verdict = str(result.equivalent)
+    classification = classify(verdict) if enabled() else None
+    invoked = result.wmc_solver_invoked
+    # Preserve the historical decisive receipt convention; for incomplete
+    # attempts do not turn absent invocation evidence into an asserted False.
+    if classification in (None, "DECISIVE"):
+        invoked = bool(invoked)
+    record_property("quprs_solver_invoked",invoked)
     record_property("quprs_requested_solver",solver or "none")
-    record_property("quprs_verdict",str(result.equivalent))
+    record_property("quprs_verdict",verdict)
+    if enabled():
+        record_property("quprs_completion",classification)
+        record_property("quprs_completed_verification_sample",classification == "DECISIVE")

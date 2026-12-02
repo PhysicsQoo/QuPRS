@@ -43,3 +43,13 @@ def test_ganak_format_error_is_failure():
     with pytest.raises(pytest.fail.Exception):
         assert_benchmark_result(_result("WMC output format error"), benchmark=record,
                                 file_name="example.qasm", tool_name="ganak")
+@pytest.mark.parametrize("status,classification", [
+    ("Timeout", "RESOURCE_LIMITED"), ("MemoryOut", "RESOURCE_LIMITED"),
+    ("unknown", "INCONCLUSIVE"),
+])
+def test_performance_keeps_explicit_incomplete_receipt(status,classification):
+    record = SimpleNamespace(extra_info={})
+    assert_benchmark_result(_result(status), benchmark=record, file_name="example.qasm",
+                            allow_inconclusive=True)
+    assert record.extra_info["verification_status"] == classification
+    assert record.extra_info["completed_verification_sample"] is False

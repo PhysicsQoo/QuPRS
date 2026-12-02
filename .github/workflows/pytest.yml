@@ -23,6 +23,7 @@ on:
       - 'rust/**'
       - 'pyproject.toml'
       - 'scripts/check_coverage_xml.py'
+      - 'scripts/check_pytest_plugins.py'
       - '.github/workflows/pytest.yml'
       - '.github/scripts/ci-pytest-push-impact.cjs'
       - '.github/scripts/test-pytest-push-impact.cjs'
@@ -143,7 +144,7 @@ jobs:
       # ==========================================
       - name: Install system dependencies (Linux)
         if: runner.os == 'Linux'
-        run: sudo sh scripts/install_linux_deps.sh --apt-packages cmake libgmp-dev libmpfr-dev zlib1g-dev
+        run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT sh scripts/install_linux_deps.sh --apt-packages cmake libgmp-dev libmpfr-dev zlib1g-dev
       
       - name: Install system dependencies (macOS)
         if: runner.os == 'macOS'
@@ -255,16 +256,14 @@ jobs:
           -o faulthandler_timeout=180 \
           --durations=20 \
           --junitxml=pytest-results.xml \
-          --html=pytest-results.html --self-contained-html \
-          --cov=src/QuPRS --cov-report=xml --cov-report=html
+          --cov=src/QuPRS --cov-report=xml
       - name: Run tests (Windows)
         if: matrix.os == 'windows-latest'
         shell: msys2 {0}
         run: >
           pytest -n auto -v -ra 
           --junitxml=pytest-results.xml 
-          --html=pytest-results.html --self-contained-html 
-          --cov=src/QuPRS --cov-report=xml --cov-report=html
+          --cov=src/QuPRS --cov-report=xml
 
       - name: Audit representative benchmark outcomes
         if: ${{ always() && !cancelled() }}
@@ -284,13 +283,6 @@ jobs:
       # ==========================================
       # Artifact Uploads
       # ==========================================
-      - name: Upload pytest HTML results
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: pytest-results-html-${{ matrix.os }}-${{ matrix.python-version }}
-          path: pytest-results.html
-
       - name: Upload pytest XML results
         if: always()
         uses: actions/upload-artifact@v4

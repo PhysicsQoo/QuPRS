@@ -1,0 +1,58 @@
+name: Run pinned CodSpeed measurement
+description: Invoke the unchanged official CLI using preflighted tools
+inputs:
+  mode:
+    required: true
+    description: CodSpeed mode
+  run:
+    required: false
+    default: ''
+    description: Benchmark command, passed exactly as upstream action
+  config:
+    required: false
+    default: ''
+    description: CodSpeed configuration
+  cycle-estimation:
+    required: false
+    default: ''
+    description: Explicit cycle-estimation setting
+  exclude-allocations:
+    required: false
+    default: ''
+    description: Explicit allocation setting
+  simulation-track-subprocess:
+    required: false
+    default: ''
+    description: Include external subprocesses
+  gh-matrix:
+    required: true
+    description: Original GitHub matrix JSON
+  gh-strategy:
+    required: true
+    description: Original GitHub strategy JSON
+outputs:
+  run-id:
+    description: Official CLI upload run identifier
+    value: ${{ steps.measure.outputs.run-id }}
+runs:
+  using: composite
+  steps:
+    - id: measure
+      name: Run official CodSpeed CLI
+      shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+        COMMAND: ${{ inputs.run }}
+        CONFIG: ${{ inputs.config }}
+        CYCLE: ${{ inputs.cycle-estimation }}
+        EXCLUDE: ${{ inputs.exclude-allocations }}
+        TRACK: ${{ inputs.simulation-track-subprocess }}
+        GH_MATRIX: ${{ inputs.gh-matrix }}
+        GH_STRATEGY: ${{ inputs.gh-strategy }}
+      run: |
+        set -euo pipefail
+        python3 scripts/bootstrap_codspeed.py run --mode "$MODE" \
+          --bin-dir "$RUNNER_TEMP/quprs-codspeed-bin" \
+          --instruments "$HOME/.cache/codspeed-action" \
+          --command "$COMMAND" --config "$CONFIG" --cycle "$CYCLE" \
+          --exclude "$EXCLUDE" --track "$TRACK"

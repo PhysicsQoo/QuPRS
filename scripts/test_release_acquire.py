@@ -178,5 +178,77 @@ class AcquisitionTests(unittest.TestCase):
         self.run_collect(api, True)
 
 
+class DeferredWheelMatrixTests(unittest.TestCase):
+    def fixture(self):
+        prefix = "Installed artifacts / Platform wheels (macos-15-intel) / "
+        builder = prefix + "Build wheels on macos-15-intel"
+        names = [prefix + f"Wheel smoke (macos-15-intel, py3.{py})" for py in (11, 12, 13, 14)]
+        placeholder = prefix + "Wheel smoke (${{ inputs.os }}, py${{ matrix.python-version }})"
+        p = dict(repository="PhysicsQoo/QuPRS", workflow_path=".github/workflows/release-ready-main.yml",
+                 run_id=11, run_attempt=2, head_sha="a"*40, required_jobs=[builder] + names)
+        def job(i, name, attempt, conclusion, start, end):
+            return dict(id=i, name=name, run_id=11, run_attempt=attempt, head_sha="a"*40,
+                        status="completed", conclusion=conclusion, steps=[],
+                        started_at=f"2026-01-01T00:{start}:00Z", completed_at=f"2026-01-01T00:{end}:00Z")
+        first = [job(1, builder, 1, "failure", "00", "01"),
+                 job(2, placeholder, 1, "skipped", "02", "02")]
+        second = [job(3, builder, 2, "success", "03", "04")] + [
+            job(i+4, name, 2, "success", "05", "06") for i, name in enumerate(names)]
+        return p, first, second, names
+
+    def test_actual_shape_recovers_without_synthetic_producers(self):
+        p, first, second, names = self.fixture()
+        result = select_jobs(p, [first, second])
+        self.assertEqual([result[n]["id"] for n in names], [4, 5, 6, 7])
+        self.assertTrue(all(result[n]["run_attempt"] == 2 for n in names))
+
+    def test_recovery_stays_fail_closed(self):
+        for kind in ("missing_latest", "duplicate_latest", "missing_placeholder",
+                     "foreign_placeholder", "duplicate_placeholder", "not_skipped",
+                     "placeholder_steps", "wrong_head", "wrong_attempt", "wrong_run",
+                     "missing_builder", "successful_old_builder", "partial_expansion",
+                     "overlap", "missing_policy_slot", "unrelated_workflow",
+                     "unrelated_repository", "failed_recovered_builder", "early_placeholder",
+                     "early_recovered_smoke", "reused_placeholder_id", "coexisting_placeholder"):
+            with self.subTest(kind=kind):
+                p, first, second, names = self.fixture()
+                if kind == "missing_latest": second.pop()
+                if kind == "duplicate_latest": second.append(dict(second[-1], id=99))
+                if kind == "missing_placeholder": first.pop()
+                if kind == "foreign_placeholder": first[1]["name"] = "other / " + first[1]["name"]
+                if kind == "duplicate_placeholder": first.append(dict(first[1], id=99))
+                if kind == "not_skipped": first[1]["conclusion"] = "success"
+                if kind == "placeholder_steps": first[1]["steps"] = [{"name": "executed"}]
+                if kind == "wrong_head": first[1]["head_sha"] = "b"*40
+                if kind == "wrong_attempt": first[1]["run_attempt"] = 2
+                if kind == "wrong_run": first[1]["run_id"] = 12
+                if kind == "missing_builder": first.pop(0)
+                if kind == "successful_old_builder": first[0]["conclusion"] = "success"
+                if kind == "partial_expansion": first.append(dict(second[1], id=99, run_attempt=1))
+                if kind == "overlap": second[1]["started_at"] = first[1]["completed_at"]
+                if kind == "missing_policy_slot": p["required_jobs"].remove(names[-1])
+                if kind == "unrelated_workflow": p["workflow_path"] = ".github/workflows/other.yml"
+                if kind == "unrelated_repository": p["repository"] = "other/repo"
+                if kind == "failed_recovered_builder": second[0]["conclusion"] = "failure"
+                if kind == "early_placeholder":
+                    first[1]["started_at"] = first[1]["completed_at"] = first[0]["started_at"]
+                if kind == "early_recovered_smoke": second[1]["started_at"] = second[0]["started_at"]
+                if kind == "reused_placeholder_id": second[1]["id"] = first[1]["id"]
+                if kind == "coexisting_placeholder": second.append(dict(first[1], id=99, run_attempt=2))
+                with self.assertRaises(ValueError):
+                    select_jobs(p, [first, second])
+
+    def test_cannot_lose_a_previously_concrete_job(self):
+        p, first, second, names = self.fixture()
+        prior = dict(second[1], id=98, run_attempt=1,
+                     started_at="2026-01-01T00:00:00Z", completed_at="2026-01-01T00:01:00Z")
+        p["run_attempt"] = 3
+        third = [dict(j, id=j["id"]+100, run_attempt=3,
+                      started_at="2026-01-01T00:07:00Z", completed_at="2026-01-01T00:08:00Z")
+                 for j in second]
+        with self.assertRaises(ValueError):
+            select_jobs(p, [[first[0], prior], first, third])
+
+
 if __name__ == "__main__":
     unittest.main()

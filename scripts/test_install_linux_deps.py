@@ -9,7 +9,7 @@ SCRIPT = Path(__file__).resolve().with_name("install_linux_deps.sh")
 
 
 class AptPolicyTests(unittest.TestCase):
-    def run_policy(self, mode, *packages, option="--apt-packages"):
+    def run_policy(self, mode, *packages, option="--apt-packages", hosted=False, arch="arm64", variant=""):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             log = root / "log"
@@ -27,14 +27,29 @@ case "$*" in
   *) printf 'libmpfr-dev\\t1.0\\n' ;;
 esac
 """)
+            stub("dpkg", 'test "$1" = --print-architecture\nprintf "%s\\n" "$ARCH"\n')
             stub("timeout", 'shift 3\nexec "$@"\n')
             stub("sleep", "exit 0\n")
             stub("apt-get", """
 printf '%s\\n' "$*" >> "$LOG"
+official=false
+for arg in "$@"; do
+  case "$arg" in
+    Dir::Etc::sourcelist=*)
+      official=true
+      cat "${arg#*=}" >> "$LOG"
+      if [ "$VARIANT" = amd64v3 ]; then
+        if grep -Fq 'arch=' "${arg#*=}"; then
+          echo "APT_VARIANT_TARGET_LOST" >&2; exit 100
+        fi
+      fi ;;
+  esac
+done
 case "$*" in
-  *' update '*) if [ "$MODE" = index-fail ]; then exit 100; fi ;;
+  *' update '*)
+    if [ "$MODE" = index-fail ] || { [ "$MODE" = fallback-index ] && [ "$official" = false ]; } || [ "$MODE" = fallback-fail ]; then exit 100; fi ;;
   *--download-only*)
-    if [ "$MODE" = persistent ]; then exit 100; fi
+    if [ "$MODE" = persistent ] || { [ "$MODE" = fallback-download ] && [ "$official" = false ]; }; then exit 100; fi
     if [ "$MODE" = transient ] && [ ! -f "$STATE.retry" ]; then touch "$STATE.retry"; exit 100; fi ;;
   *--no-download*)
     if [ "$MODE" = dpkg-fail ]; then exit 42; fi
@@ -44,7 +59,8 @@ esac
 """)
             env = dict(os.environ, PATH=str(root)+os.pathsep+os.environ["PATH"],
                        MODE=mode, LOG=str(log), STATE=str(root/"installed"),
-                       GITHUB_ACTIONS="false", RUNNER_ENVIRONMENT="test")
+                       ARCH=arch, VARIANT=variant, GITHUB_ACTIONS="true" if hosted else "false",
+                       RUNNER_ENVIRONMENT="github-hosted" if hosted else "test")
             result = subprocess.run(["sh", str(SCRIPT), option, *packages],
                                     env=env, text=True, capture_output=True, timeout=10)
             return result, log.read_text().splitlines()
@@ -59,6 +75,53 @@ esac
             self.assertIn(marker, source)
         self.assertNotIn("allow-unauthenticated", source)
         self.assertNotIn("trusted=yes", source)
+
+    @unittest.skipUnless(Path("/usr/share/keyrings/ubuntu-archive-keyring.gpg").is_file()
+                         and 'ID=ubuntu' in Path("/etc/os-release").read_text(),
+                         "signed Ubuntu archive metadata required")
+    def test_hosted_official_fallback_executes_with_separate_signed_indexes(self):
+        for mode in ("fallback-index", "fallback-download"):
+            for arch, archive in (("arm64", "https://ports.ubuntu.com/ubuntu-ports"),
+                                  ("amd64", "https://archive.ubuntu.com/ubuntu")):
+                with self.subTest(mode=mode, arch=arch):
+                    r, log = self.run_policy(mode, "libmpfr-dev", hosted=True, arch=arch,
+                                             option="--apt-packages-no-recommends")
+                    self.assertEqual(r.returncode, 0, r.stderr)
+                    self.assertIn("APT_OFFICIAL_MIRROR_FALLBACK", r.stdout)
+                    self.assertTrue(any(archive in line and "signed-by=" in line for line in log))
+                    self.assertTrue(all("arch=" not in line for line in log if line.startswith("deb ")))
+                    self.assertTrue(all("APT::Get::Allow-Downgrades=false" in line
+                                        for line in log if " install " in line))
+                    self.assertEqual(sum("--no-download" in line for line in log), 1)
+                    self.assertTrue(all("APT::Install-Recommends=false" in line
+                                        for line in log if " install " in line))
+                    self.assertTrue(any("Dir::State::lists=" in line and " update " in line
+                                        for line in log))
+
+    @unittest.skipUnless(Path("/usr/share/keyrings/ubuntu-archive-keyring.gpg").is_file()
+                         and 'ID=ubuntu' in Path("/etc/os-release").read_text(),
+                         "signed Ubuntu archive metadata required")
+    def test_official_failure_does_not_install(self):
+        r, log = self.run_policy("fallback-fail", "libmpfr-dev", hosted=True)
+        self.assertEqual(r.returncode, 100)
+        self.assertIn("APT_OFFICIAL_INDEX_FAILED: INFRASTRUCTURE_FAILURE", r.stderr)
+        self.assertFalse(any("--no-download" in line for line in log))
+
+    @unittest.skipUnless(Path("/usr/share/keyrings/ubuntu-archive-keyring.gpg").is_file()
+                         and 'ID=ubuntu' in Path("/etc/os-release").read_text(),
+                         "signed Ubuntu archive metadata required")
+    def test_official_fallback_preserves_configured_amd64v3_variant(self):
+        # dpkg still reports amd64 on an amd64v3 runner. Explicit arch=amd64
+        # loses the enabled index target, so the fake APT rejects that route.
+        r, log = self.run_policy("fallback-download", "libmpfr-dev", hosted=True,
+                                 arch="amd64", variant="amd64v3")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("APT_OFFICIAL_MIRROR_FALLBACK", r.stdout)
+        sources = [line for line in log if line.startswith("deb ")]
+        self.assertTrue(sources)
+        self.assertTrue(all("arch=" not in line and "signed-by=" in line for line in sources))
+        self.assertTrue(all("APT::Get::Allow-Downgrades=false" in line
+                            for line in log if " install " in line))
 
     def test_installed_skips_network(self):
         r, log = self.run_policy("installed", "libmpfr-dev")

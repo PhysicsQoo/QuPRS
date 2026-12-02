@@ -1,4 +1,4 @@
-# Temporary CI routing validation; never merge this workflow.
+# Temporary review-only release assembly entrypoint; do not merge.
 name: Opt-in Native Solver Lifecycle and Fixed-host Evidence
 on:
   push:
@@ -7,39 +7,97 @@ on:
 permissions:
   contents: read
   actions: read
-  pull-requests: read
+concurrency:
+  group: quprs-v0182-native-relink
+  cancel-in-progress: false
 jobs:
-  source-owner:
-    name: Source matrix ownership and audit lifecycle (no native builds)
+  exact-native-relink:
+    name: Scoped v0.18.2 native MPFR relink (Linux x64)
+    if: github.repository == 'PhysicsQoo/QuPRS' && github.ref == 'refs/heads/experiment/v0182-release-assembly'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify exact scoped candidate and local contract fixtures
-        shell: bash
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.100.1'
+      - name: Verify frozen engineering identity and historical test recipe
         run: |
           set -euo pipefail
-          test "$(git rev-parse 9daa6b460e041583ca3222c970d08b5656c9f6f2^{tree})" = '74934c0f62eb9efe35f564078f1e036cff00c5f1'
-          test "$(git show -s --format=%P 9daa6b460e041583ca3222c970d08b5656c9f6f2)" = '0bab59b62440147374ce4b298363697beda47a19'
-          git worktree add --detach "$RUNNER_TEMP/source-owner" '9daa6b460e041583ca3222c970d08b5656c9f6f2'
-          cd "$RUNNER_TEMP/source-owner"
-          test "$(git diff --name-only 0bab59b62440147374ce4b298363697beda47a19 HEAD)" = "$(printf '%s\n' .github/scripts/ci-pytest-push-impact.cjs .github/scripts/test-pytest-push-impact.cjs .github/workflows/pytest.yml)"
-          node .github/scripts/test-pytest-push-impact.cjs
-          node scripts/test_release_ready_policy.js
-          python3 -m unittest discover -s test -p test_coverage_xml_validation.py
-      - name: Read actual completed Release-Ready owner without rerunning it
-        uses: actions/github-script@v7
+          test "$(git rev-parse 56ab39304403829b20e26dfa0ef045be57938f25^{tree})" = '4230cd3c81fd970819958564a8abdc8b3f312842'
+          git merge-base --is-ancestor 56ab39304403829b20e26dfa0ef045be57938f25 HEAD
+          test "$(git diff --name-only 56ab39304403829b20e26dfa0ef045be57938f25 HEAD)" = "$(printf '%s\n' .github/workflows/fixed-host-solver-validation.yml scripts/verify_native_relink.py)"
+          test "$(git hash-object scripts/verify_native_relink.py)" = '6f9c306b4b70127b784f4c62015bbfd91ac787f5'
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Retrieve exact reviewed source and original Linux wheel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/relink-input"
+          cd "$RUNNER_TEMP/relink-input"
+          gh api /repos/PhysicsQoo/QuPRS/actions/runs/46845999924 > run.json
+          gh api /repos/PhysicsQoo/QuPRS/actions/runs/46845999924/artifacts?per_page=100 > artifacts.json
+          python3 - <<'PY'
+          import json
+          r=json.load(open("run.json"))
+          assert r["repository"]["full_name"]==r["head_repository"]["full_name"]=="PhysicsQoo/QuPRS" and r["event"]=="pull_request" and r["workflow_id"]==389243652
+          assert r["head_sha"]=="56ab39304403829b20e26dfa0ef045be57938f25" and r["run_attempt"]==1 and r["status"]=="completed" and r["conclusion"]=="success"
+          expected={15587012845:("quprs-native-rust-source-candidate-attempt-1","b4f43ab2e8b97a8d4f839b2aa30bac72e4d49d8fe8e4823a147463be902f69c4"),15586683112:("all-builds-dist-wheels-ubuntu-latest-attempt-1","1df9857dc52ad12c32ccd5f650b8453f271f9732256290b16ed4ce151928efc4"),15588085651:("quprs-wheel-linkage-ubuntu-latest-attempt-1","b4a8208e33110d33a18f311061f2366019987d803420cfb20e48694985af0693")}
+          rows={a["id"]:a for a in json.load(open("artifacts.json"))["artifacts"]}
+          for i,(n,h) in expected.items():
+              a=rows[i];assert a["name"]==n and a["digest"]=="sha256:"+h and not a["expired"] and a["workflow_run"]["id"]==r["id"] and a["workflow_run"]["head_sha"]==r["head_sha"]
+          PY
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15587012845/zip > source.zip
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15586683112/zip > wheel.zip
+          gh api /repos/PhysicsQoo/QuPRS/actions/artifacts/15588085651/zip > linkage.zip
+          printf '%s\n' \
+            'b4f43ab2e8b97a8d4f839b2aa30bac72e4d49d8fe8e4823a147463be902f69c4  source.zip' \
+            '1df9857dc52ad12c32ccd5f650b8453f271f9732256290b16ed4ce151928efc4  wheel.zip' \
+            'b4a8208e33110d33a18f311061f2366019987d803420cfb20e48694985af0693  linkage.zip' | sha256sum -c -
+          python3 - <<'PY'
+          import zipfile,json,hashlib
+          from pathlib import Path
+          expected={"source":{"quprs-native-rust-source-candidate.tar.gz","source-candidate.json","toolchain-environment.json","toolchain-receipt.json"},"wheel":{"quprs-0.18.2-cp311-abi3-manylinux_2_28_x86_64.whl","build-receipt.json"},"linkage":{"native-linkage.json","registry-notice-receipt.json","toolchain-environment.json","toolchain-receipt.json"}}
+          for key,names in expected.items():
+              with zipfile.ZipFile(key+".zip") as z:
+                  assert len(z.namelist())==len(names) and set(z.namelist())==names and z.testzip() is None
+                  d=Path(key);d.mkdir()
+                  for n in names:(d/n).write_bytes(z.read(n))
+          r=json.load(open("source/source-candidate.json"));b=json.load(open("wheel/build-receipt.json"));l=json.load(open("linkage/registry-notice-receipt.json"))
+          assert r["revision"]=="56ab39304403829b20e26dfa0ef045be57938f25" and b["checkout"]["revision"]==r["revision"]
+          assert r["tree"]==b["checkout"]["tree"]==l["tree"]=="4230cd3c81fd970819958564a8abdc8b3f312842"
+          assert r["archive"]["sha256"]==l["source_archive_sha256"]=="92a07764a671bfcbac74ebc396faf1b6a34c6c9721a6a405dc09a1ffc386936d"
+          assert b["package"]["sha256"]==l["sha256"]=="19f21a44b6187b3e4154f4461c80d32804712b3f933fb28c83550dd64d2b74f3"
+          PY
+      - name: Install scoped relink dependencies
+        run: |
+          set -euo pipefail
+          sudo sh scripts/install_linux_deps.sh --apt-packages-no-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev
+          python -m pip install 'maturin==1.16.0' numpy sympy symengine 'qiskit>=1.0.0,<3.0' 'qiskit-qasm3-import>=0.5.1' psutil
+      - name: Verify modified-library witness; preserve evidence only
+        run: |
+          set -euo pipefail
+          mkdir -p relink-evidence
+          rustc -vV > relink-evidence/rustc.txt
+          cargo --version > relink-evidence/cargo.txt
+          python --version > relink-evidence/python.txt
+          maturin --version > relink-evidence/maturin.txt
+          input="$RUNNER_TEMP/relink-input"
+          python scripts/verify_native_relink.py --source "$input/source/quprs-native-rust-source-candidate.tar.gz" --receipt "$input/source/source-candidate.json" --wheel "$input/wheel/quprs-0.18.2-cp311-abi3-manylinux_2_28_x86_64.whl" --linkage "$input/linkage/registry-notice-receipt.json" --tree '4230cd3c81fd970819958564a8abdc8b3f312842' --out relink-evidence 2>&1 | tee relink-evidence/build.log
+          printf '%s\n' "$GITHUB_SHA" > relink-evidence/assembly-revision.txt
+          (cd relink-evidence && sha256sum *.json *.log *.txt > SHA256SUMS)
+      - name: Retain exact native relink witness
+        uses: actions/upload-artifact@v4
+        if: always()
         with:
-          script: |
-            const path=require('node:path');
-            const decide=require(path.join(process.env.RUNNER_TEMP,'source-owner','.github/scripts/ci-pytest-push-impact.cjs'));
-            const ref='refs/heads/dev',sha='0bab59b62440147374ce4b298363697beda47a19';
-            const synthetic={eventName:'push',ref,sha,repo:context.repo,payload:{
-              ref,before:'ec442a4fef126179b8e410d727c109f6a65ea792',after:sha,created:false,deleted:false,forced:false,
-              repository:{id:1000013052,full_name:'PhysicsQoo/QuPRS'}}};
-            const verdict=await decide({github,context:synthetic});
-            core.info(JSON.stringify(verdict));
-            if(verdict.run!==false || verdict.ownerRun!==46825093528 || !verdict.reason.startsWith('COVERED_BY_EXACT_RELEASE_MATRIX')) core.setFailed('Actual exact release owner not proven; preserve full matrix');
+          name: quprs-v0182-native-relink-witness
+          path: relink-evidence/
+          if-no-files-found: error
+          retention-days: 90

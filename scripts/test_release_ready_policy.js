@@ -651,7 +651,7 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.ok(deps.includes(marker), 'missing shared APT policy '+marker);
   }
   const browser=fs.readFileSync('.github/workflows/browser-workbench.yml','utf8');
-  assert.equal((browser.match(/sudo sh scripts\/install_linux_deps\.sh --apt-packages libgmp-dev libmpfr-dev zlib1g-dev/g)||[]).length,2);
+  assert.equal((browser.match(/sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT sh scripts\/install_linux_deps\.sh --apt-packages libgmp-dev libmpfr-dev zlib1g-dev/g)||[]).length,2);
   // The two APT fallbacks and three capture fallbacks are separate historical routes.
   for (const [step, fallback] of [
     ["Build pinned original MPFR GPMC", 2],
@@ -665,8 +665,10 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
   }
   for(const name of ['codspeed','dev-fast','pytest']) {
     const workflow=fs.readFileSync('.github/workflows/'+name+'.yml','utf8');
-    assert.match(workflow,/sudo sh scripts\/install_linux_deps\.sh --apt-packages cmake libgmp-dev libmpfr-dev zlib1g-dev/);
+    assert.match(workflow,/sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT sh scripts\/install_linux_deps\.sh --apt-packages cmake libgmp-dev libmpfr-dev zlib1g-dev/);
   }
+  const wheel=fs.readFileSync('.github/workflows/platform-wheel-ci.yml','utf8');
+  assert.match(wheel,/sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT sh scripts\/install_linux_deps\.sh --apt-packages libgmp10 libmpfr6 zlib1g/);
   const fast=fs.readFileSync('.github/workflows/dev-fast.yml','utf8');
   assert.ok(fast.includes('python3 scripts/test_install_linux_deps.py'));
 }

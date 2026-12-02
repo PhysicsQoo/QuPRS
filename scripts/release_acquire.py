@@ -91,22 +91,78 @@ def timestamp(value):
     return datetime.fromisoformat(value[:-1] + "+00:00")
 
 
+def job_interval(policy, job, number):
+    require(positive(job["id"]) and job["run_id"] == policy["run_id"]
+            and job["run_attempt"] == number and job["head_sha"] == policy["head_sha"]
+            and job["status"] == "completed", "job identity: " + job["name"])
+    start, end = timestamp(job["started_at"]), timestamp(job["completed_at"])
+    require(start <= end, "invalid execution interval: " + job["name"])
+    return start, end
+
+
+def deferred_wheel_smoke(policy, name, rows, number):
+    """Allow only the reviewed Release-Ready wheel matrix's unexpanded skip."""
+    if (policy["repository"], policy["workflow_path"]) != (
+            "PhysicsQoo/QuPRS", ".github/workflows/release-ready-main.yml"):
+        return None
+    match = re.fullmatch(
+        r"Installed artifacts / Platform wheels \((ubuntu-latest|ubuntu-24\.04-arm|macos-15-intel|macos-15)\) / Wheel smoke \(\1, py3\.(11|12|13|14)\)", name)
+    if not match:
+        return None
+    os = match[1]
+    prefix = f"Installed artifacts / Platform wheels ({os}) / "
+    builder = prefix + "Build wheels on " + os
+    siblings = {prefix + f"Wheel smoke ({os}, py3.{py})" for py in (11, 12, 13, 14)}
+    require(siblings | {builder} <= set(policy["required_jobs"]), "deferred matrix policy incomplete")
+    require(not any(j["name"] in siblings for j in rows), "partially expanded wheel matrix")
+    placeholders = [j for j in rows if j["name"] == prefix +
+                    "Wheel smoke (${{ inputs.os }}, py${{ matrix.python-version }})"]
+    builders = [j for j in rows if j["name"] == builder]
+    require(len(placeholders) == len(builders) == 1, "missing or ambiguous deferred matrix witness")
+    placeholder, prerequisite = placeholders[0], builders[0]
+    start, end = job_interval(policy, placeholder, number)
+    _, builder_end = job_interval(policy, prerequisite, number)
+    require(placeholder["conclusion"] == "skipped" and placeholder["steps"] == []
+            and prerequisite["conclusion"] == "failure" and builder_end <= start
+            and placeholder["id"] != prerequisite["id"], "invalid deferred matrix witness")
+    return end, placeholder["id"], builder
+
+
 def select_jobs(policy, attempts):
     """Same execution-interval rule as codspeed-attempt-evidence.cjs."""
     require(len(attempts) == policy["run_attempt"], "incomplete attempt inventory")
     selected = {}
     for name in policy["required_jobs"]:
         prior = None
+        deferred_end = None
+        deferred_builder = None
         seen = set()
         for number, rows in enumerate(attempts, 1):
             matches = [j for j in rows if j["name"] == name]
+            if not matches and prior is None and number < policy["run_attempt"]:
+                deferred = deferred_wheel_smoke(policy, name, rows, number)
+                if deferred is not None:
+                    skipped_end, placeholder_id, deferred_builder = deferred
+                    require(deferred_end is None or skipped_end >= deferred_end,
+                            "deferred matrix interval drift: " + name)
+                    deferred_end = skipped_end
+                    seen.add(placeholder_id)
+                    continue
             require(len(matches) == 1, "missing or ambiguous job: " + name)
             j = matches[0]
-            require(positive(j["id"]) and j["run_id"] == policy["run_id"]
-                    and j["run_attempt"] == number and j["head_sha"] == policy["head_sha"]
-                    and j["status"] == "completed", "job identity: " + name)
-            start, end = timestamp(j["started_at"]), timestamp(j["completed_at"])
-            require(start <= end, "invalid execution interval: " + name)
+            start, end = job_interval(policy, j, number)
+            if prior is None and deferred_end is not None:
+                require(start > deferred_end and j["id"] not in seen,
+                        "deferred matrix execution overlap or reused placeholder ID: " + name)
+                prefix = name.split(" / Wheel smoke (", 1)[0] + " / "
+                require(not any(row["name"] == prefix +
+                                "Wheel smoke (${{ inputs.os }}, py${{ matrix.python-version }})" for row in rows),
+                        "expanded and unexpanded matrix coexist")
+                builders = [row for row in rows if row["name"] == deferred_builder]
+                require(len(builders) == 1, "missing or ambiguous recovered matrix prerequisite")
+                _, builder_end = job_interval(policy, builders[0], number)
+                require(builders[0]["conclusion"] == "success" and builder_end <= start,
+                        "recovered matrix prerequisite not successful: " + name)
             if prior:
                 old_start, old_end = timestamp(prior["started_at"]), timestamp(prior["completed_at"])
                 if (start, end) == (old_start, old_end):

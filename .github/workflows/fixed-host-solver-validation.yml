@@ -1,4 +1,4 @@
-# Isolated release-only witness; never merge into production.
+# Temporary release-only assembly; never merge into production.
 name: Opt-in Native Solver Lifecycle and Fixed-host Evidence
 on:
   push:
@@ -8,19 +8,14 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: quprs-v0182-native-relink
+  group: quprs-v0182-source-assembly
   cancel-in-progress: false
 jobs:
-  exact-native-relink:
-    name: Exact v0.18.2 crate and modified-library relink
+  source-assembly:
+    name: Assemble reviewed corresponding sources and wheel notices (no builds)
     if: github.repository == 'PhysicsQoo/QuPRS' && github.ref == 'refs/heads/experiment/v0182-release-assembly'
     runs-on: ubuntu-latest
-    timeout-minutes: 35
-    env:
-      ENGINEERING: 'c1ade7c0862bb5f6ab041083e0dfd970362701b1'
-      ENGINEERING_TREE: 'ad8aa5c7ad7f309782b94486edb78aa51f58a193'
-      PR_MERGE: '7731cd7a3aaa51415b08fd4e2beedeabecd4a647'
-      QUPRS_SOLVER_PROVISION: external
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,108 +24,33 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: '1.100.0'
-      - name: Verify frozen engineering identity and historical witness recipe
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Verify exact engineering tree and isolated scope
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          git merge-base --is-ancestor "$ENGINEERING" HEAD
-          test "$(git rev-parse "$ENGINEERING^{tree}")" = "$ENGINEERING_TREE"
-          # The synthetic PR merge commit is not a branch ancestor. Read its immutable object from GitHub.
-          gh api "/repos/PhysicsQoo/QuPRS/git/commits/$PR_MERGE" | python -c 'import json,os,sys; c=json.load(sys.stdin); assert c["sha"]==os.environ["PR_MERGE"] and c["tree"]["sha"]==os.environ["ENGINEERING_TREE"] and [p["sha"] for p in c["parents"]]==["1163c4cf6269977f563b1a71725a307cfc911601",os.environ["ENGINEERING"]]'
-          test "$(git diff --name-only "$ENGINEERING" HEAD)" = "$(printf '%s\n' .github/workflows/fixed-host-solver-validation.yml scripts/verify_native_relink.py)"
-          test "$(git hash-object scripts/verify_native_relink.py)" = '6f9c306b4b70127b784f4c62015bbfd91ac787f5'
-          git worktree add --detach "$RUNNER_TEMP/engineering" "$ENGINEERING"
-      - name: Retrieve exact source and original Linux wheel
+          test "$(git rev-parse c1ade7c0862bb5f6ab041083e0dfd970362701b1^{tree})" = 'ad8aa5c7ad7f309782b94486edb78aa51f58a193'
+          git merge-base --is-ancestor c1ade7c0862bb5f6ab041083e0dfd970362701b1 HEAD
+          test "$(git diff --name-only c1ade7c0862bb5f6ab041083e0dfd970362701b1 HEAD)" = "$(printf '%s\n' .github/workflows/fixed-host-solver-validation.yml scripts/stage_v0182_source_assembly.py scripts/verify_native_relink.py)"
+          python -m py_compile scripts/stage_v0182_source_assembly.py
+      - name: Reuse exact successful artifacts and assemble source delta
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/relink-input"
-          cd "$RUNNER_TEMP/relink-input"
-          python - <<'PY'
-          import hashlib,json,os,subprocess,zipfile
-          from pathlib import Path
-          def api(p):
-              return json.loads(subprocess.check_output(["gh","api","/repos/PhysicsQoo/QuPRS/"+p]))
-          def digest(p):
-              with p.open("rb") as f:return hashlib.file_digest(f,"sha256").hexdigest()
-          run=api("actions/runs/46886181236")
-          assert run["repository"]["full_name"]==run["head_repository"]["full_name"]=="PhysicsQoo/QuPRS"
-          assert run["event"]=="pull_request" and run["workflow_id"]==389243652 and run["head_sha"]==os.environ["ENGINEERING"]
-          assert run["run_attempt"]==5 and run["status"]=="completed" and run["conclusion"]=="success"
-          pins={
-            "source":(15607490981,"quprs-native-rust-source-candidate","3c6e779b173ef5c1981abfcec027039ae419535a25d823cf68e02a11a4278e1c",{"quprs-native-rust-source-candidate.tar.gz","source-candidate.json"}),
-            "wheel":(15607501757,"all-builds-dist-wheels-ubuntu-latest","61b174be0cd6b96e23903a94db296e55e47501687e384ed68da4c776c40f1de1",{"quprs-0.18.2-cp311-abi3-manylinux_2_28_x86_64.whl"}),
-            "linkage":(15608026597,"quprs-wheel-linkage-ubuntu-latest","b0de4526c4ebd5177ccbd7835cce771d5596bf4fe51953d3af03e01510e6422b",{"native-linkage.json","registry-notice-receipt.json"})}
-          for label,(aid,name,h,names) in pins.items():
-              a=api("actions/artifacts/"+str(aid))
-              assert a["id"]==aid and a["name"]==name and a["digest"]=="sha256:"+h and not a["expired"]
-              assert a["workflow_run"]["id"]==run["id"] and a["workflow_run"]["head_sha"]==run["head_sha"]
-              p=Path(label+".zip")
-              with p.open("xb") as f:subprocess.run(["gh","api",f"/repos/PhysicsQoo/QuPRS/actions/artifacts/{aid}/zip"],stdout=f,check=True,timeout=300)
-              assert digest(p)==h
-              with zipfile.ZipFile(p) as z:
-                  assert len(z.namelist())==len(names) and set(z.namelist())==names and z.testzip() is None
-                  d=Path(label);d.mkdir()
-                  for n in names:(d/n).write_bytes(z.read(n))
-          r=json.loads(Path("source/source-candidate.json").read_text())
-          l=json.loads(Path("linkage/registry-notice-receipt.json").read_text())
-          assert r["revision"] in (os.environ["ENGINEERING"],os.environ["PR_MERGE"])
-          assert r["tree"]==l["tree"]==os.environ["ENGINEERING_TREE"]
-          assert r["archive"]["sha256"]==l["source_archive_sha256"]==digest(Path("source")/r["archive"]["name"])
-          assert digest(Path("wheel")/l["wheel"])==l["sha256"]
-          print("EXACT_RELEASE_INPUTS_PASS",r["revision"],r["tree"],flush=True)
-          PY
-      - name: Retain the already verified reproducible crate bytes
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP/engineering"
-          test "$(git rev-parse HEAD)" = "$ENGINEERING"
-          cargo --version | grep -F 'cargo 1.100.0 '
-          python scripts/stage_rust_crate_candidate.py --output "$RUNNER_TEMP/crate-stage"
-          cargo package --manifest-path "$RUNNER_TEMP/crate-stage/Cargo.toml" --locked --no-verify
-          mkdir -p "$RUNNER_TEMP/crate-evidence"
-          cp "$RUNNER_TEMP/crate-stage/target/package/quprs-0.18.2.crate" "$RUNNER_TEMP/crate-evidence/"
-          cd "$RUNNER_TEMP/crate-evidence"
-          printf '%s\n' '78d3ab76d8c19b2b5224c18761dd149dfa263c1ae6733c7feb1a036179efc1a0  quprs-0.18.2.crate' | sha256sum -c -
-          python - <<'PY'
-          import json,os
-          from pathlib import Path
-          data=dict(status="CRATE_ADMISSION_PASS",version="0.18.2",revision=os.environ["ENGINEERING"],tree=os.environ["ENGINEERING_TREE"],rust_toolchain="1.100.0",sha256="78d3ab76d8c19b2b5224c18761dd149dfa263c1ae6733c7feb1a036179efc1a0",verified_run=46886181236,verified_job=143559907382,distribution_authorized=False,publication_authorized=False)
-          Path("crate-admission.json").write_text(json.dumps(data,sort_keys=True,indent=2)+"\n")
-          PY
+        run: python scripts/stage_v0182_source_assembly.py "$RUNNER_TEMP/assembly-input" "$RUNNER_TEMP/assembly-output"
       - uses: actions/upload-artifact@v4
         with:
-          name: quprs-v0182-crate-admission
-          path: ${{ runner.temp }}/crate-evidence/
+          name: quprs-v0182-versioned-binding
+          path: ${{ runner.temp }}/assembly-output/binding/
           if-no-files-found: error
           retention-days: 90
-      - name: Install scoped relink dependencies
-        run: |
-          set -euo pipefail
-          sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT sh scripts/install_linux_deps.sh --apt-packages-no-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev
-          python -m pip install 'maturin==1.16.0' numpy sympy symengine 'qiskit>=1.0.0,<3.0' 'qiskit-qasm3-import>=0.5.1' psutil
-      - name: Verify modified-library witness; never distribute the modified wheel
-        run: |
-          set -euo pipefail
-          mkdir -p relink-evidence
-          rustc -vV > relink-evidence/rustc.txt
-          cargo --version > relink-evidence/cargo.txt
-          python --version > relink-evidence/python.txt
-          maturin --version > relink-evidence/maturin.txt
-          input="$RUNNER_TEMP/relink-input"
-          python scripts/verify_native_relink.py --source "$input/source/quprs-native-rust-source-candidate.tar.gz" --receipt "$input/source/source-candidate.json" --wheel "$input/wheel/quprs-0.18.2-cp311-abi3-manylinux_2_28_x86_64.whl" --linkage "$input/linkage/registry-notice-receipt.json" --tree "$ENGINEERING_TREE" --out relink-evidence 2>&1 | tee relink-evidence/build.log
-          printf '%s\n' "$GITHUB_SHA" > relink-evidence/assembly-revision.txt
-          (cd relink-evidence && sha256sum *.json *.log *.txt > SHA256SUMS)
       - uses: actions/upload-artifact@v4
-        if: ${{ always() && hashFiles('relink-evidence/**') != '' }}
         with:
-          name: quprs-v0182-native-relink-witness
-          path: relink-evidence/
+          name: quprs-v0182-versioned-source-only
+          path: ${{ runner.temp }}/assembly-output/source/
+          if-no-files-found: error
+          retention-days: 90
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quprs-v0182-browser-byte-replay
+          path: ${{ runner.temp }}/assembly-output/browser-evidence.json
           if-no-files-found: error
           retention-days: 90

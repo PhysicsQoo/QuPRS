@@ -35,6 +35,42 @@ def validate_review(review,pin):
     require(set(review["acquisition_pins"])==LABELS and all(digest(v) for v in review["acquisition_pins"].values()),"reviewed acquisition pins")
     return r
 
+BROWSER_DEV_JOBS = {
+    "quprs-core": ("core", "Retain browser core and toolchain evidence"),
+    "quprs-gpmc": ("counter", "Retain browser counter and toolchain evidence"),
+    "browser-validation": ("validate", "Retain browser validation evidence"),
+    "tested-browser-site": ("validate", "Run actions/upload-artifact@v4"),
+}
+BROWSER_DEV_PREFIX = "Website / Publish Playground / Website / Browser WASM admission / "
+
+def exact_dev_browser(policy, head):
+    """Only the exact engineering dev producer may omit the assembly checkout."""
+    if policy["head_sha"] != head:
+        return False
+    require(policy["repository"]==REPO and policy["repository_id"]==1000013052
+            and policy["workflow_path"]==".github/workflows/website-deploy.yml"
+            and policy["workflow_id"]==425159997 and policy["event"]=="push"
+            and policy["run_attempt"]==1,"exact-dev Browser route")
+    require(set(policy["required_jobs"])=={BROWSER_DEV_PREFIX+j for j,_ in BROWSER_DEV_JOBS.values()}
+            and len(policy["required_jobs"])==3,"exact-dev Browser jobs")
+    rows=policy["artifacts"]
+    require(len(rows)==4 and {a["name"] for a in rows}==set(BROWSER_DEV_JOBS),"exact-dev Browser inventory")
+    for a in rows:
+        job,step=BROWSER_DEV_JOBS[a["name"]]
+        require(a["job"]==BROWSER_DEV_PREFIX+job and a["upload_step"]==step
+                and digest(a["zip_sha256"]),"exact-dev Browser artifact producer")
+    return True
+
+def verify_exact_dev_browser_run(policy, head):
+    if not exact_dev_browser(policy,head):
+        return
+    row=successful_run(policy["run_id"],head)
+    require(row["id"]==policy["run_id"] and row["workflow_id"]==policy["workflow_id"]
+            and row["path"]==policy["workflow_path"] and row["event"]=="push"
+            and row["run_attempt"]==policy["run_attempt"] and row["head_branch"]=="dev"
+            and row["repository"]["id"]==row["head_repository"]["id"]==policy["repository_id"],
+            "exact-dev Browser run identity")
+
 def validate_replay(review,pin,replay,ready,receipts):
     r=validate_review(review,pin)
     require(sha(canonical(replay))==r["sha256"] and set(replay)==REPLAY_FIELDS
@@ -45,12 +81,14 @@ def validate_replay(review,pin,replay,ready,receipts):
             and replay["publication_authorized"] is False and replay["owner_review"]=="PENDING"
             and replay["protected_seal"]=="PENDING","reviewed replay identity")
     require(replay["acquisition_pins"]==review["acquisition_pins"]
-            and set(receipts)==set(replay["acquisition_policies"])==LABELS
-            and set(replay["assembly"])==LABELS-{"ready"},"acquisition coverage")
+            and set(receipts)==set(replay["acquisition_policies"])==LABELS,"acquisition coverage")
+    direct=exact_dev_browser(replay["acquisition_policies"]["browser"],review["head_sha"])
+    same_head={"ready","browser"} if direct else {"ready"}
+    require(set(replay["assembly"])==LABELS-same_head,"assembly coverage")
     ids=set()
     for label,row in receipts.items():
         p=replay["acquisition_policies"][label]
-        expected_head=review["head_sha"] if label=="ready" else replay["assembly"][label]["head_sha"]
+        expected_head=review["head_sha"] if label in same_head else replay["assembly"][label]["head_sha"]
         require(sha(canonical(row))==review["acquisition_pins"][label]
                 and row["policy_sha256"]==sha(canonical(p)) and row["status"]=="ACQUIRED_ONLY"
                 and row["repository"]==REPO and row["head_sha"]==p["head_sha"]==expected_head
@@ -59,7 +97,14 @@ def validate_replay(review,pin,replay,ready,receipts):
         for item in row["artifacts"]:
             require(item["id"] not in ids and digest(item["zip_sha256"]),"duplicate or invalid acquired ID")
             ids.add(item["id"])
-    require(len(ids)==63 and {k:len(v["artifacts"]) for k,v in receipts.items()}=={"ready":47,"browser":5,"relink":1,"source":3,"recipient":6,"final":1},"exact acquired inventory")
+    counts={"ready":47,"browser":4 if direct else 5,"relink":1,"source":3,"recipient":6,"final":1}
+    require(len(ids)==sum(counts.values()) and {k:len(v["artifacts"]) for k,v in receipts.items()}==counts,"exact acquired inventory")
+    if direct:
+        rows=receipts["browser"]["artifacts"]
+        planned=replay["acquisition_policies"]["browser"]["artifacts"]
+        require({(a["id"],a["name"],a["zip_sha256"],a["job"],a["upload_step"]) for a in rows}
+                =={(a["id"],a["name"],a["zip_sha256"],a["job"],a["upload_step"]) for a in planned},
+                "exact-dev Browser acquisition binding")
     require(sha(canonical(ready))==replay["release_ready_replay_sha256"]
             and ready["status"]=="RELEASE_READY_REPLAY_VERIFIED_ONLY" and ready["revision"]==review["head_sha"]
             and ready["tree"]==review["tree_sha"] and ready["acquisition_sha256"]==review["acquisition_pins"]["ready"]
@@ -150,6 +195,7 @@ def main(review,pin,output,*,candidate_only=False):
             replay=load(z.read("admission-replay.json"));ready=load(z.read("release-ready-replay.json"))
             receipts={n:load(z.read(n+"-acquisition.json")) for n in LABELS}
         a=validate_replay(review,pin,replay,ready,receipts)
+        verify_exact_dev_browser_run(replay["acquisition_policies"]["browser"],review["head_sha"])
         print("REVIEWED_REPLAY_PIN_PASS",len(receipts),sum(len(x["artifacts"]) for x in receipts.values()),flush=True)
         r,raw=read_request(a,root,return_raw=True)
         collect_inputs(a,r,stage,root)

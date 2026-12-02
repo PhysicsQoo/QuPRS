@@ -187,4 +187,54 @@ class PromotionCheckoutTests(unittest.TestCase):
             self.assertEqual((out/'file').read_bytes(),b'head')
             with self.assertRaises(FileExistsError):retain_recipe(self.root,self.head,out)
 
+
+class ExactDevBrowserSealTests(unittest.TestCase):
+    def setUp(self):
+        from seal_reviewed_replay import BROWSER_DEV_JOBS, BROWSER_DEV_PREFIX
+        self.head="a"*40
+        self.policy=dict(repository="PhysicsQoo/QuPRS",repository_id=1000013052,
+                         head_sha=self.head,workflow_path=".github/workflows/website-deploy.yml",
+                         workflow_id=425159997,event="push",run_attempt=1,run_id=123,
+                         required_jobs=sorted({BROWSER_DEV_PREFIX+j for j,_ in BROWSER_DEV_JOBS.values()}),
+                         artifacts=[dict(id=i,name=n,zip_sha256="b"*64,job=BROWSER_DEV_PREFIX+j,upload_step=s)
+                                    for i,(n,(j,s)) in enumerate(BROWSER_DEV_JOBS.items(),1)])
+    def test_exact_dev_browser(self):
+        from seal_reviewed_replay import exact_dev_browser
+        self.assertTrue(exact_dev_browser(self.policy,self.head))
+    def test_legacy_branch_stays_legacy(self):
+        from seal_reviewed_replay import exact_dev_browser
+        self.assertFalse(exact_dev_browser(self.policy,"c"*40))
+    def test_wrong_route_rejected(self):
+        from seal_reviewed_replay import exact_dev_browser
+        for field,value in (("workflow_id",1),("workflow_path",".github/workflows/other.yml"),
+                            ("event","pull_request"),("run_attempt",2),("repository_id",1),("repository","fork/QuPRS")):
+            with self.subTest(field=field):
+                p=copy.deepcopy(self.policy);p[field]=value
+                with self.assertRaises(ValueError):exact_dev_browser(p,self.head)
+    def test_missing_extra_duplicate_artifacts_rejected(self):
+        from seal_reviewed_replay import exact_dev_browser
+        for rows in (self.policy["artifacts"][:-1],self.policy["artifacts"]+[self.policy["artifacts"][0]],
+                     self.policy["artifacts"][:-1]+[self.policy["artifacts"][0]]):
+            p=copy.deepcopy(self.policy);p["artifacts"]=rows
+            with self.assertRaises(ValueError):exact_dev_browser(p,self.head)
+    def test_artifact_wrong_job_step_digest_rejected(self):
+        from seal_reviewed_replay import exact_dev_browser
+        for field,value in (("job","other"),("upload_step","other"),("zip_sha256","bad")):
+            p=copy.deepcopy(self.policy);p["artifacts"][0][field]=value
+            with self.assertRaises(ValueError):exact_dev_browser(p,self.head)
+    def test_exact_dev_run_identity(self):
+        from unittest.mock import patch
+        from seal_reviewed_replay import verify_exact_dev_browser_run
+        row=dict(id=123,workflow_id=425159997,path=".github/workflows/website-deploy.yml",
+                 event="push",run_attempt=1,head_branch="dev",
+                 repository={"id":1000013052},head_repository={"id":1000013052})
+        with patch("seal_reviewed_replay.successful_run",return_value=row) as f:
+            verify_exact_dev_browser_run(self.policy,self.head)
+            f.assert_called_once_with(123,self.head)
+        for field,value in (("head_branch","main"),("workflow_id",1),("event","pull_request"),("run_attempt",2),
+                            ("head_repository",{"id":1})):
+            with self.subTest(field=field),patch("seal_reviewed_replay.successful_run",return_value={**row,field:value}):
+                with self.assertRaises(ValueError):verify_exact_dev_browser_run(self.policy,self.head)
+
+
 if __name__=='__main__':unittest.main()

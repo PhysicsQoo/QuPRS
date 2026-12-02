@@ -1,47 +1,50 @@
-# Temporary isolated final delivery; never merge this workflow.
+# Isolated read-only release admission replay. Do not merge.
 name: Opt-in Native Solver Lifecycle and Fixed-host Evidence
 on:
   push:
     branches: [experiment/v0182-release-assembly]
-    paths: ['.github/workflows/fixed-host-solver-validation.yml', 'scripts/stage_v0182_final_delivery.py']
+    paths: ['.github/workflows/fixed-host-solver-validation.yml', 'scripts/replay_v0182_admission.py']
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: quprs-v0182-final-delivery
+  group: quprs-v0182-admission-replay
   cancel-in-progress: false
 jobs:
-  final-delivery:
-    name: Assemble exact v0.18.2 final delivery (no release builds)
+  replay:
+    name: Replay exact existing engineering and assembly admission evidence (no builds)
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
-          persist-credentials: false
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Verify frozen engineering and isolated publisher scope
+      - name: Verify publisher contract focused regression tests
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git rev-parse ec442a4fef126179b8e410d727c109f6a65ea792^{tree})" = 'f8160d53a2a70a8c35958d1eacd3138abd40b73e'
           git merge-base --is-ancestor ec442a4fef126179b8e410d727c109f6a65ea792 HEAD
-          test "$(git diff --name-only ec442a4fef126179b8e410d727c109f6a65ea792 HEAD)" = "$(printf '%s\n' .github/workflows/fixed-host-solver-validation.yml scripts/prepare_browser_core_vendor.py scripts/prepare_external_relink_sources.py scripts/release_relink_delta.py scripts/replay_v0182_delivery.py scripts/stage_v0182_final_delivery.py scripts/stage_v0182_source_assembly.py scripts/verify_native_relink.py)"
-          python -m py_compile scripts/stage_v0182_final_delivery.py scripts/release_relink_delta.py
-          PYTHONPATH=scripts python -m unittest discover -s scripts -p test_release_relink_delta.py
-      - name: Assemble and replay current exact delivery
+          python -m py_compile scripts/replay_v0182_admission.py scripts/produce_release_seal.py scripts/release_seal.py scripts/release_delivery.py scripts/prepare_admitted_release.py scripts/release_relink_delta.py
+          for test in test_produce_release_seal.py test_release_seal.py test_release_relink_delta.py; do
+            PYTHONPATH=scripts python -m unittest discover -s scripts -p "$test"
+          done
+          git worktree add --detach "$RUNNER_TEMP/engineering" 'ec442a4fef126179b8e410d727c109f6a65ea792'
+      - name: Acquire original producer receipts and replay existing exact bytes
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          python scripts/stage_v0182_final_delivery.py "$RUNNER_TEMP/final-input" "$RUNNER_TEMP/final-output"
-      - name: Retain exact non-authorizing final delivery candidate
+          cd "$RUNNER_TEMP/engineering"
+          python "$GITHUB_WORKSPACE/scripts/replay_v0182_admission.py" "$RUNNER_TEMP/evidence-input" "$RUNNER_TEMP/evidence-output"
+      - name: Retain non-authorizing replay and producer receipts
         uses: actions/upload-artifact@v4
         with:
-          name: quprs-v0182-final-delivery-candidate
-          path: ${{ runner.temp }}/final-output/
+          name: quprs-v0182-assembly-admission-replay
+          path: ${{ runner.temp }}/evidence-output/
           if-no-files-found: error
           retention-days: 90

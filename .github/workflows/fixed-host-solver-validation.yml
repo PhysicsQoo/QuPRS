@@ -1,20 +1,21 @@
-# Isolated read-only release admission replay. Do not merge.
+# Temporary release verification only; never merge this workflow.
 name: Opt-in Native Solver Lifecycle and Fixed-host Evidence
 on:
   push:
     branches: [experiment/v0182-release-assembly]
-    paths: ['.github/workflows/fixed-host-solver-validation.yml', 'scripts/replay_v0182_admission.py']
+    paths: ['.github/workflows/fixed-host-solver-validation.yml']
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: quprs-v0182-admission-replay
+  group: quprs-v0182-seal-route-candidate
   cancel-in-progress: false
 jobs:
-  replay:
-    name: Replay exact existing engineering and assembly admission evidence (no builds)
+  seal-route:
+    name: Validate exact-dev Browser Seal route (review-only, no builds)
+    if: github.repository == 'PhysicsQoo/QuPRS' && github.ref == 'refs/heads/experiment/v0182-release-assembly'
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,28 +24,54 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Verify publisher contract focused regression tests
+      - name: Verify isolated publisher-only candidate and focused tests
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git rev-parse 56ab39304403829b20e26dfa0ef045be57938f25^{tree})" = '4230cd3c81fd970819958564a8abdc8b3f312842'
           git merge-base --is-ancestor 56ab39304403829b20e26dfa0ef045be57938f25 HEAD
-          python -m py_compile scripts/replay_v0182_admission.py scripts/produce_release_seal.py scripts/release_seal.py scripts/release_delivery.py scripts/prepare_admitted_release.py scripts/release_relink_delta.py
-          for test in test_produce_release_seal.py test_release_seal.py test_release_relink_delta.py; do
-            PYTHONPATH=scripts python -m unittest discover -s scripts -p "$test"
-          done
-          git worktree add --detach "$RUNNER_TEMP/engineering" '56ab39304403829b20e26dfa0ef045be57938f25'
-      - name: Acquire original producer receipts and replay existing exact bytes
+          test "$(git diff --name-only 56ab39304403829b20e26dfa0ef045be57938f25 HEAD)" = "$(printf '%s\n' .github/workflows/fixed-host-solver-validation.yml releases/v0182-admission-replay-review.json scripts/prepare_browser_core_vendor.py scripts/prepare_external_relink_sources.py scripts/replay_v0182_admission.py scripts/replay_v0182_delivery.py scripts/seal_reviewed_replay.py scripts/stage_v0182_final_delivery.py scripts/stage_v0182_source_assembly.py scripts/test_produce_release_seal.py scripts/verify_native_relink.py)"
+          test "$(git hash-object releases/v0182-admission-replay-review.json)" = 'bab0cf03672db9cfda3b3113cc8d4cb82d1d185c'
+          python -m py_compile scripts/seal_reviewed_replay.py scripts/test_produce_release_seal.py
+          PYTHONPATH=scripts python -m unittest discover -s scripts -p test_produce_release_seal.py
+      - name: Validate exact replay receipt and original dev producer without restaging assets
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          cd "$RUNNER_TEMP/engineering"
-          python "$GITHUB_WORKSPACE/scripts/replay_v0182_admission.py" "$RUNNER_TEMP/evidence-input" "$RUNNER_TEMP/evidence-output"
-      - name: Retain non-authorizing replay and producer receipts
+          PYTHONPATH=scripts python - <<'PY'
+          import copy, json, os, tempfile
+          from pathlib import Path
+          from release_evidence import load,canonical,sha,require
+          from seal_reviewed_replay import LABELS,validate_replay,verify_producer,verify_exact_dev_browser_run
+          from prepare_admitted_release import archive
+          review=load(Path("releases/v0182-admission-replay-review.json").read_bytes())
+          pin="a3a39fb700bb82814ed3e4142440dffbb38023cf979c1192dd632731df0f48ea"
+          require(sha(canonical(review))==pin,"independent candidate review digest")
+          verify_producer(review)
+          with tempfile.TemporaryDirectory() as tmp:
+              with archive(review["replay"],Path(tmp),"replay") as z:
+                  require(z.testzip() is None and set(z.namelist())=={"admission-replay.json","release-ready-replay.json"}|{n+"-acquisition.json" for n in LABELS},"replay ZIP")
+                  replay=load(z.read("admission-replay.json"))
+                  ready=load(z.read("release-ready-replay.json"))
+                  receipts={n:load(z.read(n+"-acquisition.json")) for n in LABELS}
+          a=validate_replay(review,pin,replay,ready,receipts)
+          verify_exact_dev_browser_run(replay["acquisition_policies"]["browser"],review["head_sha"])
+          require(len(replay["assets"])==9 and a["delivery"]["sha256"]==review["final_delivery_sha256"],"delivery binding")
+          require(replay["distribution_authorized"] is False and replay["publication_authorized"] is False,"no authority")
+          result=dict(status="EXACT_DEV_BROWSER_SEAL_ROUTE_CANDIDATE_ONLY",review_sha256=pin,
+                      replay_sha256=sha(canonical(replay)),engineering_head=review["head_sha"],
+                      engineering_tree=review["tree_sha"],browser_run=replay["acquisition_policies"]["browser"]["run_id"],
+                      acquired_artifacts=sum(len(r["artifacts"]) for r in receipts.values()),
+                      assets=len(replay["assets"]),distribution_authorized=False,publication_authorized=False)
+          path=Path(os.environ["RUNNER_TEMP"])/"seal-route-candidate.json"
+          path.write_bytes(canonical(result)+b"\n")
+          print(result["status"],result["acquired_artifacts"],result["assets"],sha(canonical(result)),flush=True)
+          PY
+      - name: Retain non-authorizing route validation
         uses: actions/upload-artifact@v4
         with:
-          name: quprs-v0182-assembly-admission-replay
-          path: ${{ runner.temp }}/evidence-output/
+          name: quprs-v0182-exact-dev-seal-route-candidate
+          path: ${{ runner.temp }}/seal-route-candidate.json
           if-no-files-found: error
           retention-days: 90

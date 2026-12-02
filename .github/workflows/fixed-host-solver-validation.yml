@@ -15,8 +15,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
-      CANDIDATE: 'd59bcfb6488715e57333a21f03c4bff40ec1ca25'
-      CANDIDATE_TREE: 'dc98313a18eeaf190b84eacacae2cd8bc06d42e3'
+      CANDIDATE: '7873887838c6614dcf81f0b609f0077c714cadff'
+      CANDIDATE_TREE: '4230cd3c81fd970819958564a8abdc8b3f312842'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -27,12 +27,12 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git show -s --format=%P HEAD)" = "$CANDIDATE"
+          git merge-base --is-ancestor "$CANDIDATE" HEAD
           test "$(git rev-parse "$CANDIDATE^{tree}")" = "$CANDIDATE_TREE"
           test "$(git diff --name-only "$CANDIDATE" HEAD)" = '.github/workflows/fixed-host-solver-validation.yml'
-          test "$(git diff --name-only "$CANDIDATE^" "$CANDIDATE")" = "$(printf '%s\n' scripts/install_linux_deps.sh scripts/test_install_linux_deps.py)"
-          python3 scripts/test_install_linux_deps.py -v
-          node scripts/test_release_ready_policy.js
+          test "$(git diff --name-only 6406cac75e33e6e7cfd0143ae27be9328c24a06f "$CANDIDATE")" = "$(printf '%s\n' scripts/install_linux_deps.sh scripts/test_install_linux_deps.py)"
+          git worktree add --detach "$RUNNER_TEMP/apt-candidate" "$CANDIDATE"
+          (cd "$RUNNER_TEMP/apt-candidate" && python3 scripts/test_install_linux_deps.py -v && node scripts/test_release_ready_policy.js)
       - name: Exercise real official signed APT against configured architecture variant
         shell: bash
         run: |
@@ -99,7 +99,7 @@ jobs:
           down=[(p,a,v,after[p,a]) for (p,a),v in before.items() if (p,a) in after and v!=after[p,a] and subprocess.run(["dpkg","--compare-versions",after[p,a],"lt",v]).returncode==0]
           assert not removed and not down,(removed,down)
           assert all(any(p==want for p,a in after) for want in sys.argv[2:])
-          receipt=dict(status="REAL_SIGNED_VARIANT_FALLBACK_PASS",injected_regional_failure=True,official_apt_real=True,source_lists_unchanged=True,downgrades=down,removed=removed,requested_packages=sys.argv[2:],candidate="d59bcfb6488715e57333a21f03c4bff40ec1ca25",tree="dc98313a18eeaf190b84eacacae2cd8bc06d42e3")
+          receipt=dict(status="REAL_SIGNED_VARIANT_FALLBACK_PASS",injected_regional_failure=True,official_apt_real=True,source_lists_unchanged=True,downgrades=down,removed=removed,requested_packages=sys.argv[2:],candidate="7873887838c6614dcf81f0b609f0077c714cadff",tree="4230cd3c81fd970819958564a8abdc8b3f312842")
           (root/"receipt.json").write_text(json.dumps(receipt,sort_keys=True,indent=2)+"\n")
           print(json.dumps(receipt,sort_keys=True))
           PY

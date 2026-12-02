@@ -33,12 +33,15 @@ jobs:
         with:
           toolchain: '1.100.0'
       - name: Verify frozen engineering identity and historical witness recipe
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git merge-base --is-ancestor "$ENGINEERING" HEAD
           test "$(git rev-parse "$ENGINEERING^{tree}")" = "$ENGINEERING_TREE"
-          test "$(git rev-parse "$PR_MERGE^{tree}")" = "$ENGINEERING_TREE"
+          # The synthetic PR merge commit is not a branch ancestor. Read its immutable object from GitHub.
+          gh api "/repos/PhysicsQoo/QuPRS/git/commits/$PR_MERGE" | python -c 'import json,os,sys; c=json.load(sys.stdin); assert c["sha"]==os.environ["PR_MERGE"] and c["tree"]["sha"]==os.environ["ENGINEERING_TREE"] and [p["sha"] for p in c["parents"]]==["1163c4cf6269977f563b1a71725a307cfc911601",os.environ["ENGINEERING"]]'
           test "$(git diff --name-only "$ENGINEERING" HEAD)" = "$(printf '%s\n' .github/workflows/fixed-host-solver-validation.yml scripts/verify_native_relink.py)"
           test "$(git hash-object scripts/verify_native_relink.py)" = '6f9c306b4b70127b784f4c62015bbfd91ac787f5'
           git worktree add --detach "$RUNNER_TEMP/engineering" "$ENGINEERING"
@@ -125,7 +128,7 @@ jobs:
           printf '%s\n' "$GITHUB_SHA" > relink-evidence/assembly-revision.txt
           (cd relink-evidence && sha256sum *.json *.log *.txt > SHA256SUMS)
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && hashFiles('relink-evidence/**') != '' }}
         with:
           name: quprs-v0182-native-relink-witness
           path: relink-evidence/

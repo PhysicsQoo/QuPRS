@@ -170,7 +170,13 @@ jobs:
           export QUPRS_RAWMOCS_ADMISSION=1
           python -m pip install 'pytest>=8,<9'
           cd "$RUNNER_TEMP"
-          python -m pytest -q "$GITHUB_WORKSPACE/test/test_rawmocs_python_api.py" "$GITHUB_WORKSPACE/test/test_default_rust_backend.py" --junitxml="$RUNNER_TEMP/rawmocs-consumer.xml"
+          # Source pytest owns mocked API failures and signature validation.
+          # Retain every admission-only test against the actual installed wheels.
+          python -m pytest -q \
+            "$GITHUB_WORKSPACE/test/test_rawmocs_python_api.py::test_real_api_and_both_quprs_backends" \
+            "$GITHUB_WORKSPACE/test/test_default_rust_backend.py::test_omitted_backend_matches_explicit_rust" \
+            "$GITHUB_WORKSPACE/test/test_default_rust_backend.py::test_default_rust_isolated_and_no_python_solver_import" \
+            --junitxml="$RUNNER_TEMP/rawmocs-consumer.xml"
           echo RAWMOCS_RELEASE_WHEEL_CONSUMER_PASS "$platform"
 
       # The PR and tag workflow has its own artifact-install jobs; keep the

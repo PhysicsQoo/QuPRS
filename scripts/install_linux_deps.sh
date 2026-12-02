@@ -41,16 +41,21 @@ ubuntu_official_fallback() (
     trap 'rm -rf "$temp"' EXIT
     chmod 755 "$temp"
     mkdir -p "$temp/lists/partial"
+    # Use APT's configured architecture set (including enabled variants).
+    # dpkg --print-architecture is the ABI, not the index target list:
+    # Ubuntu 25.10+ can select amd64v3 while dpkg still returns amd64.
+    # An explicit arch=amd64 source option overrides those targets and
+    # can incorrectly propose downgrading the installed variant packages.
     for suite in "$VERSION_CODENAME" "$VERSION_CODENAME-updates" "$VERSION_CODENAME-backports"; do
-        printf 'deb [arch=%s signed-by=%s] %s %s main restricted universe multiverse\n' "$arch" "$key" "$archive" "$suite"
+        printf 'deb [signed-by=%s] %s %s main restricted universe multiverse\n' "$key" "$archive" "$suite"
     done > "$temp/ubuntu.list"
-    printf 'deb [arch=%s signed-by=%s] %s %s-security main restricted universe multiverse\n' "$arch" "$key" "$security" "$VERSION_CODENAME" >> "$temp/ubuntu.list"
+    printf 'deb [signed-by=%s] %s %s-security main restricted universe multiverse\n' "$key" "$security" "$VERSION_CODENAME" >> "$temp/ubuntu.list"
     echo "APT_OFFICIAL_MIRROR_FALLBACK: $VERSION_CODENAME/$arch"
     apt_official() {
         apt-get -o Dir::Etc::sourcelist="$temp/ubuntu.list" -o Dir::Etc::sourceparts=- \
             -o Dir::State::lists="$temp/lists" -o Acquire::Retries=2 \
             -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 \
-            -o APT::Install-Recommends="$apt_recommends" "$@"
+            -o APT::Get::Allow-Downgrades=false -o APT::Install-Recommends="$apt_recommends" "$@"
     }
     # Run the bounded network phase under timeout without changing shell policy.
     timeout -k 10s 120s apt-get -o Dir::Etc::sourcelist="$temp/ubuntu.list" -o Dir::Etc::sourceparts=- \
@@ -58,7 +63,7 @@ ubuntu_official_fallback() (
         update -o APT::Update::Error-Mode=any || { echo "APT_OFFICIAL_INDEX_FAILED: INFRASTRUCTURE_FAILURE" >&2; exit 100; }
     timeout -k 10s 120s apt-get -o Dir::Etc::sourcelist="$temp/ubuntu.list" -o Dir::Etc::sourceparts=- \
         -o Dir::State::lists="$temp/lists" -o Acquire::Retries=2 -o Acquire::https::Timeout=20 \
-        -o APT::Keep-Downloaded-Packages=true -o APT::Install-Recommends="$apt_recommends" \
+        -o APT::Get::Allow-Downgrades=false -o APT::Keep-Downloaded-Packages=true -o APT::Install-Recommends="$apt_recommends" \
         --download-only install -y "$@" || { echo "APT_OFFICIAL_DOWNLOAD_FAILED: INFRASTRUCTURE_FAILURE" >&2; exit 100; }
     apt_official --no-download install -y "$@" || { rc=$?; echo "APT_CONFIGURATION_FAILED: exit=$rc" >&2; exit "$rc"; }
 )
@@ -77,7 +82,7 @@ install_apt_packages() {
         attempt=1
         while :; do
             if timeout -k 10s 120s apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update -o APT::Update::Error-Mode=any &&
-               timeout -k 10s 120s apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o APT::Keep-Downloaded-Packages=true -o APT::Install-Recommends="$apt_recommends" --download-only install -y "$@"; then
+               timeout -k 10s 120s apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o APT::Get::Allow-Downgrades=false -o APT::Keep-Downloaded-Packages=true -o APT::Install-Recommends="$apt_recommends" --download-only install -y "$@"; then
                 break
             fi
             if [ "$attempt" -ge 2 ]; then
@@ -93,7 +98,7 @@ install_apt_packages() {
             attempt=$((attempt + 1))
         done
         # Do not retry maintainer scripts or hide package configuration errors.
-        apt-get -o APT::Install-Recommends="$apt_recommends" --no-download install -y "$@" || { rc=$?; echo "APT_CONFIGURATION_FAILED: exit=$rc" >&2; return "$rc"; }
+        apt-get -o APT::Get::Allow-Downgrades=false -o APT::Install-Recommends="$apt_recommends" --no-download install -y "$@" || { rc=$?; echo "APT_CONFIGURATION_FAILED: exit=$rc" >&2; return "$rc"; }
     fi
     apt_packages_installed "$@" || {
         echo "APT_INSTALL_VERIFICATION_FAILED" >&2

@@ -16,7 +16,7 @@ import tarfile
 import tempfile
 import time
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 PIN_FILE = ROOT / "src/QuPRS/utils/gpmc-release.txt"
@@ -128,13 +128,9 @@ def verify_archive(data: bytes, system: str, arch: str, expected_sha: str) -> tu
 
 
 def download(url: str) -> bytes:
-    retry_url = url
     for attempt in range(3):
         try:
-            # Re-request the canonical public release URL, never the expired
-            # signed redirect. A unique query bypasses cached 618 responses.
-            request = Request(retry_url, headers={"Cache-Control": "no-cache", "Pragma": "no-cache"})
-            with urlopen(request, timeout=45) as response:
+            with urlopen(url, timeout=45) as response:
                 payload = response.read(MAX_ARCHIVE_BYTES + 1)
             if len(payload) > MAX_ARCHIVE_BYTES:
                 raise ValueError("GPMC release archive exceeds size limit")
@@ -142,9 +138,7 @@ def download(url: str) -> bytes:
         except (HTTPError, URLError) as exc:
             retry = isinstance(exc, URLError) and not isinstance(exc, HTTPError)
             retry = retry or (isinstance(exc, HTTPError) and
-                              (exc.code in (429, 618) or 500 <= exc.code < 600))
-            if isinstance(exc, HTTPError) and exc.code == 618:
-                retry_url = url + ("&" if "?" in url else "?") + "quprs-retry=" + str(time.time_ns())
+                              (exc.code == 429 or 500 <= exc.code < 600))
             if not retry or attempt == 2:
                 raise
             time.sleep(2 ** attempt)
@@ -159,28 +153,18 @@ def install(*, dest: Path, archive_path: Path | None = None,
     name, expected_sha = read_pins()[(os_name, arch)]
     cache_dir = cache_dir or ROOT / "rust/target/gpmc-release-cache"
     cached = cache_dir / name
-    cache_hit = False
     if archive_path is not None:
         data = archive_path.read_bytes()
+    elif cached.is_file() and sha256(cached.read_bytes()) == expected_sha:
+        data = cached.read_bytes()
     else:
-        try:
-            data = cached.read_bytes()
-            cache_hit = sha256(data) == expected_sha
-        except FileNotFoundError:
-            pass
-        if not cache_hit:
-            data = download(f"{RELEASE_URL}/{version}/{name}")
+        data = download(f"{RELEASE_URL}/{version}/{name}")
     exe, executable_sha = verify_archive(data, os_name, arch, expected_sha)
-    if archive_path is None and not cache_hit:
+    if archive_path is None and not cached.is_file() or (
+        archive_path is None and sha256(cached.read_bytes()) != expected_sha
+    ):
         cache_dir.mkdir(parents=True, exist_ok=True)
-        fd, temporary = tempfile.mkstemp(prefix=".gpmc-archive-", dir=cache_dir)
-        try:
-            with os.fdopen(fd, "wb") as out:
-                out.write(data)
-            os.replace(temporary, cached)
-        finally:
-            if os.path.exists(temporary):
-                os.unlink(temporary)
+        cached.write_bytes(data)
     if not verify_only:
         dest.parent.mkdir(parents=True, exist_ok=True)
         fd, temporary = tempfile.mkstemp(prefix=".gpmc-", dir=dest.parent)

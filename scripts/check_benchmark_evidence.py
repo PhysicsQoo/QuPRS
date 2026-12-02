@@ -13,7 +13,6 @@ import platform
 from pathlib import Path
 import runpy
 import sys
-import subprocess
 import xml.etree.ElementTree as ET
 from fractions import Fraction
 
@@ -166,7 +165,6 @@ def audit(junit: Path, catalog: Path, *, require_complete: bool = False,
         "schema": "benchmark-outcome-evidence-v1",
         "provenance": {
             "github_sha": os.getenv("GITHUB_SHA"),
-            "checkout_sha": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip() if os.getenv("GITHUB_SHA") else None,
             "runner_os": os.getenv("RUNNER_OS"),
             "runner_arch": os.getenv("RUNNER_ARCH"),
             "runner_image": os.getenv("ImageOS"),

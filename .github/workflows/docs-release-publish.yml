@@ -31,7 +31,6 @@ permissions:
 concurrency:
   group: quprs-docs-stable-release
   cancel-in-progress: false
-  queue: max
 
 jobs:
   admission:
@@ -313,7 +312,6 @@ jobs:
     concurrency:
       group: quprs-gh-pages-publish
       cancel-in-progress: false
-      queue: max
     needs: [admission, build]
     if: >-
       ${{ needs.admission.outputs.should_publish == 'true' &&

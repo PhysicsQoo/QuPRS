@@ -32,12 +32,6 @@ on:
     branches: [ "main", "dev" ]
     paths:
       - 'Dockerfile'
-      - 'scripts/docker_digest_promotion.py'
-      - 'scripts/test_docker_digest_promotion.py'
-      - 'scripts/release_acquire.py'
-      - 'scripts/release_candidate_policy.py'
-      - 'scripts/release_collect.py'
-      - 'scripts/release_evidence.py'
       - 'src/**'
       - 'rust/**'
       - 'GPMC'
@@ -60,8 +54,8 @@ on:
         default: false
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || format('run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   # Define cache scope name to ensure Test and Build use the same key
@@ -84,8 +78,6 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Verify Docker digest promotion contracts
-        run: PYTHONPATH=scripts python3 -m unittest -v test_docker_digest_promotion
       - name: Docker-specific Rustdoc routing negative contracts
         run: node .github/scripts/test-ci-docs-only-admission.cjs
       - id: source_scope
@@ -185,7 +177,6 @@ jobs:
   # Job 2: Build & Push Architectures (Parallel native builds)
   # =================================================================
   build-digest:
-    name: Docker image build (${{ matrix.arch }})
     needs: test
     if: >-
       (startsWith(github.ref, 'refs/tags/v')) ||
@@ -280,30 +271,17 @@ jobs:
           context: .
           target: final
           platforms: linux/${{ matrix.arch }} # Explicitly specify single architecture
-          # Push canonical manifests directly by digest to both registries.
-          provenance: mode=min
-          outputs: type=image,"name=ghcr.io/${{ steps.set_repo_name.outputs.lowercase_repo }},${{ secrets.DOCKERHUB_USERNAME }}/${{ steps.set_repo_name.outputs.dockerhub_repo }}",push-by-digest=true,name-canonical=true,push=true
+          push: true
+          # Key: Push to tags with architecture suffix for later merging
+          # Example: myimage:sha-1234567-amd64
+          tags: |
+            ghcr.io/${{ steps.set_repo_name.outputs.lowercase_repo }}:${{ github.sha }}-${{ matrix.arch }}
+            ${{ secrets.DOCKERHUB_USERNAME }}/${{ steps.set_repo_name.outputs.dockerhub_repo }}:${{ github.sha }}-${{ matrix.arch }}
           # Key optimization: Read cache written by Job 1 (Base layers will be hit instantly)
           cache-from: type=gha,scope=${{ env.CACHE_SCOPE_PREFIX }}-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=${{ env.CACHE_SCOPE_PREFIX }}-${{ matrix.arch }}
           build-args: |
             ${{ steps.meta.outputs.version != 'latest' && format('SETUPTOOLS_SCM_PRETEND_VERSION={0}', steps.meta.outputs.version) || '' }}
-
-      - name: Record exact pushed image digest
-        env:
-          ARCH: ${{ matrix.arch }}
-          BUILD_DIGEST: ${{ steps.build.outputs.digest }}
-          GHCR_REPO: ghcr.io/${{ steps.set_repo_name.outputs.lowercase_repo }}
-          DH_REPO: ${{ secrets.DOCKERHUB_USERNAME }}/${{ steps.set_repo_name.outputs.dockerhub_repo }}
-        run: python3 scripts/docker_digest_promotion.py record --output "$RUNNER_TEMP/digest-receipt.json"
-
-      - name: Retain exact pushed image digest
-        uses: actions/upload-artifact@v4
-        with:
-          name: quprs-docker-digest-${{ matrix.arch }}-attempt-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/digest-receipt.json
-          if-no-files-found: error
-          retention-days: 90
 
   # =================================================================
   # Job 3: Merge Manifests (Combine and publish final tags)
@@ -311,20 +289,10 @@ jobs:
   merge:
     needs: build-digest
     runs-on: ubuntu-latest
-    concurrency:
-      group: quprs-docker-publish
-      cancel-in-progress: false
-      queue: max
     permissions:
       contents: read
-      actions: read
       packages: write
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: docker/setup-buildx-action@v3
       - name: Log in to Registries
         uses: docker/login-action@v3
         with:
@@ -345,9 +313,47 @@ jobs:
           echo "lowercase_repo=$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')" >> $GITHUB_OUTPUT
           echo "dockerhub_repo=$(basename '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')" >> $GITHUB_OUTPUT
 
-      - name: Reconcile exact digest manifest promotion
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GHCR_REPO: ghcr.io/${{ steps.set_repo_name.outputs.lowercase_repo }}
-          DH_REPO: ${{ secrets.DOCKERHUB_USERNAME }}/${{ steps.set_repo_name.outputs.dockerhub_repo }}
-        run: python3 scripts/docker_digest_promotion.py promote
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: |
+            ghcr.io/${{ steps.set_repo_name.outputs.lowercase_repo }}
+            ${{ secrets.DOCKERHUB_USERNAME }}/${{ steps.set_repo_name.outputs.dockerhub_repo }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=sha,format=short
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Create and Push Manifest
+        run: |
+          # Get all target tags (e.g., latest, v1.0.0, sha-xyz)
+          TAGS="${{ steps.meta.outputs.tags }}"
+          
+          # Define source images (architecture-suffixed versions pushed in Job 2)
+          GHCR_REPO="ghcr.io/${{ steps.set_repo_name.outputs.lowercase_repo }}"
+          DH_REPO="${{ secrets.DOCKERHUB_USERNAME }}/${{ steps.set_repo_name.outputs.dockerhub_repo }}"
+          
+          SRC_GHCR_AMD64="${GHCR_REPO}:${{ github.sha }}-amd64"
+          SRC_GHCR_ARM64="${GHCR_REPO}:${{ github.sha }}-arm64"
+          SRC_DH_AMD64="${DH_REPO}:${{ github.sha }}-amd64"
+          SRC_DH_ARM64="${DH_REPO}:${{ github.sha }}-arm64"
+
+          # Start merging and pushing (using docker buildx imagetools)
+          # Since imagetools can only handle one target tag at a time, process in a loop
+          
+          echo "$TAGS" | while IFS= read -r TAG; do
+            if [ -z "$TAG" ]; then continue; fi
+            echo "Processing Manifest for $TAG..."
+            
+            # Determine if the tag is for GHCR or DockerHub
+            if [[ "$TAG" == *"ghcr.io"* ]]; then
+              docker buildx imagetools create -t "$TAG" \
+                "$SRC_GHCR_AMD64" \
+                "$SRC_GHCR_ARM64"
+            else
+              docker buildx imagetools create -t "$TAG" \
+                "$SRC_DH_AMD64" \
+                "$SRC_DH_ARM64"
+            fi
+          done

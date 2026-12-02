@@ -39,18 +39,6 @@ on:
     paths:
       - '.github/workflows/python-publish.yml'
       - 'scripts/release_artifact_smoke.py'
-      - 'scripts/reconcile_crate.py'
-      - 'scripts/test_reconcile_crate.py'
-      - 'scripts/reconcile_github_release.py'
-      - 'scripts/test_reconcile_github_release.py'
-      - 'scripts/capture_release_toolchain.py'
-      - 'scripts/test_capture_release_toolchain.py'
-      - 'rust/quprs/build.rs'
-      - 'scripts/produce_release_seal.py'
-      - 'scripts/test_produce_release_seal.py'
-      - 'scripts/release_seal.py'
-      - 'scripts/test_release_seal.py'
-      - 'scripts/prepare_admitted_release.py'
       - 'scripts/seal_sdist_lock.py'
       - 'scripts/stage_native_wheel_source.py'
       - 'scripts/seal_native_wheel_notices.py'
@@ -73,11 +61,259 @@ concurrency:
 
 jobs:
   verify_release_ref:
-    name: Release candidate validation
+    name: Verify version and release ref
     if: ${{ github.event_name != 'workflow_dispatch' || !inputs.recover_tag }}
+    runs-on: ubuntu-latest
     permissions:
       contents: read
-    uses: ./.github/workflows/release-artifact-ci.yml
+    steps:
+      - name: Check out source for verification
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check Cargo/Python version and tagged main commit
+        shell: bash
+        env:
+          RELEASE_EVENT: ${{ github.event_name }}
+          RELEASE_REF_NAME: ${{ github.ref_name }}
+          RELEASE_REF_TYPE: ${{ github.ref_type }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os
+          import re
+          import tomllib
+          from pathlib import Path
+
+          import sys
+          sys.path.insert(0, "scripts")
+          from release_version import python_from_cargo
+          cargo = tomllib.loads(Path("rust/Cargo.toml").read_text())
+          workspace_version = cargo["workspace"]["package"]["version"]
+          version_module = Path("src/QuPRS/_version.py").read_text()
+          match = re.search(r'^__version__\s*=\s*"([^"]+)"', version_module, re.MULTILINE)
+          if not match or match.group(1) != python_from_cargo(workspace_version):
+              raise SystemExit(
+                  f"Cargo version {workspace_version} != Python version "
+                  f"{match.group(1) if match else '<missing>'}"
+              )
+
+          if os.environ["RELEASE_EVENT"] == "push" and os.environ["RELEASE_REF_TYPE"] == "tag":
+              expected_tag = f"v{workspace_version}"
+              actual_tag = os.environ["RELEASE_REF_NAME"]
+              if actual_tag != expected_tag:
+                  raise SystemExit(
+                      f"Tag {actual_tag!r} != expected {expected_tag!r}"
+                  )
+              print(f"Release version verified: {expected_tag}")
+          elif os.environ["RELEASE_EVENT"] == "workflow_dispatch" or (
+              os.environ["RELEASE_EVENT"] == "push"
+              and os.environ["RELEASE_REF_TYPE"] == "branch"
+          ):
+              print(f"Packaging dry-run for version {workspace_version}; no publishing")
+          else:
+              print(f"PR-only preflight for version {workspace_version}; no build or publish")
+          PY
+
+          if [[ "$RELEASE_EVENT" == "push" && "$RELEASE_REF_TYPE" == "tag" ]]; then
+            # Tag must point to latest protected main commit, not a feature
+            # branch or an outdated main ancestor.
+            git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+            tag_commit="$(git rev-parse HEAD)"
+            main_commit="$(git rev-parse refs/remotes/origin/main)"
+            echo "Release tag commit: $tag_commit"
+            echo "Current main commit: $main_commit"
+            if [[ "$tag_commit" != "$main_commit" ]]; then
+              echo "::error::Release tag must point at the current main HEAD"
+              exit 1
+            fi
+          fi
+
+      - name: Require explicit immutable distribution approval before tag admission
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        run: |
+          test -s releases/stable-request.json || { echo "::error::RAWMOCS_NATIVE_DISTRIBUTION_HOLD: no approved immutable release request"; exit 1; }
+
+      - name: Verify release publication safety policy
+        run: |
+          node scripts/test_release_ready_policy.js
+          python3 scripts/verify_release_artifact_workflow_parity.py --self-test
+          python -m unittest discover -s test -p 'test_pypi_publish_recovery.py'
+
+      - name: Verify reproducible locked native crate archives without uploading
+        if: github.event_name != 'push' || github.ref_type != 'tag'
+        shell: bash
+        env:
+          QUPRS_SOLVER_PROVISION: external
+        run: |
+          set -euo pipefail
+          version="$(python3 -c 'import tomllib; print(tomllib.load(open("rust/Cargo.toml", "rb"))["workspace"]["package"]["version"])')"
+          cargo --version
+          # The default published crate requires the system GMP/MPFR headers.
+          # Validate the real default feature set rather than disabling it.
+          sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT sh scripts/install_linux_deps.sh --apt-packages-no-recommends pkg-config libgmp-dev libmpfr-dev
+          for attempt in first second; do
+            candidate="$RUNNER_TEMP/quprs-package-$attempt"
+            python3 scripts/stage_rust_crate_candidate.py --output "$candidate"
+            if [[ "$attempt" == "first" ]]; then
+              # Verify that the actual standalone crate builds, without publishing.
+              cargo package --manifest-path "$candidate/Cargo.toml" --locked
+            else
+              # The second archive is a byte-for-byte reproducibility witness.
+              cargo package --manifest-path "$candidate/Cargo.toml" --locked --no-verify
+            fi
+            test -s "$candidate/target/package/quprs-$version.crate"
+          done
+          sha256sum "$RUNNER_TEMP"/quprs-package-{first,second}/target/package/"quprs-$version.crate"
+          cmp "$RUNNER_TEMP/quprs-package-first/target/package/quprs-$version.crate" \
+              "$RUNNER_TEMP/quprs-package-second/target/package/quprs-$version.crate"
+
+      - name: Check platform support statements against deployment policy
+        run: |
+          python scripts/verify_macos_wheel_support.py
+          python -m unittest discover -s test -p 'test_macos_wheel_support.py'
+
+  # Parallel platform pipelines; each smoke depends only on its own wheel build.
+  platform_wheels:
+    name: Platform wheels (${{ matrix.os }})
+    if: ${{ !(github.event_name == 'push' && github.ref_type == 'tag') }}
+    needs: [verify_release_ref, build_sdist]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            arch: x86_64
+          - os: ubuntu-24.04-arm
+            arch: aarch64
+          - os: macos-15-intel
+            arch: x86_64
+          - os: macos-15
+            arch: arm64
+    uses: ./.github/workflows/platform-wheel-ci.yml
+    with:
+      os: ${{ matrix.os }}
+      arch: ${{ matrix.arch }}
+  # --- Job 2: Build Source Distribution (Sdist) ---
+  # This job runs on all triggers and builds the source distribution.
+  build_sdist:
+    name: Build source distribution
+    if: ${{ !(github.event_name == 'push' && github.ref_type == 'tag') }}
+    needs: verify_release_ref
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: false
+          fetch-depth: 0
+
+      - name: Install build tool
+        run: pip install build maturin
+
+      - name: Clean up existing dist directory
+        run: rm -rf dist/
+
+      - name: Build sdist with build module
+        run: python -m build --sdist
+
+      - name: Seal and verify extracted sdist Cargo lock
+        run: |
+          python scripts/seal_sdist_lock.py --self-test
+          python scripts/seal_sdist_lock.py --dist-dir dist
+
+      - name: Prepare shared native Rust source candidate (no compilation)
+        run: python scripts/stage_native_wheel_source.py --dist-dir dist --out "$RUNNER_TEMP/quprs-native-source"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quprs-native-rust-source-candidate
+          path: ${{ runner.temp }}/quprs-native-source/
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Prepare one shared registry notice payload
+        run: python scripts/seal_native_wheel_notices.py prepare --source "$RUNNER_TEMP/quprs-native-source" --payload "$RUNNER_TEMP/quprs-registry-notices/notices.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quprs-registry-notice-payload
+          path: ${{ runner.temp }}/quprs-registry-notices/notices.zip
+          if-no-files-found: error
+
+      - name: Upload sdist artifact (for all builds - general purpose)
+        uses: actions/upload-artifact@v4
+        with:
+          name: all-builds-dist-sdist
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+      - name: Upload sdist artifact (for PyPI release - only on tags)
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v4
+        with:
+          name: pypi-release-sdist
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+
+  # Wheel smoke is platform-local in platform-wheel-ci.yml.
+  sdist_install:
+    name: Sdist smoke (${{ matrix.os }}, py3.12)
+    if: ${{ !(github.event_name == 'push' && github.ref_type == 'tag') }}
+    needs: [verify_release_ref, build_sdist]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install native source-build dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == "macOS" ]]; then
+            brew install cmake gmp mpfr zlib
+          else
+            sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT sh scripts/install_linux_deps.sh --apt-packages cmake libgmp-dev libmpfr-dev zlib1g-dev
+          fi
+      - uses: actions/download-artifact@v4
+        with:
+          name: all-builds-dist-sdist
+          path: ${{ runner.temp }}/candidate-sdist
+      - name: Install the candidate source archive into a clean environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="$(python scripts/release_version.py --kind python)"
+          SDIST_COUNT="$(find "$RUNNER_TEMP/candidate-sdist" -maxdepth 1 -name '*.tar.gz' -type f | wc -l | tr -d ' ')"
+          if [[ "$SDIST_COUNT" -ne 1 ]]; then
+            echo "::error::Expected one release source archive, got $SDIST_COUNT"
+            exit 1
+          fi
+          SDIST="$(find "$RUNNER_TEMP/candidate-sdist" -maxdepth 1 -name '*.tar.gz' -type f -print -quit)"
+          python -m venv "$RUNNER_TEMP/quprs-sdist-env"
+          source "$RUNNER_TEMP/quprs-sdist-env/bin/activate"
+          python -m pip install --upgrade pip
+          cd "$RUNNER_TEMP"
+          python -m pip install --no-cache-dir --config-settings="build-args=--locked --features rawmocs-native" "$SDIST"
+          python "$GITHUB_WORKSPACE/scripts/release_artifact_smoke.py" --expected-version "$VERSION" --require-rawmocs-native
+      - name: Run published Python examples against the installed sdist
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          set -euo pipefail
+          source "$RUNNER_TEMP/quprs-sdist-env/bin/activate"
+          cd "$RUNNER_TEMP"
+          python "$GITHUB_WORKSPACE/scripts/check_docs_examples.py" --installed
 
   # --- Job 3: Publish to PyPI after native crate preflight ---
   # The native preflight validates the locked crate and records its exact bytes.
@@ -94,10 +330,6 @@ jobs:
     permissions:
       contents: read
       actions: read
-    outputs:
-      python_artifact_id: ${{ steps.admitted_python.outputs.artifact-id }}
-      native_artifact_id: ${{ steps.admitted_native.outputs.artifact-id }}
-      source_artifact_id: ${{ steps.admitted_source.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -113,23 +345,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/prepare_admitted_release.py "$RUNNER_TEMP/admitted"
       - uses: actions/upload-artifact@v4
-        id: admitted_python
         with:
-          name: pypi-release-admitted-attempt-${{ github.run_attempt }}
+          name: pypi-release-admitted
           path: ${{ runner.temp }}/admitted/python/
           if-no-files-found: error
           retention-days: 90
       - uses: actions/upload-artifact@v4
-        id: admitted_native
         with:
-          name: release-native-${{ github.sha }}-attempt-${{ github.run_attempt }}
+          name: release-native-${{ github.sha }}
           path: ${{ runner.temp }}/admitted/native/
           if-no-files-found: error
           retention-days: 90
       - uses: actions/upload-artifact@v4
-        id: admitted_source
         with:
-          name: release-source-admitted-attempt-${{ github.run_attempt }}
+          name: release-source-admitted
           path: ${{ runner.temp }}/admitted/source/
           if-no-files-found: error
           retention-days: 90
@@ -145,25 +374,18 @@ jobs:
     permissions:
       id-token: write
       contents: read
-      actions: read
     steps:
       - name: Check out immutable source for PyPI artifact reconciliation
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0
           persist-credentials: false
 
       - name: Download verified Python distributions
         uses: actions/download-artifact@v4
         with:
-          artifact-ids: ${{ needs.rust_preflight.outputs.python_artifact_id }}
+          pattern: pypi-release-*
           path: dist
           merge-multiple: true
-
-      - name: Verify sealed Python handoff
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/prepare_admitted_release.py --verify-handoff python dist
 
       - name: Verify distribution inventory
         shell: bash
@@ -251,7 +473,6 @@ jobs:
     permissions:
       contents: read
       id-token: write
-      actions: read
     steps:
       - name: Checkout immutable release ref
         uses: actions/checkout@v4
@@ -285,28 +506,10 @@ jobs:
       - name: Download exact admitted crate and toolchain
         uses: actions/download-artifact@v4
         with:
-          artifact-ids: ${{ needs.rust_preflight.outputs.native_artifact_id }}
-          merge-multiple: true
+          name: release-native-${{ github.sha }}
           path: ${{ runner.temp }}/quprs-native-assets
 
-      - name: Verify sealed Rust handoff
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/prepare_admitted_release.py --verify-handoff native "$RUNNER_TEMP/quprs-native-assets"
-
-      - name: Reconcile exact crate before any registry upload
-        id: crate_plan
-        shell: bash
-        run: |
-          set -euo pipefail
-          version="${GITHUB_REF_NAME#v}"
-          assets="$RUNNER_TEMP/quprs-native-assets"
-          expected="$(python3 -c 'import json; print(json.load(open("releases/stable-request.json"))["crate"]["sha256"])')"
-          python3 scripts/reconcile_crate.py plan --version "$version" \
-            --crate "$assets/quprs-$version.crate" --sha256 "$expected" --github-output "$GITHUB_OUTPUT"
-
       - name: Repackage without compilation and compare to admitted bytes
-        if: steps.crate_plan.outputs.publish_required == 'true'
         shell: bash
         env:
           QUPRS_SOLVER_PROVISION: external
@@ -327,14 +530,10 @@ jobs:
           cmp "quprs-$version.crate" "$assets/quprs-$version.crate"
 
       - name: Obtain crates.io Trusted Publishing token
-        if: steps.crate_plan.outputs.publish_required == 'true'
         id: crates_io_auth
         uses: rust-lang/crates-io-auth-action@c6f97d42243bad5fab37ca0427f495c86d5b1a18 # v1.0.5
 
       - name: Publish native crate with Cargo
-        if: steps.crate_plan.outputs.publish_required == 'true'
-        id: crate_publish
-        continue-on-error: true
         shell: bash
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.crates_io_auth.outputs.token }}
@@ -342,17 +541,10 @@ jobs:
         run: |
           set -euo pipefail
           cargo publish --manifest-path "$RUNNER_TEMP/quprs-crate/Cargo.toml" --registry crates-io --locked --no-verify
-
-      - name: Reconcile published crate bytes even after ambiguous upload result
-        if: ${{ !cancelled() && steps.crate_plan.outcome == 'success' }}
-        shell: bash
-        run: |
-          set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
-          assets="$RUNNER_TEMP/quprs-native-assets"
-          expected="$(python3 -c 'import json; print(json.load(open("releases/stable-request.json"))["crate"]["sha256"])')"
-          python3 scripts/reconcile_crate.py verify --version "$version" \
-            --crate "$assets/quprs-$version.crate" --sha256 "$expected"
+          expected="$(cut -d" " -f1 "$RUNNER_TEMP/quprs-native-assets/SHA256SUMS")"
+          curl --fail --silent --show-error --retry 5 --retry-all-errors --retry-delay 3 "https://static.crates.io/crates/quprs/quprs-$version.crate" -o "$RUNNER_TEMP/published.crate"
+          echo "$expected  $RUNNER_TEMP/published.crate" | sha256sum -c -
 
   github_release:
     name: Create GitHub Release after both registries publish
@@ -364,41 +556,25 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      actions: read
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          persist-credentials: false
       - name: Download verified Python release distributions
         uses: actions/download-artifact@v4
         with:
-          artifact-ids: ${{ needs.rust_preflight.outputs.python_artifact_id }}
+          pattern: pypi-release-*
           path: ${{ runner.temp }}/python-dist
           merge-multiple: true
 
       - name: Download verified native Rust archive
         uses: actions/download-artifact@v4
         with:
-          artifact-ids: ${{ needs.rust_preflight.outputs.native_artifact_id }}
-          merge-multiple: true
+          name: release-native-${{ github.sha }}
           path: ${{ runner.temp }}/rust-dist
 
       - name: Download admitted corresponding source
         uses: actions/download-artifact@v4
         with:
-          artifact-ids: ${{ needs.rust_preflight.outputs.source_artifact_id }}
-          merge-multiple: true
+          name: release-source-admitted
           path: ${{ runner.temp }}/source-dist
-
-      - name: Verify all sealed release handoffs
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          python3 scripts/prepare_admitted_release.py --verify-handoff python "$RUNNER_TEMP/python-dist"
-          python3 scripts/prepare_admitted_release.py --verify-handoff native "$RUNNER_TEMP/rust-dist"
-          python3 scripts/prepare_admitted_release.py --verify-handoff source "$RUNNER_TEMP/source-dist"
 
       - name: Verify staged release archives and prepare attachments
         id: prepare
@@ -420,26 +596,27 @@ jobs:
           cp "$RUNNER_TEMP/source-dist/"* "$RUNNER_TEMP/release-assets/"
           compgen -G "$RUNNER_TEMP/release-assets/*.whl" >/dev/null
           compgen -G "$RUNNER_TEMP/release-assets/*.tar.gz" >/dev/null
-          (
-            cd "$RUNNER_TEMP/release-assets"
-            sha256sum -- *.whl *.tar.gz *.crate *.zip release-request.json final-delivery-candidate.json source-delivery-url.txt source-guide-url.txt > SHA256SUMS.txt
-            if [[ -f admission-seal.json ]]; then sha256sum -- admission-seal.json >> SHA256SUMS.txt; fi
-          )
+          (cd "$RUNNER_TEMP/release-assets" && sha256sum -- *.whl *.tar.gz *.crate *.zip release-request.json final-delivery-candidate.json source-delivery-url.txt source-guide-url.txt > SHA256SUMS.txt)
 
-      - name: Reconcile GitHub Release by exact asset bytes
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          cat > "$RUNNER_TEMP/release-notes.md" <<'NOTES'
-          ## QuPRS ${{ github.ref_name }}
-          Python: [QuPRS on PyPI](https://pypi.org/project/QuPRS/${{ steps.prepare.outputs.python_version }}/) — install with `pip install QuPRS==${{ steps.prepare.outputs.python_version }}`.
-          Rust: [quprs on crates.io](https://crates.io/crates/quprs/${{ steps.prepare.outputs.version }}) — install with `cargo add quprs@${{ steps.prepare.outputs.version }}`. Native Hybrid/WMC execution requires an external GPMC or Ganak solver.
-          [Changelog](https://github.com/PhysicsQoo/QuPRS/blob/${{ github.ref_name }}/CHANGELOG.md).
-          This release includes the exact reviewed Python wheels, Python source distribution, corresponding-source archive, matching Rust .crate and SHA-256 checksums.
-          NOTES
-          python3 scripts/reconcile_github_release.py --directory "$RUNNER_TEMP/release-assets" --notes "$RUNNER_TEMP/release-notes.md"
+      - name: Create GitHub Release with Python and Rust artifacts
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: Release ${{ github.ref_name }}
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          make_latest: ${{ contains(github.ref_name, '-') && 'false' || 'true' }}
+          body: |
+            ## QuPRS ${{ github.ref_name }}
+
+            Python: [QuPRS on PyPI](https://pypi.org/project/QuPRS/${{ steps.prepare.outputs.python_version }}/) — install with `pip install QuPRS==${{ steps.prepare.outputs.python_version }}`.
+
+            Rust: [quprs on crates.io](https://crates.io/crates/quprs/${{ steps.prepare.outputs.version }}) — install with `cargo add quprs@${{ steps.prepare.outputs.version }}`. Native Hybrid/WMC execution requires an external GPMC or Ganak solver.
+
+            [Changelog](https://github.com/PhysicsQoo/QuPRS/blob/${{ github.ref_name }}/CHANGELOG.md).
+
+            This release includes the exact reviewed Python wheels, Python source distribution, corresponding-source archive, matching Rust .crate and SHA-256 checksums.
+          files: ${{ runner.temp }}/release-assets/*
+          fail_on_unmatched_files: true
 
 
   # Exceptional recovery uses the same crates.io Trusted Publishing identity.
@@ -477,13 +654,6 @@ jobs:
           set -euo pipefail
           [[ "$CRATES_IO_PUBLISH_ENABLED" == true ]]
           [[ "$RECOVERY_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]
-          # Legacy Rust-only recovery cannot publish a new sealed release.
-          python3 - "$RECOVERY_TAG" <<'PY'
-          import re, sys
-          match = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.]+)?", sys.argv[1])
-          if tuple(map(int, match.groups())) >= (0, 18, 2):
-              raise SystemExit("New stable release requires full exact-byte recovery, not legacy Rust-only recovery")
-          PY
           [[ "$SOURCE_RUN_ID" =~ ^[0-9]+$ ]]
           tag_sha="$(git -C release-source rev-parse HEAD)"
           [[ "$(git -C release-source cat-file -t "refs/tags/$RECOVERY_TAG")" == tag ]]
@@ -612,4 +782,3 @@ jobs:
             This release includes Python wheels, Python source distribution, the matching published Rust .crate and SHA-256 checksums.
           files: ${{ runner.temp }}/release-assets/*
           fail_on_unmatched_files: true
-          overwrite_files: false

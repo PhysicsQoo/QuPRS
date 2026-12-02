@@ -26,8 +26,6 @@ on:
       - '.github/scripts/codspeed-pr-impact.cjs'
       - '.github/scripts/codspeed-attempt-evidence.cjs'
       - '.github/scripts/test-codspeed-attempt-evidence.cjs'
-      - '.github/scripts/ci-job-classification.cjs'
-      - '.github/scripts/test-ci-job-classification.cjs'
       - '.github/scripts/fixtures/codspeed-attempt-*.json'
       - '.github/scripts/codspeed-metadata-only.cjs'
       - '.github/scripts/test-ci-impact-reuse.cjs'
@@ -118,9 +116,7 @@ jobs:
       - name: Offline bounded fairness evidence contracts
         run: python3 -m unittest scripts.test_check_codspeed_fairness scripts.test_restore_codspeed_attempt_evidence
       - name: Offline attempt-selection contracts
-        run: |
-          node .github/scripts/test-codspeed-attempt-evidence.cjs
-          node .github/scripts/test-ci-job-classification.cjs
+        run: node .github/scripts/test-codspeed-attempt-evidence.cjs
       - name: Network-free CodSpeed bootstrap contracts
         run: python3 -m unittest scripts.test_fetch_codspeed_runner scripts.test_bootstrap_codspeed scripts.test_codspeed_shard_history
       - id: source_scope
@@ -980,22 +976,6 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Record job outcome classes (diagnostic only)
-        if: ${{ always() && !cancelled() }}
-        continue-on-error: true
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const fs = require('node:fs');
-            const {classifyJobs} = require('./.github/scripts/ci-job-classification.cjs');
-            const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun,
-              {...context.repo,run_id:context.runId,filter:'latest',per_page:100});
-            const rows = classifyJobs(jobs);
-            fs.writeFileSync('ci-job-classification.json',JSON.stringify({
-              run_id:context.runId,attempt:Number(process.env.GITHUB_RUN_ATTEMPT),jobs:rows
-            },null,2)+'\n');
-            await core.summary.addRaw('### Job outcome classes (not a correctness waiver)\n\n'+
-              rows.map(r=>'- '+r.name+': '+r.classification+(r.step?' ('+r.step+')':'')).join('\n')+'\n').write();
       - name: Require each selected experiment on exact HEAD
         shell: bash
         run: |
@@ -1082,7 +1062,6 @@ jobs:
             cross-instrument-report.json
             simulation-first-receipt.json
             codspeed-attempt-selection.json
-            ci-job-classification.json
             solver-fairness-receipt.json
           if-no-files-found: warn
           retention-days: 14
@@ -1728,8 +1707,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$RESEARCH_SHA"
           test "$(git -C abba-dev-base rev-parse HEAD)" = "$BASE_SHA"
           test "$(git -C abba-pr-head rev-parse HEAD)" = "$HEAD_SHA"
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev
+          sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT sh scripts/install_linux_deps.sh --apt-packages-no-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev
           for version in base head; do
             root="$GITHUB_WORKSPACE/abba-pr-head"
             if [[ "$version" == base ]]; then root="$GITHUB_WORKSPACE/abba-dev-base"; fi

@@ -343,7 +343,6 @@ jobs:
     concurrency:
       group: quprs-gh-pages-publish
       cancel-in-progress: false
-      queue: max
     needs: generated-reference
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
@@ -474,7 +473,6 @@ jobs:
     concurrency:
       group: quprs-gh-pages-publish
       cancel-in-progress: false
-      queue: max
     needs: generated-reference
     if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
     runs-on: ubuntu-24.04

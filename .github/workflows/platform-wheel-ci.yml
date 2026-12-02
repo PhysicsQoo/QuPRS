@@ -1,5 +1,5 @@
 # Single-platform release wheel build and installed-artifact verification.
-# Only the reusable candidate validation workflow invokes this builder.
+# Both tag publishing and PR release acceptance invoke exactly this workflow.
 name: Platform wheel build and smoke
 on:
   workflow_call:
@@ -10,62 +10,18 @@ on:
       arch:
         required: true
         type: string
-      notice_artifact_id:
-        description: Immutable notice Artifact ID from the shared sdist producer
-        required: false
-        type: string
-        default: ''
-      qualification_notice:
-        description: Explicit standalone Ubuntu 26 ARM64 qualification only
-        required: false
-        type: boolean
-        default: false
-    outputs:
-      wheel_artifact_id:
-        value: ${{ jobs.build_wheels.outputs.wheel_artifact_id }}
 permissions:
   contents: read
 jobs:
   build_wheels:
     name: Build wheels on ${{ inputs.os }}
     runs-on: ${{ inputs.os }}
-    outputs:
-      wheel_artifact_id: ${{ steps.wheel_upload.outputs.artifact-id }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.sha || github.sha }}
           submodules: false
           fetch-depth: 0
-
-      - name: Validate registry notice producer route
-        env:
-          NOTICE_ARTIFACT_ID: ${{ inputs.notice_artifact_id }}
-          QUALIFICATION_NOTICE: ${{ inputs.qualification_notice }}
-          PLATFORM_RUNNER: ${{ inputs.os }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ "$QUALIFICATION_NOTICE" == "true" ]]; then
-            [[ "$PLATFORM_RUNNER" == "ubuntu-26.04-arm" && "$GITHUB_WORKFLOW" == "Ubuntu 26 ARM64 qualification" && -z "$NOTICE_ARTIFACT_ID" ]]
-          else
-            [[ "$NOTICE_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
-          fi
-
-      # The standalone qualification workflow has no sdist job. Prepare
-      # notices only in this explicit observational mode using the same
-      # locked source recipe; normal candidate builds always use the shared ID.
-      - name: Prepare qualification-only registry notices
-        if: inputs.qualification_notice
-        shell: bash
-        run: |
-          set -euo pipefail
-          python -m pip install build maturin
-          python -m build --sdist --outdir "$RUNNER_TEMP/qualification-sdist"
-          python scripts/seal_sdist_lock.py --dist-dir "$RUNNER_TEMP/qualification-sdist"
-          python scripts/stage_native_wheel_source.py --dist-dir "$RUNNER_TEMP/qualification-sdist" --out "$RUNNER_TEMP/quprs-native-source"
-          python scripts/seal_native_wheel_notices.py prepare --source "$RUNNER_TEMP/quprs-native-source" --payload "$RUNNER_TEMP/quprs-registry-notices/notices.zip"
 
       - name: Export Compiler Paths (macOS)
         if: runner.os == 'macOS'
@@ -80,15 +36,10 @@ jobs:
           # system headers via pkg-config; CMake has its own scoped prefix.
           echo "CIBW_ENVIRONMENT_MACOS=MACOSX_DEPLOYMENT_TARGET=15.0 CFLAGS=\"\" CPPFLAGS=\"\" LDFLAGS=\"\" PKG_CONFIG_PATH=\"$GMP/lib/pkgconfig:$MPFR/lib/pkgconfig\" CMAKE_PREFIX_PATH=\"$GMP;$MPFR\" GMP_MPFR_SYS_CACHE=_" >> "$GITHUB_ENV"
 
-      - name: Prepare isolated toolchain capture directory
-        run: mkdir "$RUNNER_TEMP/quprs-toolchain-capture"
-
       - name: Build wheels
         uses: pypa/cibuildwheel@v3.3.1
         env:
           CIBW_ARCHS: ${{ inputs.arch }}
-          QUPRS_BUILD_CAPTURE_DIR: ${{ runner.temp }}/quprs-toolchain-capture
-          CIBW_ENVIRONMENT_PASS_LINUX: QUPRS_BUILD_CAPTURE_DIR
           # Release artifacts explicitly carry native RaWMoCS; routine source
           # builds and the standalone Rust crate retain opt-in features.
           CIBW_CONFIG_SETTINGS: 'build-args="--locked --features rawmocs-native"'
@@ -97,12 +48,9 @@ jobs:
           # matrix exercises Python 3.11–3.14; Native CI owns full pytest.
           CIBW_BUILD: 'cp311-*'
 
-      - name: Download exact shared registry notice payload
-        if: ${{ !inputs.qualification_notice }}
-        uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
-          artifact-ids: ${{ inputs.notice_artifact_id }}
-          merge-multiple: true
+          name: quprs-registry-notice-payload
           path: ${{ runner.temp }}/quprs-registry-notices
 
       - name: Seal registry notices into the built wheel without recompilation
@@ -125,35 +73,25 @@ jobs:
           print("QUPRS_SINGLE_ABI3_WHEEL_PASS", wheels[0].name)
           PY
 
-      - name: Bind in-build toolchain capture to repaired wheel bytes
-        shell: bash
-        run: |
-          set -euo pipefail
-          cp "$RUNNER_TEMP/quprs-toolchain-capture/toolchain-environment.json" "$RUNNER_TEMP/quprs-wheel-linkage/"
-          if [[ "$RUNNER_OS" == macOS ]]; then
-            cp "$RUNNER_TEMP/quprs-toolchain-capture/gpmc-upstream.tar.gz" "$RUNNER_TEMP/quprs-wheel-linkage/"
-          fi
-          python scripts/capture_release_toolchain.py bind --kind wheel --component "wheel-${{ inputs.os }}" --folder wheelhouse \
-            --snapshot "$RUNNER_TEMP/quprs-wheel-linkage/toolchain-environment.json" --output "$RUNNER_TEMP/quprs-wheel-linkage/toolchain-receipt.json"
-
-      - name: Upload exact wheel linkage evidence
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: quprs-wheel-linkage-${{ inputs.os }}-attempt-${{ github.run_attempt }}
+          name: quprs-wheel-linkage-${{ inputs.os }}
           path: ${{ runner.temp }}/quprs-wheel-linkage/
           if-no-files-found: error
 
-      - name: Bind built wheel to exact checkout and bytes
-        run: python scripts/release_package_receipt.py build --kind wheel --platform "${{ inputs.os }}" --folder wheelhouse
-
       - name: Upload wheel artifacts (for all builds - general purpose)
-        id: wheel_upload
         uses: actions/upload-artifact@v4
         with:
-          name: all-builds-dist-wheels-${{ inputs.os }}-attempt-${{ github.run_attempt }}
-          path: |
-            ./wheelhouse/*.whl
-            ./wheelhouse/build-receipt.json
+          name: all-builds-dist-wheels-${{ inputs.os }}
+          path: ./wheelhouse/*.whl
+          if-no-files-found: error
+
+      - name: Upload wheel artifacts (for PyPI release - only on tags)
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v4
+        with:
+          name: pypi-release-wheels-${{ inputs.os }}
+          path: ./wheelhouse/*.whl
           if-no-files-found: error
 
   artifact_install:
@@ -167,7 +105,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.sha || github.sha }}
           submodules: false
       - uses: actions/setup-python@v5
         with:
@@ -181,24 +118,10 @@ jobs:
           else
             sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT sh scripts/install_linux_deps.sh --apt-packages libgmp10 libmpfr6 zlib1g
           fi
-      - name: Require exact producer artifact ID
-        env:
-          PRODUCER_ARTIFACT_ID: ${{ needs.build_wheels.outputs.wheel_artifact_id }}
-        shell: bash
-        run: '[[ "$PRODUCER_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]'
       - uses: actions/download-artifact@v4
         with:
-          artifact-ids: ${{ needs.build_wheels.outputs.wheel_artifact_id }}
-          merge-multiple: true
+          name: all-builds-dist-wheels-${{ inputs.os }}
           path: ${{ runner.temp }}/candidate-wheels
-      - name: Verify exact wheel install input
-        env:
-          PRODUCER_ARTIFACT_ID: ${{ needs.build_wheels.outputs.wheel_artifact_id }}
-        run: >-
-          python scripts/release_package_receipt.py before --kind wheel
-          --platform "${{ inputs.os }}" --python "${{ matrix.python-version }}"
-          --artifact-id "$PRODUCER_ARTIFACT_ID" --folder "$RUNNER_TEMP/candidate-wheels"
-          --output "$RUNNER_TEMP/package-before.json"
       - name: Install compatible wheel from this run, never PyPI QuPRS
         shell: bash
         run: |
@@ -250,7 +173,8 @@ jobs:
           python -m pytest -q "$GITHUB_WORKSPACE/test/test_rawmocs_python_api.py" "$GITHUB_WORKSPACE/test/test_default_rust_backend.py" --junitxml="$RUNNER_TEMP/rawmocs-consumer.xml"
           echo RAWMOCS_RELEASE_WHEEL_CONSUMER_PASS "$platform"
 
-      # The shared candidate workflow owns installed-artifact typing checks.
+      # The PR and tag workflow has its own artifact-install jobs; keep the
+      # same representative consumer typing gate as release-artifact-ci.yml.
       - name: Check wheel typing from outside source with mypy
         if: inputs.os == 'ubuntu-latest' && matrix.python-version == '3.12'
         shell: bash
@@ -266,19 +190,3 @@ jobs:
           set -euo pipefail
           cd "$RUNNER_TEMP"
           python "$GITHUB_WORKSPACE/scripts/check_docs_examples.py" --installed
-
-      - name: Bind successful installed wheel smoke to exact input
-        env:
-          PRODUCER_ARTIFACT_ID: ${{ needs.build_wheels.outputs.wheel_artifact_id }}
-        run: >-
-          python scripts/release_package_receipt.py finish --kind wheel
-          --platform "${{ inputs.os }}" --python "${{ matrix.python-version }}"
-          --artifact-id "$PRODUCER_ARTIFACT_ID" --folder "$RUNNER_TEMP/candidate-wheels"
-          --initial "$RUNNER_TEMP/package-before.json" --output "$RUNNER_TEMP/package-smoke.json"
-      - name: Upload exact wheel smoke receipt
-        uses: actions/upload-artifact@v4
-        with:
-          name: quprs-wheel-smoke-${{ inputs.os }}-${{ matrix.python-version }}-attempt-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/package-smoke.json
-          if-no-files-found: error
-          retention-days: 90

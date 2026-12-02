@@ -121,7 +121,46 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  prepare-registry-notices:
+    name: Prepare required registry notices for qualification wheel
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == 'PhysicsQoo/QuPRS' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: false
+          fetch-depth: 0
+
+      - name: Install build tool
+        run: pip install build maturin
+
+      - name: Clean up existing dist directory
+        run: rm -rf dist/
+
+      - name: Build sdist with build module
+        run: python -m build --sdist
+
+      - name: Seal and verify extracted sdist Cargo lock
+        run: |
+          python scripts/seal_sdist_lock.py --self-test
+          python scripts/seal_sdist_lock.py --dist-dir dist
+
+      - name: Prepare shared native Rust source candidate (no compilation)
+        run: python scripts/stage_native_wheel_source.py --dist-dir dist --out "$RUNNER_TEMP/quprs-native-source"
+
+      - name: Prepare one shared registry notice payload
+        run: python scripts/seal_native_wheel_notices.py prepare --source "$RUNNER_TEMP/quprs-native-source" --payload "$RUNNER_TEMP/quprs-registry-notices/notices.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quprs-registry-notice-payload
+          path: ${{ runner.temp }}/quprs-registry-notices/notices.zip
+          if-no-files-found: error
+
   released-wheel-workflow:
+    needs: [prepare-registry-notices]
     name: Reuse actual release wheel builder and installed smoke
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == 'PhysicsQoo/QuPRS' }}
     uses: ./.github/workflows/platform-wheel-ci.yml

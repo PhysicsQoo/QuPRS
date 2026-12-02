@@ -1,4 +1,4 @@
-# Temporary versioned recipient replay; never merge into production.
+# Temporary release-only final delivery; never merge this workflow.
 name: Opt-in Native Solver Lifecycle and Fixed-host Evidence
 on:
   push:
@@ -8,11 +8,11 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: quprs-v0182-delivery-replay
+  group: quprs-v0182-final-delivery
   cancel-in-progress: false
 jobs:
-  offline-replay:
-    name: Offline source and Browser target graph (no builds)
+  final-delivery:
+    name: Assemble exact release request and final delivery (no builds)
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -23,92 +23,25 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: '1.100.1'
-          targets: wasm32-unknown-unknown
-      - name: Verify frozen source and run existing recipient replay
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Verify frozen engineering source and bounded historical witness policy
         run: |
           set -euo pipefail
           test "$(git rev-parse c1ade7c0862bb5f6ab041083e0dfd970362701b1^{tree})" = 'ad8aa5c7ad7f309782b94486edb78aa51f58a193'
           git merge-base --is-ancestor c1ade7c0862bb5f6ab041083e0dfd970362701b1 HEAD
-          git worktree add --detach "$RUNNER_TEMP/engineering" c1ade7c0862bb5f6ab041083e0dfd970362701b1
-          python scripts/replay_v0182_delivery.py source "$RUNNER_TEMP/replay-input" "$RUNNER_TEMP/replay-output" "$RUNNER_TEMP/engineering"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: quprs-v0182-offline-source-browser-replay
-          path: ${{ runner.temp }}/replay-output/evidence/
-          if-no-files-found: error
-          retention-days: 90
-      - uses: actions/upload-artifact@v4
-        with:
-          name: quprs-v0182-versioned-source-only
-          path: ${{ runner.temp }}/replay-output/retained-source/
-          if-no-files-found: error
-          retention-days: 90
-      - uses: actions/upload-artifact@v4
-        with:
-          name: quprs-v0182-relink-replay
-          path: ${{ runner.temp }}/replay-output/retained-relink/
-          if-no-files-found: error
-          retention-days: 90
-  bound-wheel:
-    name: Final bound wheel CP312 (${{ matrix.platform }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {platform: linux-x64, os: ubuntu-latest}
-          - {platform: linux-arm64, os: ubuntu-24.04-arm}
-          - {platform: macos-intel, os: macos-15-intel}
-          - {platform: macos-arm64, os: macos-15}
-    env:
-      PLATFORM: ${{ matrix.platform }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Retrieve exact repacked wheel
+          python scripts/test_release_relink_delta.py
+      - name: Stage request and exact final delivery using reviewed source and wheel bytes
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python scripts/replay_v0182_delivery.py wheel "$RUNNER_TEMP/bound-input" "$RUNNER_TEMP/bound-wheel" "$PLATFORM"
-      - name: Install native runtime dependencies
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ "$RUNNER_OS" == "macOS" ]]; then
-            brew install gmp mpfr zlib
-          else
-            sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT sh scripts/install_linux_deps.sh --apt-packages-no-recommends libgmp10 libmpfr6 zlib1g
-          fi
-      - name: Install exact bound wheel and run existing smoke
-        shell: bash
-        run: |
-          set -euo pipefail
-          python -m venv "$RUNNER_TEMP/bound-venv"
-          source "$RUNNER_TEMP/bound-venv/bin/activate"
-          python -m pip install "$RUNNER_TEMP/bound-wheel/"*.whl
-          cd "$RUNNER_TEMP"
-          python "$GITHUB_WORKSPACE/scripts/release_artifact_smoke.py" --expected-version 0.18.2 --require-rawmocs-native
-          mkdir -p "$RUNNER_TEMP/bound-evidence"
-          python - <<'PY'
-          import hashlib,json,os
-          from pathlib import Path
-          p=Path(os.environ["RUNNER_TEMP"]);r=json.loads((p/"bound-wheel/binding-row.json").read_text())
-          h=hashlib.sha256((p/"bound-wheel"/r["wheel"]).read_bytes()).hexdigest()
-          assert h==r["staged_wheel_sha256"] and r["platform"]==os.environ["PLATFORM"]
-          (p/"bound-evidence/receipt.json").write_text(json.dumps({"status":"BOUND_WHEEL_INSTALLED_PASS","platform":r["platform"],"sha256":h,"distribution_authorized":False},sort_keys=True)+"\n")
-          PY
+        run: python scripts/stage_v0182_final_delivery.py "$RUNNER_TEMP/final-input" "$RUNNER_TEMP/final-output"
       - uses: actions/upload-artifact@v4
         with:
-          name: quprs-v0182-bound-smoke-${{ matrix.platform }}
-          path: ${{ runner.temp }}/bound-evidence/
+          name: quprs-v0182-release-request-candidate
+          path: ${{ runner.temp }}/request-output/
+          if-no-files-found: error
+          retention-days: 90
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quprs-v0182-final-delivery-candidate
+          path: ${{ runner.temp }}/final-output/
           if-no-files-found: error
           retention-days: 90

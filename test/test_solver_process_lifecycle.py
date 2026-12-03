@@ -294,11 +294,18 @@ def test_rust_public_api_keeps_solver_failure_distinct(monkeypatch, tmp_path, fa
         )
         assert result.equivalent == "Timeout", result.equivalent
     else:
-        with pytest.raises(ValueError, match="Verification Engine Failed"):
-            check_equivalence(
+        # This case tests exit-status propagation, not scheduling latency.
+        # The Python bridge floors the remaining budget to whole seconds,
+        # leaving at most one second with timeout=2 under a loaded runner.
+        try:
+            result = check_equivalence(
                 identity, hh, backend="rust", method="wmc_only",
-                tool_name="gpmc", timeout=2,
+                tool_name="gpmc", timeout=15,
             )
+        except ValueError as error:
+            assert "Verification Engine Failed: gpmc failed: status=exit status: 7" in str(error)
+        else:
+            pytest.fail(f"expected GPMC exit 7; got equivalent={result.equivalent!r}")
 
 
 @pytest.mark.parametrize("backend", ["python", "rust"])

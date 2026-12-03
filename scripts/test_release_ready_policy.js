@@ -204,7 +204,8 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.doesNotMatch(preflight, /id-token: write/, "Preflight must not request publishing credentials");
     assert.match(preflight, /CRATES_IO_PUBLISH_ENABLED: \$\{\{ vars\.QUPRS_CRATES_IO_PUBLISH_ENABLED \}\}/);
     assert.match(preflight, /CRATES_IO_PUBLISH_ENABLED" != "true"/);
-    assert.match(preflight, /scripts\/prepare_admitted_release\.py/);
+    assert.match(preflight, /scripts\/prepare_admitted_release\.py --publish-source/);
+    assert.match(preflight, /contents: write/, "Only the approved source-only delivery uses this permission");
     assert.doesNotMatch(preflight, /cargo (?:package|publish)|maturin|cibuildwheel/);
     const candidate = getJob(yaml, "candidate_artifacts");
     assert.match(candidate, /!\(github\.event_name == 'push' && github\.ref_type == 'tag'\)/);
@@ -234,7 +235,7 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.doesNotMatch(preflight, /cargo publish --manifest-path .* --registry crates-io/,
       "Native preflight must never upload to crates.io");
     assert.doesNotMatch(preflight, /action-gh-release|gh-action-pypi-publish/,
-      "Preflight must never publish either registry or GitHub Release");
+      "Preflight must never publish either registry or the official package GitHub Release");
 
     assert.match(python, /needs: \[verify_release_ref, rust_preflight\]/,
       "Python publishing must depend on successful native preflight");

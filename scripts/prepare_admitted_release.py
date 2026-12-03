@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only admission of exact pre-Tag release bytes; no registry credentials."""
+"""Admit exact reviewed pre-Tag release bytes; no registry credentials."""
 import hashlib
 import json
 import os
@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import urllib.error
 import urllib.request
 import zipfile
 
@@ -239,6 +240,77 @@ def source_delivery(url,expected):
     require(digest.hexdigest()==expected,"public source delivery digest mismatch")
 
 
+def optional_api(path):
+    """Only a real HTTP 404 is absence; network or permission errors are fatal."""
+    result=subprocess.run(["gh","api",f"/repos/{REPO}/{path}"],capture_output=True,text=True,timeout=180)
+    if result.returncode:
+        if "(HTTP 404)" in result.stderr:
+            return None
+        result.check_returncode()
+    return json.loads(result.stdout)
+
+
+def ensure_public_source(a,r,source):
+    """Publish only the two explicitly reviewed source assets, never overwrite."""
+    require(a["distribution_authorized"] is True and a["publication_authorized"] is True
+            and all(a[k]=="PASS" for k in ("license_review","corresponding_source_review","relink_review")),
+            "explicit current source distribution approval required")
+    version=a["version"]; tag="source-v"+version
+    head=os.environ["GITHUB_SHA"]
+    require(os.environ.get("GITHUB_REPOSITORY")==REPO and os.environ.get("GITHUB_REF")=="refs/tags/v"+version
+            and re.fullmatch(r"[a-f0-9]{40}",head) is not None
+            and run("git","rev-parse","HEAD").decode().strip()==head,"not trusted source publication tag")
+    names={r["source_archive"]["name"]:(a["source_delivery_url"],r["source_archive"]["sha256"]),
+           f"quprs-v{version}-source-delivery.zip":(a["source_guide_url"],a["delivery"]["guide_sha256"])}
+    require(set(names)=={f"quprs-v{version}-source-only-candidate.tar.gz",f"quprs-v{version}-source-delivery.zip"},
+            "source delivery inventory")
+    missing=False
+    for name,(url,digest) in names.items():
+        with (source/name).open("rb") as f:
+            require(hashlib.file_digest(f,"sha256").hexdigest()==digest,"staged source digest "+name)
+        try:
+            source_delivery(url,digest)
+        except urllib.error.HTTPError as exc:
+            if exc.code!=404: raise
+            missing=True
+    if not missing:
+        return
+    prefix=f"https://github.com/{REPO}/releases/download/{tag}/"
+    require(all(url==prefix+name for name,(url,_) in names.items()),"noncanonical source publication destination")
+    release=optional_api("releases/tags/"+tag)
+    ref=optional_api("git/ref/tags/"+tag)
+    require(ref is None or (ref["object"]["type"]=="commit" and ref["object"]["sha"]==head),
+            "existing source tag targets another commit")
+    if release is None:
+        run("gh","release","create",tag,*(str(source/n) for n in names),"--repo",REPO,
+            "--target",head,"--title","Corresponding source for v"+version,
+            "--notes","Reviewed corresponding source and rebuild/relink guide only. Not a package release.",
+            "--prerelease","--latest=false")
+    else:
+        require(release["tag_name"]==tag and (ref is not None or
+                (release["draft"] is True and release["target_commitish"]==head)),"source release identity")
+        assets=release["assets"]; by_name={x["name"]:x for x in assets}
+        require(len(by_name)==len(assets) and set(by_name)<=set(names),"unexpected source release assets")
+        for name,row in by_name.items():
+            require(row.get("digest")=="sha256:"+names[name][1],"existing source asset digest "+name)
+        absent=[str(source/n) for n in names if n not in by_name]
+        if absent:
+            run("gh","release","upload",tag,*absent,"--repo",REPO)
+        if release["draft"]:
+            run("gh","release","edit",tag,"--repo",REPO,"--draft=false","--prerelease","--latest=false")
+    # Confirm the new source-only release identity before any registry publication.
+    published=api("releases/tags/"+tag); published_ref=api("git/ref/tags/"+tag)
+    require(published["tag_name"]==tag and published["draft"] is False
+            and published_ref["object"]["type"]=="commit" and published_ref["object"]["sha"]==head,
+            "published source release identity")
+    rows=published["assets"]
+    require(len(rows)==len(names) and {x["name"]:x.get("digest") for x in rows}
+            =={n:"sha256:"+h for n,(_,h) in names.items()},"published source asset inventory")
+    for url,digest in names.values():
+        source_delivery(url,digest)
+    print("PUBLIC_CORRESPONDING_SOURCE_READBACK_PASS",tag,flush=True)
+
+
 def check_tree(a,r):
     require(os.environ.get("GITHUB_REPOSITORY")==REPO and os.environ.get("GITHUB_REF")==f"refs/tags/v{a['version']}","not trusted version tag")
     head=run("git","rev-parse","HEAD").decode().strip()
@@ -386,7 +458,7 @@ def replay_candidate(found,out,root):
     return a
 
 
-def prepare(a,out,root):
+def prepare(a,out,root,*,publish_source=False):
     r=read_request(a,root)
     check_tree(a,r)
     collect_inputs(a,r,out,root)
@@ -395,8 +467,11 @@ def prepare(a,out,root):
     with archive(a["delivery"],root,"final-delivery") as z:
         stage_delivery(a,r,z,out)
     source=out/"source"
-    source_delivery(a["source_delivery_url"],r["source_archive"]["sha256"])
-    source_delivery(a["source_guide_url"],a["delivery"]["guide_sha256"])
+    if publish_source:
+        ensure_public_source(a,r,source)
+    else:
+        source_delivery(a["source_delivery_url"],r["source_archive"]["sha256"])
+        source_delivery(a["source_guide_url"],a["delivery"]["guide_sha256"])
     (source/"source-guide-url.txt").write_text(a["source_guide_url"]+"\n")
     (source/"source-delivery-url.txt").write_text(a["source_delivery_url"]+"\n")
     print("EXACT_RELEASE_ARTIFACT_ADMISSION_PASS",r["engineering_tree"],flush=True)
@@ -414,10 +489,11 @@ def main():
             with tempfile.TemporaryDirectory() as tmp:
                 replay_candidate(found,Path(sys.argv[2]).resolve(),Path(tmp))
         return
-    require(len(sys.argv)==2,"usage: prepare_admitted_release.py OUTPUT | --discover | --replay-candidate OUTPUT")
+    publish_source=len(sys.argv)==3 and sys.argv[1]=="--publish-source"
+    require(len(sys.argv)==2 or publish_source,"usage: prepare_admitted_release.py [--publish-source] OUTPUT | --discover | --replay-candidate OUTPUT")
     a=approval(REQUEST_PATH)
     with tempfile.TemporaryDirectory() as tmp:
-        prepare(a,Path(sys.argv[1]).resolve(),Path(tmp))
+        prepare(a,Path(sys.argv[-1]).resolve(),Path(tmp),publish_source=publish_source)
 
 
 if __name__=="__main__":

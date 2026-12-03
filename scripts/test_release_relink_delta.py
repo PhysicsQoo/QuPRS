@@ -721,5 +721,81 @@ class AutoCandidateProducerTests(unittest.TestCase):
                 replay_candidate({**found,"distribution_authorized":True},root/"rejected",root)
 
 
+
+class PublicSourceDeliveryTests(unittest.TestCase):
+    def test_approved_source_publish_reuses_or_creates_without_overwriting(self):
+        import os
+        import urllib.error
+        from prepare_admitted_release import ensure_public_source
+        version="0.18.3";head="a"*40;tag="source-v"+version
+        name=f"quprs-v{version}-source-only-candidate.tar.gz"
+        guide=f"quprs-v{version}-source-delivery.zip"
+        prefix=f"https://github.com/PhysicsQoo/QuPRS/releases/download/{tag}/"
+        a={"version":version,"distribution_authorized":True,"publication_authorized":True,
+           "license_review":"PASS","corresponding_source_review":"PASS","relink_review":"PASS",
+           "source_delivery_url":prefix+name,"source_guide_url":prefix+guide,
+           "delivery":{"guide_sha256":sha(b"guide")}}
+        r={"source_archive":{"name":name,"sha256":sha(b"source")}}
+        env={"GITHUB_REPOSITORY":"PhysicsQoo/QuPRS","GITHUB_REF":"refs/tags/v"+version,"GITHUB_SHA":head}
+        def not_found():
+            return urllib.error.HTTPError(prefix,404,"Not Found",None,None)
+        full_release={"tag_name":tag,"draft":False,"assets":[
+            {"name":name,"digest":"sha256:"+sha(b"source")},
+            {"name":guide,"digest":"sha256:"+sha(b"guide")}]}
+        ref={"object":{"type":"commit","sha":head}}
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,env), \
+             patch("prepare_admitted_release.api",side_effect=lambda path: full_release if path.startswith("releases/") else ref):
+            root=Path(tmp);(root/name).write_bytes(b"source");(root/guide).write_bytes(b"guide")
+            with patch("prepare_admitted_release.run",return_value=head.encode()) as run, \
+                 patch("prepare_admitted_release.source_delivery"), \
+                 patch("prepare_admitted_release.optional_api") as api:
+                ensure_public_source(a,r,root)
+                api.assert_not_called()
+                self.assertEqual(run.call_count,1)
+            with patch("prepare_admitted_release.run",return_value=head.encode()) as run, \
+                 patch("prepare_admitted_release.source_delivery",side_effect=[not_found(),not_found(),None,None]), \
+                 patch("prepare_admitted_release.optional_api",side_effect=[None,None]):
+                ensure_public_source(a,r,root)
+                args=run.call_args.args
+                self.assertEqual(args[:4],("gh","release","create",tag))
+                self.assertIn(head,args)
+                self.assertNotIn("--clobber",args)
+            release={"tag_name":tag,"draft":False,"assets":[{"name":name,"digest":"sha256:"+sha(b"source")}]}
+            with patch("prepare_admitted_release.run",return_value=head.encode()) as run, \
+                 patch("prepare_admitted_release.source_delivery",side_effect=[None,not_found(),None,None]), \
+                 patch("prepare_admitted_release.optional_api",side_effect=[release,ref]):
+                ensure_public_source(a,r,root)
+                self.assertEqual(run.call_args.args[:5],("gh","release","upload",tag,str(root/guide)))
+                self.assertNotIn("--clobber",run.call_args.args)
+            for bad in ({**a,"publication_authorized":False},{**a,"license_review":"PENDING"}):
+                with patch("prepare_admitted_release.run") as run,self.assertRaises(ValueError):
+                    ensure_public_source(bad,r,root)
+                run.assert_not_called()
+            for bad_ref,bad_release in (({"object":{"type":"commit","sha":"b"*40}},release),
+                  (ref,{**release,"assets":[{"name":name,"digest":"sha256:"+"0"*64}]})):
+                with patch("prepare_admitted_release.run",return_value=head.encode()) as run, \
+                     patch("prepare_admitted_release.source_delivery",side_effect=[None,not_found()]), \
+                     patch("prepare_admitted_release.optional_api",side_effect=[bad_release,bad_ref]),self.assertRaises(ValueError):
+                    ensure_public_source(a,r,root)
+                self.assertEqual(run.call_count,1)
+            draft={**release,"draft":True,"target_commitish":head}
+            with patch("prepare_admitted_release.run",return_value=head.encode()) as run, \
+                 patch("prepare_admitted_release.source_delivery",side_effect=[not_found(),not_found(),None,None]), \
+                 patch("prepare_admitted_release.optional_api",side_effect=[draft,None]):
+                ensure_public_source(a,r,root)
+                self.assertEqual(run.call_args_list[-2].args[:5],("gh","release","upload",tag,str(root/guide)))
+                self.assertEqual(run.call_args.args[:4],("gh","release","edit",tag))
+            with patch("prepare_admitted_release.run",return_value=head.encode()) as run, \
+                 patch("prepare_admitted_release.source_delivery",side_effect=urllib.error.HTTPError(prefix,503,"Unavailable",None,None)), \
+                 patch("prepare_admitted_release.optional_api") as api,self.assertRaises(urllib.error.HTTPError):
+                ensure_public_source(a,r,root)
+                api.assert_not_called()
+                self.assertEqual(run.call_count,1)
+            (root/guide).write_bytes(b"changed")
+            with patch("prepare_admitted_release.run",return_value=head.encode()) as run, \
+                 patch("prepare_admitted_release.source_delivery"),self.assertRaisesRegex(ValueError,"staged source digest"):
+                ensure_public_source(a,r,root)
+            self.assertEqual(run.call_count,1)
+
 if __name__ == "__main__":
     unittest.main()

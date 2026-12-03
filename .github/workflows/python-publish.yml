@@ -183,7 +183,8 @@ jobs:
     runs-on: ubuntu-24.04
     environment: crates-io
     permissions:
-      contents: read
+      # Source-only release delivery follows exact reviewed-byte admission.
+      contents: write
       actions: read
     steps:
       - uses: actions/checkout@v4
@@ -198,7 +199,7 @@ jobs:
       - name: Download and admit exact reviewed artifact bytes
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/prepare_admitted_release.py "$RUNNER_TEMP/admitted"
+        run: python3 scripts/prepare_admitted_release.py --publish-source "$RUNNER_TEMP/admitted"
       - uses: actions/upload-artifact@v4
         with:
           name: pypi-release-admitted

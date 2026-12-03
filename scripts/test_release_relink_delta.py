@@ -96,7 +96,8 @@ class RelinkDeltaTests(unittest.TestCase):
         with self.assertRaises(ValueError):check_delta_pin(a,d,{PROOF:raw+b" "},review_only=True)
 
     def test_assemble_direct_witness_anchor(self):
-        from release_relink_delta import assemble_source_candidate, bind_external_wheels, PLATFORMS, WITNESS, file_sha
+        from release_relink_delta import assemble_source_candidate, bind_external_wheels, PLATFORMS, WITNESS, ROUTE_FILES, RECIPE, PROOF, file_sha
+        from release_delivery import assemble_delivery, check_site, check_wheel
         from seal_native_wheel_notices import record_hash
         import csv
         with tempfile.TemporaryDirectory() as tmp:
@@ -177,7 +178,8 @@ class RelinkDeltaTests(unittest.TestCase):
                 link_dir.mkdir()
                 current_native = {**external, FIRST_PARTY_NATIVE: b"\x7fELFnew"}
                 write_wheel(raw_dir / name, {**current_native,
-                    prefix + "METADATA": ("Metadata-Version: 2.4\nName: quprs\nVersion: " + version + "\n\n").encode(),
+                    prefix + "METADATA": ("Metadata-Version: 2.4\nName: quprs\nVersion: " + version + "\nLicense-File: NOTICE.md\n\n").encode(),
+                    prefix + "licenses/NOTICE.md": b"Original notice\n",
                     prefix + "quprs-registry-source.json": encode({"tree": tree, "source_archive_sha256": rust_sha}),
                     "QuPRS/utils/wmc_tools/quprs-rustc.txt": ("release: " + compiler + "\ncommit-hash: " + "c" * 40 + "\n").encode()})
                 raw_hash = file_sha(raw_dir / name)
@@ -204,6 +206,10 @@ class RelinkDeltaTests(unittest.TestCase):
             guide = io.BytesIO()
             with zipfile.ZipFile(guide, "w") as z:
                 z.writestr(WITNESS, encode(witness))
+                for n in ROUTE_FILES:
+                    if n != WITNESS:
+                        z.writestr(n, b"original route")
+                z.writestr(RECIPE, (old_sha+" "+old_tree+' len(m["sources"])=='+str(len(om["sources"]))).encode())
             request = {"engineering_tree": old_tree, "source_archive": {"sha256": old_sha},
                        "sdist": {}, "wheels": old_request_wheels, "dev_revision": "f" * 40}
             delivery = {"status": "FINAL_DELIVERY_CANDIDATE_ONLY", "version": "0.18.0",
@@ -216,7 +222,7 @@ class RelinkDeltaTests(unittest.TestCase):
                         "source_delivery_url": "source", "source_guide_url": "guide",
                         "delivery": {"sha256": sha(encode(delivery)), "guide_sha256": sha(guide.getvalue()),
                                      "browser_sha256": sha(b"browser"), "browser_source_revision": "f" * 40}}
-            history = {"tag": "v0.18.0", "approval_raw": encode(approval), "request_raw": encode(request),
+            history = {"tag": "v0.18.0", "commit": "1"*40, "tag_object": "2"*40, "approval_raw": encode(approval), "request_raw": encode(request),
                        "delivery_raw": encode(delivery), "source": old_source, "guide": guide.getvalue()}
             binding = bind_external_wheels(history, version, tree, "e" * 40, packages, native, anchor_dist, dist)
             self.assertEqual(len(binding["wheels"]), 4)
@@ -232,6 +238,58 @@ class RelinkDeltaTests(unittest.TestCase):
             self.assertEqual(manifest["external_exact_identity"], 20)
             self.assertFalse(manifest["distribution_authorized"])
             self.assertEqual({n: manifest["sources"][n] for n in retained}, {n: sha(b) for n, b in retained.items()})
+            source = one / filename
+            srcsha = file_sha(source)
+            offline = root / "offline"; offline.mkdir()
+            (offline / RECIPE).write_bytes((srcsha+" "+tree+' len(m["sources"])=='+str(len(manifest["sources"]))).encode())
+            (offline / "prepare_browser_core_vendor.py").write_bytes(b"recipe")
+            wasm = {"pkg/quprs_web_bg.wasm": b"core", "engines/gpmc.wasm": b"gpmc",
+                    "engines/phase.wasm": b"phase", "engines/rawmocs/rawmocs.wasm": b"rawmocs"}
+            hashes = {n: sha(b) for n,b in wasm.items()}
+            site = {**wasm, "source-sha.txt": binding["revision"].encode(), "NOTICE.md": b"Original notice",
+                    "build-provenance.json": encode({"source_sha": binding["revision"],
+                        "core_wasm_sha256": hashes["pkg/quprs_web_bg.wasm"], "gpmc_wasm_sha256": hashes["engines/gpmc.wasm"],
+                        "phase_wasm_sha256": hashes["engines/phase.wasm"], "rawmocs_wasm_sha256": hashes["engines/rawmocs/rawmocs.wasm"]})}
+            offraw = encode({"status": "V0183_OFFLINE_SOURCE_AND_BROWSER_TARGET_PASS", "engineering_tree": tree,
+                "source_revision": binding["revision"], "source_archive_sha256": srcsha, "native_source_sha256": rust_sha,
+                "distribution_authorized": False, "publication_authorized": False, "core_wasm_sha256": hashes["pkg/quprs_web_bg.wasm"],
+                "workspace_sha256": sha(b"workspace"), "notice_payload": {"licenses/quprs-core/NOTICE": sha(b"license")}})
+            (offline/"offline-source-browser-replay.json").write_bytes(offraw)
+            url = "https://github.com/PhysicsQoo/QuPRS/releases/download/source-v"+version+"/"
+            pointers = (url+filename+"\n"+url+"quprs-v"+version+"-source-delivery.zip").encode()
+            prepared = {**site, "NOTICE.md": site["NOTICE.md"]+pointers, "SOURCE_DELIVERY.md": pointers,
+                        "engines/sources/quprs-core/REBUILD.md": pointers, "THIRD_PARTY_NOTICES.md": pointers,
+                        "licenses/quprs-core/NOTICE": b"license", "core-target-notice-review.json": offraw,
+                        "engines/sources/quprs-core/quprs-core-workspace.tar.gz": b"workspace",
+                        "engines/sources/quprs-core/prepare_browser_core_vendor.py": b"recipe"}
+            tested_zip, prepared_zip = root/"tested.zip", root/"prepared.zip"
+            def write_site(path, members):
+                with zipfile.ZipFile(path, "w") as z:
+                    for n,b in members.items():z.writestr(n,b)
+            write_site(tested_zip, site); write_site(prepared_zip, prepared)
+            current = {"version": version, "status": "RELEASE_REQUEST_CANDIDATE_ONLY",
+                       "engineering_tree": tree, "revision": binding["revision"], "dev_revision": binding["revision"],
+                       "distribution_authorized": False, "publication_authorized": False,
+                       "source_archive": {"name": filename, "sha256": srcsha},
+                       "wheels": {x["wheel"]: {"platform": x["platform"], "sha256": x["staged_wheel_sha256"]}
+                                  for x in binding["wheels"]},
+                       "sdist": nr["sdist"], "offline_source_browser_receipt_sha256": sha(offraw),
+                       "tested_browser_zip_sha256": file_sha(tested_zip), "prepared_browser_zip_sha256": file_sha(prepared_zip)}
+            final_args=(history,encode(current),dist,source,relink/"relink-witness.json",offline,tested_zip,prepared_zip)
+            final=root/"final"
+            result=assemble_delivery(*final_args,final)
+            self.assertEqual(result,assemble_delivery(*final_args,root/"final-again"))
+            self.assertFalse(result["publication_authorized"])
+            self.assertEqual(result["browser"]["wasm"],hashes)
+            self.assertIn(PROOF,check_site((final/result["browser"]["name"]).read_bytes(),result))
+            for n,row in result["wheels"].items():
+                check_wheel((dist/n).read_bytes(),(final/"wheels"/row["platform"]/n).read_bytes(),row,result["delivery"])
+            prepared["engines/gpmc.wasm"] += b"changed"
+            write_site(prepared_zip,prepared)
+            current["prepared_browser_zip_sha256"]=file_sha(prepared_zip)
+            with self.assertRaisesRegex(ValueError,"tested Browser payload changed"):
+                assemble_delivery(history,encode(current),*final_args[2:],root/"invalid-delivery")
+            self.assertFalse((root/"invalid-delivery").exists())
             changed = copy.deepcopy(binding)
             changed["wheels"][0]["staged_wheel_sha256"] = sha(b"changed")
             bp.write_bytes(encode(changed))

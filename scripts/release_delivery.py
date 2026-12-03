@@ -197,7 +197,13 @@ def assemble_delivery(history, request_raw, dist, source, relink, offline, teste
             ". The current delta checks unchanged external binary and source identities; "
             "it is not a new external runtime relink test. Current representative native relink "
             "and offline source reconstruction evidence are recorded separately in the guide.\n").encode()
-    guide["RELINK.md"]=b"# QuPRS source delivery and relinking\n"+notice
+    guide["RELINK.md"]=b"# QuPRS source delivery and relinking\n"+notice+(
+        "\nDownload and verify the source archive above, then extract this guide. "
+        "To reconstruct the exact external source inputs offline, run:\n\n"
+        "```sh\npython3 "+RECIPE+" "+source_name+" external-reconstructed\n```\n\n"
+        "The output directory must not exist. Consult the preserved external-relink-route.json "
+        "and source-relink-index.json for the historical relink scope; this reconstruction "
+        "command does not itself rebuild or run the modified library.\n").encode()
     guide["SOURCE_DELIVERY.md"]=guide["RELINK.md"]
 
     # Preserve all tested runtime bytes. Supplemental recipient material is

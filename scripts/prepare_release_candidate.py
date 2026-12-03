@@ -80,7 +80,15 @@ def plan():
     version,revision,tree=identity()
     previous=approval(REQUEST_PATH)
     require(version_key(version)>=version_key(previous["version"]),"release version went backwards")
-    want=version_key(version)>version_key(previous["version"])
+    # The committed request remains a historical review anchor. A normal
+    # dev-to-main PR at the already published version must not rebuild delivery.
+    import tomllib
+    event=json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes())
+    base=event["pull_request"]["base"]["sha"]
+    require(len(base)==40 and all(x in "0123456789abcdef" for x in base),"promotion base")
+    base_version=tomllib.loads(git("show",base+":rust/Cargo.toml"))["workspace"]["package"]["version"]
+    require(version_key(version)>=version_key(base_version),"release version went backwards")
+    want=version_key(version)>version_key(base_version) and version_key(version)>version_key(previous["version"])
     browser=select_browser(revision) if want else None
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as f:
         f.write("delivery="+str(want).lower()+"\n")

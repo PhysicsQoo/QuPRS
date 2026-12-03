@@ -529,9 +529,9 @@ def stage_delivery(a,r,z,out,*,review_only=False):
     print("FINAL_DELIVERY_REPLAY_PASS",len(replacements),"browser_files",d["browser"]["file_count"],flush=True)
     return d
 
-def stage_released_browser(release_dir,out):
+def stage_released_browser(release_dir,out,approval_path=None):
     from prepare_admitted_release import approval,REQUEST_PATH,check_source_scope,source_delivery
-    a=approval(REQUEST_PATH)
+    a=approval(approval_path or REQUEST_PATH)
     data=(release_dir/"release-request.json").read_bytes()
     require(sha(data)==a["request"]["sha256"],"published request digest")
     r=json.loads(data)
@@ -551,7 +551,7 @@ def stage_released_browser(release_dir,out):
 
 def main():
     # Keep the existing stable Pages invocation unchanged.
-    if len(sys.argv)==3 and sys.argv[1] not in {'assemble','prepare-browser'}:
+    if len(sys.argv) in (3,4) and sys.argv[1] not in {'assemble','prepare-browser'}:
         stage_released_browser(*(Path(x).resolve() for x in sys.argv[1:]))
         return
     import argparse

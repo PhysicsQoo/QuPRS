@@ -100,7 +100,9 @@ def classify(paths: list[str]) -> dict[str, bool]:
                 any(segment in {".", ".."} for segment in path.split("/"))):
             raise ValueError(f"Unsafe changed path: {path!r}")
         # Independently compiled native unit tests cannot change site products.
-        if path == "rust/quprs/src/wmc/count_parser_tests.rs":
+        if path in {"rust/quprs/src/wmc/count_parser_tests.rs",
+                    "rust/quprs/src/wmc/repeated_precise_weight_tests.rs",
+                    "rust/quprs/src/wmc/exact_unweighted_count_tests.rs"}:
             continue
         if path in ALL_GATE:
             return {key: True for key in ROUTES}

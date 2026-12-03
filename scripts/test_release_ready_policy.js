@@ -211,22 +211,31 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     "release-source-admitted"
   ]
 };
-  const check = (source, names) => {
+  const check = (source, names, publisher = false) => {
     const lines = source.split("\n");
     for (const name of names) {
       const hits = lines.map((line,i) => line === "          name: " + name &&
         lines.slice(Math.max(i-5,0),i).some(x => x.includes("actions/upload-artifact@v4")) ? i : -1).filter(i=>i>=0);
-      assert.equal(hits.length, 1, "Missing unique stable-name upload: " + name);
-      const block = [];
-      for(let i=hits[0]+1; i<lines.length && /^ {10,}\S/.test(lines[i]); i++) block.push(lines[i]);
-      assert.equal(block.filter(line => line === "          overwrite: ${{ github.run_attempt > 1 }}").length, 1,
-        "Missing rerun-only overwrite: " + name);
+      assert.equal(hits.length, publisher ? 2 : 1, "Missing route-specific stable-name upload: " + name);
+      if (publisher) {
+        const guards = hits.map(i=>lines.slice(i-5,i).filter(x=>x.includes("        if: ")).at(-1));
+        assert.deepEqual(guards, ["        if: steps.candidate.outputs.reuse == 'true'",
+                                  "        if: needs.verify_release_ref.outputs.reuse != 'true'"]);
+      }
+      for (const hit of hits) {
+        const block = [];
+        for(let i=hit+1; i<lines.length && /^ {10,}\S/.test(lines[i]); i++) block.push(lines[i]);
+        assert.equal(block.filter(line => line === "          overwrite: ${{ github.run_attempt > 1 }}").length, 1,
+          "Missing rerun-only overwrite: " + name);
+      }
     }
   };
   for (const [file, names] of Object.entries(expected)) {
     const source = fs.readFileSync(".github/workflows/" + file, "utf8");
-    check(source, names);
-    assert.throws(() => check(source.replace("          overwrite: ${{ github.run_attempt > 1 }}", "          overwrite: true"), names));
+    const publisher = file === "python-publish.yml";
+    check(source, names, publisher);
+    assert.throws(() => check(source.replace("          overwrite: ${{ github.run_attempt > 1 }}", "          overwrite: true"), names, publisher));
+    if (publisher) assert.throws(() => check(source.replace("if: steps.candidate.outputs.reuse == 'true'", "if: true"), names, true));
   }
   assert.doesNotMatch(fs.readFileSync(".github/workflows/platform-wheel-ci.yml","utf8"), /name: pypi-release-wheels-/);
   console.log("Stable artifact rerun controls PASS");
@@ -261,7 +270,7 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.match(preflight, /needs: \[verify_release_ref, rebuild_candidate\]/);
     assert.match(preflight, /needs\.verify_release_ref\.result == 'success'/);
     assert.match(preflight, /needs\.verify_release_ref\.outputs\.rebuild == 'false' && needs\.rebuild_candidate\.result == 'skipped'/);
-    assert.match(preflight, /needs\.verify_release_ref\.outputs\.rebuild == 'true' && needs\.rebuild_candidate\.result == 'success'/);
+    assert.match(preflight, /needs\.verify_release_ref\.outputs\.rebuild == 'true' && needs\.verify_release_ref\.outputs\.reuse == 'false' && needs\.rebuild_candidate\.result == 'success'/);
     assert.match(preflight, /QUPRS_REBUILT_CANDIDATE: \$\{\{ needs\.verify_release_ref\.outputs\.rebuild \}\}/);
     const rebuild = getJob(yaml, "rebuild_candidate");
     assert.match(rebuild, /needs: verify_release_ref/);
@@ -273,7 +282,11 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.doesNotMatch(preflight, /id-token: write/, "Preflight must not request publishing credentials");
     assert.match(preflight, /CRATES_IO_PUBLISH_ENABLED: \$\{\{ vars\.QUPRS_CRATES_IO_PUBLISH_ENABLED \}\}/);
     assert.match(preflight, /CRATES_IO_PUBLISH_ENABLED" != "true"/);
-    assert.match(preflight, /scripts\/prepare_admitted_release\.py --publish-source/);
+    assert.match(preflight, /scripts\/prepare_admitted_release\.py --stage-tag/);
+    assert.match(preflight, /scripts\/prepare_admitted_release\.py --publish-staged-source/);
+    assert.match(preflight, /APPROVAL_SHA256: \$\{\{ needs\.verify_release_ref\.outputs\.approval_sha256 \|\| steps\.admit\.outputs\.approval_sha256 \}\}/);
+    assert.ok(preflight.lastIndexOf("actions/upload-artifact@v4") < preflight.indexOf("--publish-staged-source"),
+      "Preserve admitted bytes before first source publication");
     assert.match(preflight, /contents: write/, "Only the approved source-only delivery uses this permission");
     assert.doesNotMatch(preflight, /cargo (?:package|publish)|maturin|cibuildwheel/);
     const candidate = getJob(yaml, "candidate_artifacts");
@@ -290,7 +303,8 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.match(tagVerify, /git\/tags\/\$tag_obj/);
     assert.match(tagVerify, /\.object\.sha == \$head and \.verification\.verified == true/);
     assert.doesNotMatch(tagVerify, /cargo package/);
-    assert.match(tagVerify, /scripts\/prepare_admitted_release\.py --plan-tag-rebuild/);
+    assert.match(tagVerify, /scripts\/prepare_admitted_release\.py --plan-tag-rebuild "\$RUNNER_TEMP\/admitted"/);
+    assert.doesNotMatch(tagVerify, /contents: write|id-token: write|--publish-staged-source/);
     assert.match(preflight, /actions\/upload-artifact@v4/);
     const uploads = preflight.split(/(?=^      - uses: actions\/upload-artifact@v4$)/m)
       .filter(block => block.startsWith("      - uses: actions/upload-artifact@v4"));
@@ -412,7 +426,7 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     ["shorten admitted source retention", x => x.replace(
       /(name: release-source-admitted[\s\S]*?retention-days: )90/, (_match, prefix) => prefix + "7")],
     ["preflight skips exact artifact admission", x => x.replace(
-      "scripts/prepare_admitted_release.py --publish-source", "scripts/unchecked.py --publish-source")],
+      "scripts/prepare_admitted_release.py --publish-staged-source", "scripts/unchecked.py --publish-staged-source")],
     ["rebuild always allocates runners", x => x.replace(
       "if: needs.verify_release_ref.outputs.rebuild == 'true'", "if: true")],
     ["failed rebuild authorizes publishing", x => x.replace(

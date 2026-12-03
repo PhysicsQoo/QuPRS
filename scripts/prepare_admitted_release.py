@@ -5,9 +5,11 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 import urllib.error
 import urllib.request
@@ -65,18 +67,49 @@ def read(z,name):
 def archive(pin,root,label):
     require(type(pin["artifact_id"]) is int and pin["artifact_id"]>0 and hex_digest(pin["zip_sha256"]),"invalid artifact pin "+label)
     endpoint=f"actions/artifacts/{pin['artifact_id']}"
-    meta=api(endpoint)
-    require(meta["id"]==pin["artifact_id"] and meta["digest"]=="sha256:"+pin["zip_sha256"]
-            and not meta["expired"] and meta["workflow_run"]["id"]==pin["run_id"],"artifact metadata "+label)
+    meta=optional_api(endpoint)
+    if meta is None:
+        raise CandidateUnavailable("artifact disappeared: "+label)
+    require(meta["id"]==pin["artifact_id"] and meta["workflow_run"]["id"]==pin["run_id"]
+            and type(meta["expired"]) is bool,"artifact identity "+label)
+    if meta["expired"]:
+        raise CandidateUnavailable("artifact expired: "+label)
+    require(meta["digest"]=="sha256:"+pin["zip_sha256"],"artifact metadata digest "+label)
     path=root/(label+".zip")
-    with path.open("wb") as f:
-        subprocess.run(["gh","api",f"/repos/{REPO}/{endpoint}/zip"],stdout=f,check=True,timeout=180)
-    with path.open("rb") as f:
-        require(hashlib.file_digest(f,"sha256").hexdigest()==pin["zip_sha256"],"artifact digest "+label)
-    z=zipfile.ZipFile(path)
-    require(len(z.namelist())==len(set(z.namelist())),"duplicate ZIP entries")
-    return z
-
+    # Retry only read-only downloads, never an upload. A repeated known
+    # unavailable/corrupt artifact may select the existing Tag build gate.
+    for attempt in range(3):
+        failure=None
+        try:
+            with path.open("wb") as f:
+                result=subprocess.run(["gh","api",f"/repos/{REPO}/{endpoint}/zip"],
+                                      stdout=f,stderr=subprocess.PIPE,timeout=180)
+            if result.returncode:
+                error=result.stderr.decode(errors="replace")
+                if re.search(r"\(HTTP (404|410)\)",error):
+                    failure=CandidateUnavailable("artifact download unavailable: "+label)
+                elif re.search(r"\(HTTP (408|429|5[0-9][0-9])\)",error):
+                    failure=subprocess.CalledProcessError(result.returncode,result.args,stderr=result.stderr)
+                else:
+                    result.check_returncode()
+            else:
+                with path.open("rb") as f:
+                    if hashlib.file_digest(f,"sha256").hexdigest()!=pin["zip_sha256"]:
+                        failure=CandidateUnavailable("artifact download digest mismatch: "+label)
+        except subprocess.TimeoutExpired as exc:
+            failure=exc
+        if failure is None:
+            z=zipfile.ZipFile(path)
+            if len(z.namelist())!=len(set(z.namelist())):
+                z.close()
+                raise ValueError("duplicate ZIP entries")
+            return z
+        path.unlink(missing_ok=True)
+        if attempt==2:
+            raise failure
+        print("Retrying read-only artifact download",label,attempt+1,flush=True)
+        time.sleep(2*(attempt+1))
+    raise AssertionError("unreachable download retry")
 
 def successful_run(run_id,expected_head=None):
     r=api(f"actions/runs/{run_id}")
@@ -638,19 +671,20 @@ def signed_review_scope(previous,version,head):
     return obj,tag,anchor
 
 
-def plan_tag_rebuild(previous,version,head):
+def plan_tag_rebuild(previous,version,head,out,root):
+    """Resolve real reusable bytes before choosing the existing rebuild gate."""
+    require(not out.exists(),"admission staging path already exists")
     if version==previous["version"]:
-        return False  # Explicit historical request retains its original route.
-    signed_review_scope(previous,version,head)
+        return "legacy", ""
     try:
-        discover_candidate(version,head)
-        return False
+        a,r=admit_signed_candidate(previous,version,head,out,root)
     except CandidateUnavailable:
-        # Public source existence is not a cache availability predicate.
-        # Existing source is compared by exact SHA256 after candidate admission;
-        # the normal registry reconciliation also rejects conflicting bytes.
-        # No blanket refusal merely because an earlier upload succeeded.
-        return True
+        # Only a positively identified cache miss selects a build. API,
+        # authorization and receipt/provenance failures remain fail-closed.
+        if out.exists():
+            shutil.rmtree(out)
+        return "rebuild", ""
+    return "reuse", write_admitted_metadata(a,r,out)
 
 
 def admit_signed_candidate(previous,version,head,out,root,*,rebuilt=False):
@@ -674,6 +708,15 @@ def admit_signed_candidate(previous,version,head,out,root,*,rebuilt=False):
     return validate_approval(a),r
 
 
+def write_admitted_metadata(a,r,out):
+    source=out/"source"
+    (source/"source-guide-url.txt").write_text(a["source_guide_url"]+"\n")
+    (source/"source-delivery-url.txt").write_text(a["source_delivery_url"]+"\n")
+    raw=(json.dumps(a,sort_keys=True,indent=2)+"\n").encode()
+    (out/"native"/"stable-request.json").write_bytes(raw)
+    return sha(raw)
+
+
 def complete_admission(a,r,out,*,publish_source):
     source=out/"source"
     if publish_source:
@@ -681,14 +724,30 @@ def complete_admission(a,r,out,*,publish_source):
     else:
         source_delivery(a["source_delivery_url"],r["source_archive"]["sha256"])
         source_delivery(a["source_guide_url"],a["delivery"]["guide_sha256"])
-    (source/"source-guide-url.txt").write_text(a["source_guide_url"]+"\n")
-    (source/"source-delivery-url.txt").write_text(a["source_delivery_url"]+"\n")
-    # Reuse the existing small crate artifact for downstream exact admission.
-    (out/"native"/"stable-request.json").write_text(json.dumps(a,sort_keys=True,indent=2)+"\n")
+    write_admitted_metadata(a,r,out)
     print("EXACT_RELEASE_ARTIFACT_ADMISSION_PASS",r["engineering_tree"],flush=True)
 
 
-def prepare(a,out,root,*,publish_source=False):
+def publish_staged_source(out,expected):
+    """Publish only the exact admitted source handed off by the current run."""
+    from release_delivery import check_receipt
+    path=out/"native"/"stable-request.json"
+    require(hex_digest(expected) and sha(path.read_bytes())==expected,"staged admission digest")
+    a=approval(path)
+    source=out/"source"
+    raw=(source/"release-request.json").read_bytes()
+    require(sha(raw)==a["request"]["sha256"],"staged request digest")
+    r=json.loads(raw)
+    require(r["status"]=="RELEASE_REQUEST_CANDIDATE_ONLY" and r["version"]==a["version"]
+            and r["distribution_authorized"] is False and r["publication_authorized"] is False,
+            "staged request identity")
+    check_tree(a,r)
+    check_receipt(a,r,(source/"final-delivery-candidate.json").read_bytes())
+    ensure_public_source(a,r,source)
+    print("EXACT_RELEASE_ARTIFACT_ADMISSION_PASS",r["engineering_tree"],flush=True)
+
+
+def prepare(a,out,root,*,publish_source=False,stage_only=False):
     r=read_request(a,root)
     check_tree(a,r)
     collect_inputs(a,r,out,root)
@@ -696,6 +755,8 @@ def prepare(a,out,root,*,publish_source=False):
     successful_run(a["delivery"]["run_id"])
     with archive(a["delivery"],root,"final-delivery") as z:
         stage_delivery(a,r,z,out)
+    if stage_only:
+        return write_admitted_metadata(a,r,out)
     complete_admission(a,r,out,publish_source=publish_source)
 
 
@@ -703,14 +764,33 @@ def main():
     if len(sys.argv)==4 and sys.argv[1]=="--publish-github-release":
         publish_github_release(Path(sys.argv[2]).resolve(),Path(sys.argv[3]).resolve())
         return
-    if sys.argv[1:]==["--plan-tag-rebuild"]:
+    if len(sys.argv)==4 and sys.argv[1]=="--publish-staged-source":
+        publish_staged_source(Path(sys.argv[2]).resolve(),sys.argv[3])
+        return
+    if len(sys.argv)==3 and sys.argv[1] in {"--plan-tag-rebuild","--stage-tag"}:
         from release_version import verify_source
         version,_=verify_source()
         head=run("git","rev-parse","HEAD").decode().strip()
-        rebuild=plan_tag_rebuild(approval(REQUEST_PATH),version,head)
-        with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
-            output.write(f"rebuild={str(rebuild).lower()}\n")
-        print("TAG_CANDIDATE_REBUILD",rebuild,flush=True)
+        previous=approval(REQUEST_PATH)
+        out=Path(sys.argv[2]).resolve()
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            if sys.argv[1]=="--plan-tag-rebuild":
+                route,digest=plan_tag_rebuild(previous,version,head,out,root)
+                with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
+                    output.write(f"rebuild={str(route=='rebuild').lower()}\nreuse={str(route=='reuse').lower()}\n")
+                    output.write("approval_sha256="+digest+"\n")
+                print("TAG_CANDIDATE_ROUTE",route,flush=True)
+            else:
+                require(not out.exists(),"admission staging path already exists")
+                if version==previous["version"]:
+                    digest=prepare(previous,out,root,stage_only=True)
+                else:
+                    require(os.environ.get("QUPRS_REBUILT_CANDIDATE")=="true","Tag rebuild route required")
+                    a,r=admit_signed_candidate(previous,version,head,out,root,rebuilt=True)
+                    digest=write_admitted_metadata(a,r,out)
+                with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
+                    output.write("approval_sha256="+digest+"\n")
         return
     if sys.argv[1:]==["--discover"] or (len(sys.argv)==3 and sys.argv[1]=="--replay-candidate"):
         from release_version import verify_source

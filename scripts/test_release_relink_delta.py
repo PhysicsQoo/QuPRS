@@ -232,5 +232,153 @@ class WheelDeliveryTests(unittest.TestCase):
             seal_delivery_wheel(modified,name,{**row,"sha256":sha(modified)},delivery,notice)
 
 
+    def test_final_delivery_assembly_and_replay(self):
+        from release_delivery import assemble_delivery, check_site, stage_delivery
+        from release_relink_delta import PLATFORMS, WITNESS, file_sha
+        from seal_native_wheel_notices import record_hash
+        import csv
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            version, tree, rev="1.0.1","b"*40,"c"*40
+            old_tree="a"*40
+            dist=root/"bound";dist.mkdir()
+            offline=root/"offline";offline.mkdir()
+            ext={"QuPRS/utils/wmc_tools/"+n:b"\x7fELF"+n.encode() for n in ("ganak","gpmc")}
+            ext.update({"lib"+str(i):b"\x7fELF"+str(i).encode() for i in range(3)})
+            native={**ext,FIRST_PARTY_NATIVE:b"\x7fELFnew"}
+            old_wheels={};old_rows={};wheels={}
+            prefix="quprs.dist-info/"
+            for platform in sorted(PLATFORMS):
+                name="quprs-"+platform+".whl"
+                data={**native,prefix+"METADATA":b"Name: quprs\nVersion: 1.0.1\nLicense-File: NOTICE.md\n\nDescription\n",
+                      prefix+"licenses/NOTICE.md":b"Original notice\n"}
+                record=prefix+"RECORD"
+                buf=io.StringIO(newline="")
+                writer=csv.writer(buf,lineterminator="\n")
+                for n,b in sorted(data.items()):
+                    writer.writerow((n,record_hash(b),len(b)))
+                writer.writerow((record,"",""))
+                with zipfile.ZipFile(dist/name,"w") as z:
+                    for n,b in data.items():z.writestr(n,b)
+                    z.writestr(record,buf.getvalue())
+                wheels[name]={"platform":platform,"sha256":file_sha(dist/name)}
+                old_name="old-"+platform+".whl"
+                h=sha(old_name.encode())
+                old_rows[old_name]={"platform":platform,"sha256":h}
+                old_wheels[old_name]={"filename":old_name,"platform":platform,"sha256":h,"original_sha256":h,
+                    "native_members":{n:sha(b) for n,b in {**ext,FIRST_PARTY_NATIVE:b"\x7fELFold"}.items()}}
+            old_files={**{n:b"old" for n in REPLACED_SOURCE},"external/source.tar":b"retained source"}
+            def write_source(path, files, metadata):
+                m={**metadata,"status":"VERSIONED_SOURCE_ONLY_CANDIDATE_ONLY","distribution_authorized":False,
+                   "sources":{n:sha(b) for n,b in files.items()}}
+                with tarfile.open(path,"w:gz") as z:
+                    for n,b in {**files,"source-only-manifest.json":encode(m)}.items():
+                        i=tarfile.TarInfo(n);i.size=len(b);z.addfile(i,io.BytesIO(b))
+                return m
+            old_source=root/"old.tar.gz"
+            om=write_source(old_source,old_files,{"tree":old_tree})
+            old_sha=file_sha(old_source)
+            rust_sha=sha(b"native source")
+            rr=encode({"status":"QUPRS_MODIFIED_MPFR_RELINK_WITNESS_PASS","tree":tree,"source_sha256":rust_sha,
+                       "distribution_authorized":False,"modified_wheel_distributed":False})
+            relink=root/"relink-witness.json";relink.write_bytes(rr)
+            current_files={**old_files,**{n:b"current" for n in REPLACED_SOURCE},
+                           "provenance/v100-source-only-manifest.json":encode(om),
+                           "provenance/v101-crate-admission.json":b"crate",
+                           "provenance/v101-relink-witness.json":rr}
+            source=root/("quprs-v"+version+"-source-only-candidate.tar.gz")
+            nm=write_source(source,current_files,{"tree":tree,"revision":rev,"rust_source_sha256":rust_sha,
+                "historical_source_tree":old_tree,"historical_source_only_sha256":old_sha,
+                "external_exact_identity":20,"staged_wheels":{v["platform"]:v["sha256"] for v in wheels.values()}})
+            srcsha=file_sha(source)
+            witness=encode({"tree":old_tree,"source_sha256":old_sha,"status":"EXTERNAL_MODIFIED_MPFR_RELINK_WITNESS_PASS",
+                "scope":"representative","distribution_authorized":False,"official_wheel_modified":False,
+                "rebuilt_executables_distributed":False,"solver_observations":{n:{"marker":True,"original_count":["1"],
+                    "modified_count":["1"],"original_sha256":sha(ext["QuPRS/utils/wmc_tools/"+n])} for n in ("ganak","gpmc")}})
+            def recipe(digest, t, m):
+                return (digest+" "+t+' len(m["sources"])=='+str(len(m["sources"]))).encode()
+            guide=io.BytesIO()
+            with zipfile.ZipFile(guide,"w") as z:
+                for n in ROUTE_FILES:z.writestr(n,witness if n==WITNESS else b"route")
+                z.writestr(RECIPE,recipe(old_sha,old_tree,om))
+            old_request={"engineering_tree":old_tree,"source_archive":{"sha256":old_sha},
+                         "sdist":{},"wheels":old_rows,"dev_revision":"f"*40}
+            old_delivery={"status":"FINAL_DELIVERY_CANDIDATE_ONLY","version":"1.0.0","engineering_tree":old_tree,
+                "request_sha256":sha(encode(old_request)),"distribution_authorized":False,"publication_authorized":False,
+                "third_party_rebuilds":0,"sdist":{},"wheels":old_wheels,
+                "browser":{"sha256":sha(b"browser"),"source_revision":"f"*40},
+                "delivery":{"source_url":"source","source_sha256":old_sha,"guide_url":"guide",
+                            "guide_sha256":sha(guide.getvalue()),"external_relink_witness_sha256":sha(witness)}}
+            old_approval={"version":"1.0.0","request":{"sha256":sha(encode(old_request))},
+                "source_delivery_url":"source","source_guide_url":"guide","delivery":{"sha256":sha(encode(old_delivery)),
+                "guide_sha256":sha(guide.getvalue()),"browser_sha256":sha(b"browser"),"browser_source_revision":"f"*40}}
+            history={"tag":"v1.0.0","commit":"1"*40,"tag_object":"2"*40,"approval_raw":encode(old_approval),
+                "request_raw":encode(old_request),"delivery_raw":encode(old_delivery),"source":old_source,"guide":guide.getvalue()}
+            (offline/RECIPE).write_bytes(recipe(srcsha,tree,nm))
+            (offline/"prepare_browser_core_vendor.py").write_bytes(b"recipe")
+            wasm={"pkg/quprs_web_bg.wasm":b"core","engines/gpmc.wasm":b"gpmc",
+                  "engines/phase.wasm":b"phase","engines/rawmocs/rawmocs.wasm":b"rawmocs"}
+            hashes={n:sha(b) for n,b in wasm.items()}
+            site={**wasm,"source-sha.txt":rev.encode(),"NOTICE.md":b"Original notice",
+                  "build-provenance.json":encode({"source_sha":rev,"core_wasm_sha256":hashes["pkg/quprs_web_bg.wasm"],
+                    "gpmc_wasm_sha256":hashes["engines/gpmc.wasm"],"phase_wasm_sha256":hashes["engines/phase.wasm"],
+                    "rawmocs_wasm_sha256":hashes["engines/rawmocs/rawmocs.wasm"]})}
+            offraw=encode({"status":"V101_OFFLINE_SOURCE_AND_BROWSER_TARGET_PASS","engineering_tree":tree,
+                "source_revision":rev,"source_archive_sha256":srcsha,"native_source_sha256":rust_sha,
+                "distribution_authorized":False,"publication_authorized":False,"core_wasm_sha256":hashes["pkg/quprs_web_bg.wasm"],
+                "workspace_sha256":sha(b"workspace"),"notice_payload":{"licenses/quprs-core/NOTICE":sha(b"license")}})
+            (offline/"offline-source-browser-replay.json").write_bytes(offraw)
+            url="https://github.com/PhysicsQoo/QuPRS/releases/download/source-v"+version+"/"
+            pointers=(url+source.name+"\n"+url+"quprs-v"+version+"-source-delivery.zip").encode()
+            prepared={**site,"NOTICE.md":site["NOTICE.md"]+pointers,"SOURCE_DELIVERY.md":pointers,
+                "engines/sources/quprs-core/REBUILD.md":pointers,"THIRD_PARTY_NOTICES.md":pointers,
+                "licenses/quprs-core/NOTICE":b"license","core-target-notice-review.json":offraw,
+                "engines/sources/quprs-core/quprs-core-workspace.tar.gz":b"workspace",
+                "engines/sources/quprs-core/prepare_browser_core_vendor.py":b"recipe"}
+            tested_zip,prepared_zip=root/"tested.zip",root/"prepared.zip"
+            def write_site(path,members):
+                with zipfile.ZipFile(path,"w") as z:
+                    for n,b in members.items():z.writestr(n,b)
+            write_site(tested_zip,site);write_site(prepared_zip,prepared)
+            request={"version":version,"status":"RELEASE_REQUEST_CANDIDATE_ONLY","engineering_tree":tree,
+                "revision":rev,"dev_revision":rev,"distribution_authorized":False,"publication_authorized":False,
+                "source_archive":{"name":source.name,"sha256":srcsha},"wheels":wheels,"sdist":{},
+                "offline_source_browser_receipt_sha256":sha(offraw),"tested_browser_zip_sha256":file_sha(tested_zip),
+                "prepared_browser_zip_sha256":file_sha(prepared_zip)}
+            raw=encode(request)
+            args=(history,raw,dist,source,relink,offline,tested_zip,prepared_zip)
+            final=root/"final";again=root/"again"
+            result=assemble_delivery(*args,final)
+            self.assertEqual(result,assemble_delivery(*args,again))
+            self.assertEqual((final/"SHA256SUMS").read_bytes(),(again/"SHA256SUMS").read_bytes())
+            self.assertFalse(result["publication_authorized"])
+            self.assertEqual(result["browser"]["wasm"],hashes)
+            self.assertIn(PROOF,check_site((final/result["browser"]["name"]).read_bytes(),result))
+            # Replay the exact emitted ZIP through the existing publisher consumer.
+            # Only the network retrieval of signed history is replaced by the fixture.
+            from shutil import copyfile, copytree
+            out=root/"replay";(out/"source").mkdir(parents=True)
+            copyfile(source,out/"source"/source.name);copytree(dist,out/"python")
+            d=result["delivery"]
+            approval={"version":version,"request":{"sha256":sha(raw)},"source_delivery_url":d["source_url"],
+                "source_guide_url":d["guide_url"],"distribution_authorized":True,"publication_authorized":True,
+                "relink_review":"PASS","delivery":{"sha256":file_sha(final/"final-delivery-candidate.json"),
+                "guide_sha256":d["guide_sha256"],"browser_sha256":result["browser"]["sha256"],
+                "browser_source_revision":rev,"external_relink_delta_sha256":d["external_relink_delta_sha256"]}}
+            with zipfile.ZipFile(root/"delivery.zip","w") as z:
+                for p in sorted(final.rglob("*")):
+                    if p.is_file():z.write(p,p.relative_to(final).as_posix())
+            with patch("release_relink_delta.load_history",return_value=history):
+                with zipfile.ZipFile(root/"delivery.zip") as z:self.assertEqual(stage_delivery(approval,request,z,out),result)
+            for n,row in result["wheels"].items():
+                self.assertEqual(file_sha(out/"python"/n),row["sha256"])
+            prepared["engines/gpmc.wasm"]+=b"changed"
+            write_site(prepared_zip,prepared)
+            request["prepared_browser_zip_sha256"]=file_sha(prepared_zip)
+            with self.assertRaisesRegex(ValueError,"tested Browser payload changed"):
+                assemble_delivery(history,encode(request),*args[2:],root/"rejected")
+            self.assertFalse((root/"rejected").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

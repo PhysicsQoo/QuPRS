@@ -614,6 +614,8 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
   assert.match(fixed, /if: inputs\.mode == 'hosted'/);
   assert.match(fixed, /inputs\.mode == 'fixed-host'/);
   const browser = fs.readFileSync('.github/workflows/browser-workbench.yml','utf8');
+  assert.match(browser, /rustc -vV > build-evidence\/rustc-vV\.txt/);
+  assert.match(browser, /COPYRIGHT\.html.*COPYRIGHT-library\.html.*build-evidence\//);
 }
 
 

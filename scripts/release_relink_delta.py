@@ -707,9 +707,14 @@ def main():
         stage = Path(work) / "candidate"
         stage.mkdir()
         dist = stage / "binding"
-        bind_external_wheels(history, version, tree, revision, args.packages, args.native, Path(tmp), dist)
+        binding = bind_external_wheels(history, version, tree, revision, args.packages, args.native, Path(tmp), dist)
         assemble_source_candidate(history, version, tree, dist / "versioned-binding.json", dist,
                                   args.native, args.crate, args.relink, stage / "source")
+        # Preserve the existing publisher binding archive layout.
+        for row in binding["wheels"]:
+            platform_dir = dist / row["platform"]
+            platform_dir.mkdir()
+            (dist / row["wheel"]).rename(platform_dir / row["wheel"])
         stage.rename(out)
 
 

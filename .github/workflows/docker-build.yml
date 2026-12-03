@@ -34,6 +34,7 @@ on:
       - 'Dockerfile'
       - 'src/**'
       - 'rust/**'
+      - '!rust/quprs/src/wmc/count_parser_tests.rs'
       - 'GPMC'
       - '.gitmodules'
       - 'pyproject.toml'

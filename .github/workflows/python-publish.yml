@@ -53,6 +53,9 @@ jobs:
       - name: Check out source for verification
         uses: actions/checkout@v4
         with:
+          # Pin the peeled commit explicitly. Checkout's implicit tag ref
+          # can otherwise overwrite the local annotated tag with github.sha.
+          ref: ${{ github.sha }}
           fetch-depth: 0
 
       - name: Check Cargo/Python version and tagged main commit
@@ -120,6 +123,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           tag_obj="$(git rev-parse "refs/tags/$GITHUB_REF_NAME")"
           test "$(git cat-file -t "$tag_obj")" = tag
           test "$(git rev-parse "$tag_obj^{commit}")" = "$(git rev-parse HEAD)"
@@ -220,6 +224,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Require an explicitly enabled dual-registry release

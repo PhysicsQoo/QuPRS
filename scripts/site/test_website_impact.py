@@ -31,11 +31,14 @@ class WebsiteImpactTests(unittest.TestCase):
         self.assertEqual(selected("rust/quprs/src/lib.rs"), {"browser", "docs_reference"})
 
     def test_native_count_parser_unit_tests_do_not_rebuild_site(self) -> None:
-        path = "rust/quprs/src/wmc/count_parser_tests.rs"
-        self.assertEqual(selected(path), set())
-        self.assertFalse(any(routing.classify_dev([path]).values()))
-        self.assertEqual(selected(path, "rust/quprs/src/wmc.rs"), {"browser", "docs_reference"})
-        self.assertEqual(selected(path, "web/worker.js"), {"browser"})
+        for path in ("rust/quprs/src/wmc/count_parser_tests.rs",
+                     "rust/quprs/src/wmc/repeated_precise_weight_tests.rs",
+                     "rust/quprs/src/wmc/exact_unweighted_count_tests.rs"):
+            with self.subTest(path=path):
+                self.assertEqual(selected(path), set())
+                self.assertFalse(any(routing.classify_dev([path]).values()))
+                self.assertEqual(selected(path, "rust/quprs/src/wmc.rs"), {"browser", "docs_reference"})
+                self.assertEqual(selected(path, "web/worker.js"), {"browser"})
         self.assertEqual(selected("rust/quprs/src/wmc/unknown.rs"), {"browser", "docs_reference"})
 
     def test_documentation_routes_are_separate(self) -> None:

@@ -216,6 +216,9 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     const tagVerify = getJob(yaml, "verify_release_ref");
     assert.match(tagVerify, /if: \$\{\{ github\.event_name == 'push' && github\.ref_type == 'tag' \}\}/);
     assert.match(tagVerify, /RAWMOCS_NATIVE_DISTRIBUTION_HOLD/);
+    assert.match(tagVerify, /git\/ref\/tags\/\$GITHUB_REF_NAME/);
+    assert.match(tagVerify, /git\/tags\/\$tag_obj/);
+    assert.match(tagVerify, /\.object\.sha == \$head and \.verification\.verified == true/);
     assert.doesNotMatch(tagVerify, /cargo package/);
     assert.match(preflight, /actions\/upload-artifact@v4/);
     const uploads = preflight.split(/(?=^      - uses: actions\/upload-artifact@v4$)/m)
@@ -318,6 +321,10 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
   }
   checkDualReleasePolicy(publishYaml);
   for (const [name, mutation] of [
+    ["ordinary publisher skips signed tag verification", x => x.replace(
+      "git/tags/$tag_obj", "missing-tag-verification")],
+    ["ordinary publisher accepts unverified signature", x => x.replace(
+      ".verification.verified == true", ".verification.verified == false")],
     ["preflight accidentally dispatched", x => x.replace(
       /(  rust_preflight:[\s\S]*?github\.event_name == )'push'/,
       "$1'workflow_dispatch'")],
@@ -411,13 +418,18 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
   }
   checkRecoveryPolicy(publishYaml);
   for (const [name, replacement] of [
-    ["missing signed tag verification", ["git/tags/$tag_obj", "missing-tag-verification"]],
+    ["missing recovery signed tag verification", ["git/tags/$tag_obj", "missing-tag-verification"]],
     ["missing crate identity comparison", ['cmp "$RUNNER_TEMP/original-crate/', 'true # "$RUNNER_TEMP/original-crate/']],
     ["missing explicit publish opt-in", ["if: inputs.perform_publish == true", "if: true"]],
     ["recovery release notes omit exact Python version", ['echo "python_version=$(cd release-source && python3 scripts/release_version.py --kind python)" >> "$GITHUB_OUTPUT"', "echo missing-version"]],
   ]) {
     const [needle, substitute] = replacement;
-    const changed = publishYaml.replace(needle, substitute);
+    // Mutate only the recovery lane. The ordinary publisher independently
+    // verifies its signed tag and may contain the same command.
+    const recovery = getJob(publishYaml, "recover_crates_io");
+    const recoveredRelease = getJob(publishYaml, "recover_github_release");
+    const owner = recovery.includes(needle) ? recovery : recoveredRelease;
+    const changed = publishYaml.replace(owner, () => owner.replace(needle, substitute));
     assert.notEqual(changed, publishYaml, name + " did not mutate policy");
     assert.throws(() => checkRecoveryPolicy(changed), undefined, name);
   }
@@ -652,4 +664,20 @@ require("node:child_process").execFileSync("python3", ["scripts/test_release_rel
   assert.doesNotMatch(release,/contents: write|id-token: write|cargo publish|twine upload/);
   assert.match(producer,/version_key\(version\)>version_key\(previous\["version"\]\)/);
   assert.match(producer,/distribution_authorized":False,"publication_authorized":False/);
+}
+
+
+// Docker uses the successful signed-tag package publisher as its sole
+// stable publication event; PR/manual routes retain read-only smoke.
+{
+  const docker = fs.readFileSync(".github/workflows/docker-build.yml", "utf8");
+  assert.match(docker, /workflow_run:\n    workflows: \["Build and Publish Python Package"\]\n    types: \[completed\]/);
+  assert.doesNotMatch(docker, /^  push:|run_build_push/m);
+  assert.match(docker, /github\.event\.workflow_run\.conclusion == 'success'/);
+  assert.match(docker, /github\.event\.workflow_run\.event == 'push'/);
+  assert.match(docker, /github\.event\.workflow_run\.head_repository\.full_name == github\.repository/);
+  assert.match(docker, /\.object\.sha == \$head and \.verification\.verified == true/);
+  assert.match(docker, /build-digest:\n    needs: \[test, ci-impact\]\n    if: github\.event_name == 'workflow_run' && needs\.ci-impact\.outputs\.release_tag != ''/);
+  assert.match(docker, /ref: \$\{\{ needs\.ci-impact\.outputs\.release_sha \}\}/);
+  assert.match(docker, /merge:\n    needs: \[build-digest, ci-impact\]/);
 }

@@ -72,7 +72,7 @@ async function check() {
   await run({files:[{filename:file,status:'modified'},
     {filename:file,status:'modified'}]},'duplicate path');
   await run({eventName:'workflow_dispatch'},'manual always runs');
-  await run({eventName:'push'},'tags always run');
+  await run({eventName:'workflow_run'},'admitted release always runs');
   await run({target:'main'},'native only dev');
   await run({target:'release',bases:['main','dev']},'unsupported base');
   await run({action:'unknown'},'unknown action');
@@ -115,10 +115,12 @@ async function check() {
   assert.doesNotMatch(native,/ci-docs-only-admission\.cjs/,'explicit matrix request must not depend on obsolete docs filter');
   assert.match(native,/ci-full-native/);
   const docker=fs.readFileSync('.github/workflows/docker-build.yml','utf8');
-  assert.match(docker,/startsWith\(github\.ref, 'refs\/tags\/v'\)/,
-    'release image publication must remain unchanged');
-  assert.match(docker,/inputs\.run_build_push == true/,
-    'manual image publication must remain unchanged');
+  assert.match(docker,/github\.event\.workflow_run\.conclusion == 'success'/,
+    'release images require successful package publication');
+  assert.match(docker,/github\.event_name == 'workflow_run' && needs\.ci-impact\.outputs\.release_tag != ''/,
+    'release image publication must use the admitted stable tag');
+  assert.doesNotMatch(docker,/inputs\.run_build_push|^  push:/m,
+    'manual or independent tag publication must not bypass the package gate');
   process.stdout.write('ci-docs-only-admission: first-run and fail-closed contracts passed\n');
 }
 check().catch(e=>{console.error(e);process.exitCode=1;});

@@ -30,9 +30,16 @@ class PrereleasePolicyTests(unittest.TestCase):
 
     def test_docker_installs_exact_locally_built_wheel(self):
         docker = (ROOT / "Dockerfile").read_text()
-        self.assertEqual(docker.count('set -- /wheels/quprs-*.whl;'), 2)
-        self.assertIn('pip install --no-cache-dir "${1}[dev]"', docker)
-        self.assertIn('pip install --no-cache-dir "$1"', docker)
+        tester, final = docker.split("FROM tester AS final", 1)
+        self.assertEqual(docker.count('set -- /wheels/quprs-*.whl;'), 1)
+        self.assertIn('test "$#" -eq 1;', tester)
+        self.assertIn('COPY --from=builder /wheels /wheels', tester)
+        self.assertIn('pip install --no-cache-dir "$1"', tester)
+        self.assertIn('source=scripts/release_artifact_smoke.py', tester)
+        self.assertIn('source=src/QuPRS/_version.py', tester)
+        self.assertNotIn('pip install --no-cache-dir "${1}[dev]"', docker)
+        self.assertNotIn('pytest /app/test', docker)
+        self.assertNotIn('pip install', final)
         self.assertNotIn('pip install --no-cache-dir --find-links=/wheels QuPRS', docker)
         self.assertNotIn('pip install --no-cache-dir --find-links=/wheels "QuPRS[dev]"', docker)
 

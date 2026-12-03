@@ -497,7 +497,7 @@ def assemble_delivery(history, request_raw, dist, source, relink, offline, teste
     return d
 
 
-def stage_delivery(a,r,z,out):
+def stage_delivery(a,r,z,out,*,review_only=False):
     raw=read(z,"final-delivery-candidate.json");d=check_receipt(a,r,raw)
     source=out/"source";dist=out/"python"
     guide_name=f"quprs-v{a['version']}-source-delivery.zip"
@@ -509,7 +509,7 @@ def stage_delivery(a,r,z,out):
                        or "external_relink_delta_sha256" in a["delivery"])
         if delta_present:
             from release_relink_delta import verify_delta
-            verify_delta(a,r,d,e,source/r["source_archive"]["name"],dist)
+            verify_delta(a,r,d,e,source/r["source_archive"]["name"],dist,review_only=review_only)
         else:
             require(sha(e["external-modified-mpfr-witness.json"])==d["delivery"]["external_relink_witness_sha256"] and w["status"]=="EXTERNAL_MODIFIED_MPFR_RELINK_WITNESS_PASS" and w["tree"]==r["engineering_tree"] and w["source_sha256"]==r["source_archive"]["sha256"] and set(w["solver_observations"])=={"ganak","gpmc"} and all(x["marker"] and x["original_count"]==x["modified_count"] for x in w["solver_observations"].values()) and w["rebuilt_executables_distributed"] is False,"external relink evidence")
         require(d["delivery"]["source_url"].encode() in e["RELINK.md"],"guide source URL")

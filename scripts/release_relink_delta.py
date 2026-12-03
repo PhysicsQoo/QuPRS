@@ -145,10 +145,7 @@ def check_witness(raw, tree, source, members):
     return w
 
 
-def recipe_delta(old_guide, new_guide, old_request, new_request, old_count, new_count):
-    for n in ROUTE_FILES:
-        require(new_guide[n] == old_guide[n], "historical route or witness changed: " + n)
-    before = old_guide[RECIPE]
+def retarget_recipe(before, old_request, new_request, old_count, new_count):
     replacements = (
         (old_request["source_archive"]["sha256"].encode(), new_request["source_archive"]["sha256"].encode()),
         (old_request["engineering_tree"].encode(), new_request["engineering_tree"].encode()),
@@ -158,6 +155,13 @@ def recipe_delta(old_guide, new_guide, old_request, new_request, old_count, new_
     for a, b in replacements:
         require(before.count(a) == 1 and a != b, "unexpected historical reconstruction recipe")
         before = before.replace(a, b)
+    return before
+
+
+def recipe_delta(old_guide, new_guide, old_request, new_request, old_count, new_count):
+    for n in ROUTE_FILES:
+        require(new_guide[n] == old_guide[n], "historical route or witness changed: " + n)
+    before = retarget_recipe(old_guide[RECIPE], old_request, new_request, old_count, new_count)
     require(new_guide[RECIPE] == before, "recipient reconstruction recipe drift")
     return sha(before)
 

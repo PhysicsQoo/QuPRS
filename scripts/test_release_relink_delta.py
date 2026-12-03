@@ -404,6 +404,32 @@ class WheelDeliveryTests(unittest.TestCase):
             seal_delivery_wheel(modified,name,{**row,"sha256":sha(modified)},delivery,notice)
 
 
+
+    def test_browser_build_inputs(self):
+        from release_delivery import browser_build_inputs
+        revision="a"*40
+        lock=b"actual Cargo.lock"
+        wasm=b"tested core"
+        site={"pkg/quprs_web_bg.wasm":wasm,"source-sha.txt":revision.encode(),
+              "build-provenance.json":encode({"source_sha":revision})}
+        raw=("release: 1.100.1\ncommit-hash: "+"b"*40+"\n").encode()
+        files={"web/pkg/quprs_web_bg.wasm":wasm,"build-evidence/Cargo.lock":lock,
+               "build-evidence/rustc-vV.txt":raw,"build-evidence/COPYRIGHT.html":b"copyright",
+               "build-evidence/COPYRIGHT-library.html":b"library copyright"}
+        with tempfile.TemporaryDirectory() as tmp:
+            core=Path(tmp)/"core.zip"
+            def write(members):
+                with zipfile.ZipFile(core,"w") as z:
+                    for n,b in members.items():z.writestr(n,b)
+            write(files)
+            self.assertEqual(browser_build_inputs(core,site,lock,revision)[:3],(raw,"1.100.1","b"*40))
+            for name,bad in (("web/pkg/quprs_web_bg.wasm",b"changed"),("build-evidence/Cargo.lock",b"other"),
+                             ("build-evidence/rustc-vV.txt",raw+b"release: 1.100.0\n"),
+                             ("build-evidence/COPYRIGHT.html",b"")):
+                write({**files,name:bad})
+                with self.assertRaises(ValueError):
+                    browser_build_inputs(core,site,lock,revision)
+
     def test_final_delivery_assembly_and_replay(self):
         from release_delivery import assemble_delivery, check_site, stage_delivery
         from release_relink_delta import PLATFORMS, WITNESS, file_sha

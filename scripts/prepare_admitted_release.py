@@ -130,6 +130,59 @@ def resolve_artifact_pin(run_id,name,*,allow_missing=False):
     return {"artifact_id":item["id"],"run_id":run_id,"zip_sha256":digest.removeprefix("sha256:")}
 
 
+def discover_candidate(version,head):
+    """Find the current merged dev-to-main producer, without granting authority.
+
+    Missing/expired artifacts are distinct from contradictory provenance.
+    The caller must still replay content, review scope and publish source.
+    """
+    require(re.fullmatch(r"\d+\.\d+\.\d+",version) is not None
+            and re.fullmatch(r"[a-f0-9]{40}",head) is not None,"candidate identity")
+    pulls=api(f"commits/{head}/pulls?per_page=100")
+    require(isinstance(pulls,list) and len(pulls)<100,"incomplete merged PR inventory")
+    matches=[p for p in pulls if p.get("merged_at") and p.get("merge_commit_sha")==head
+             and p["base"]["ref"]=="main" and p["head"]["ref"]=="dev"
+             and p["base"]["repo"]["full_name"]==p["head"]["repo"]["full_name"]==REPO]
+    require(len(matches)<=1,"ambiguous release promotion")
+    if not matches:
+        raise FileNotFoundError("no merged dev-to-main release promotion")
+    pr=matches[0];revision=pr["head"]["sha"]
+    require(re.fullmatch(r"[a-f0-9]{40}",revision) is not None,"release promotion revision")
+    tree=run("git","rev-parse",head+"^{tree}").decode().strip()
+    require(run("git","rev-parse",revision+"^{tree}").decode().strip()==tree,
+            "merged release tree differs from the validated dev tree")
+    found=api("actions/workflows/release-ready-main.yml/runs?head_sha="+revision+
+              "&event=pull_request&branch=dev&status=success&per_page=100")
+    require(found["total_count"]==len(found["workflow_runs"]),"incomplete release producer inventory")
+    candidates=[x for x in found["workflow_runs"]
+                if any(p["number"]==pr["number"] for p in x.get("pull_requests") or [])]
+    if not candidates:
+        raise FileNotFoundError("no successful Release-Ready run for the promotion")
+    selected=max(candidates,key=lambda x:x["id"])
+    producer=successful_run(selected["id"],revision)
+    require(producer["pull_requests"][0]["number"]==pr["number"],"release producer PR mismatch")
+    run_id=producer["id"]
+    require_release_ready({"producer_run":run_id,"revision":revision,
+                           "browser_producer_run":run_id,"source_relink_run":run_id,
+                           "final_smoke_run":run_id},producer)
+    attempt=producer["run_attempt"]
+    require(type(attempt) is int and attempt>0,"invalid release producer attempt")
+    pins={}
+    for name in ("request","delivery","binding","source","relink"):
+        pin=resolve_artifact_pin(run_id,f"quprs-release-{name}-{attempt}",allow_missing=True)
+        if pin is None:
+            raise FileNotFoundError("release candidate artifact absent or expired: "+name)
+        pins[name]=pin
+    for name,artifact in (("crate","quprs-native-crate-candidate"),("sdist","all-builds-dist-sdist")):
+        pin=resolve_artifact_pin(run_id,artifact,allow_missing=True)
+        if pin is None:
+            raise FileNotFoundError("release candidate artifact absent or expired: "+name)
+        pins[name]=pin
+    return {"version":version,"revision":revision,"engineering_tree":tree,
+            "producer_run":run_id,"run_attempt":attempt,"pins":pins,
+            "distribution_authorized":False,"publication_authorized":False}
+
+
 def resolve_crate_pin(a,r,producer,verified_run=None):
     """Locate the reviewed crate in its already admitted Release-Ready run."""
     crate=a["crate"]
@@ -216,7 +269,7 @@ def read_request(a,root):
     return r
 
 
-def collect_inputs(a,r,out,root):
+def collect_inputs(a,r,out,root,*,candidate_pins=None):
     """Verify and stage bytes only; this does not confer publication authority."""
     producer=successful_run(r["producer_run"],r["revision"])
     successful_run(r["final_smoke_run"])
@@ -231,7 +284,8 @@ def collect_inputs(a,r,out,root):
     if "sdist" in pins:
         require(pins["sdist"]["run_id"]==r["producer_run"],"sdist producer run mapping")
     else:
-        pins["sdist"]=resolve_artifact_pin(verified_run,"all-builds-dist-sdist")
+        pins["sdist"]=(candidate_pins["sdist"] if candidate_pins is not None
+                       else resolve_artifact_pin(verified_run,"all-builds-dist-sdist"))
     successful_run(pins["binding"]["run_id"])
     dist=out/"python";native=out/"native";source=out/"source"
     for p in (dist,native,source):
@@ -255,10 +309,17 @@ def collect_inputs(a,r,out,root):
     with archive(pins["relink"],root,"relink") as z:
         receipt=read_json(z,"relink-witness.json")
         require(receipt["tree"]==r["engineering_tree"] and receipt["status"]=="QUPRS_MODIFIED_MPFR_RELINK_WITNESS_PASS" and receipt["modified_wheel_distributed"] is False,"relink witness")
-    crate_pin=resolve_crate_pin(a,r,producer,verified_run)
+    crate_pin=(candidate_pins["crate"] if candidate_pins is not None
+               else resolve_crate_pin(a,r,producer,verified_run))
     with archive(crate_pin,root,"crate") as z:
         receipt=read_json(z,"crate-admission.json")
         name=f"quprs-{a['version']}.crate"
+        if candidate_pins is not None:
+            require(receipt.get("revision")==r["producer_revision"] and
+                    hex_digest(receipt.get("sha256")) and
+                    re.fullmatch(r"\d+\.\d+\.\d+",receipt.get("rust_toolchain","")) is not None,
+                    "current crate identity")
+            a["crate"]={"sha256":receipt["sha256"],"rust_toolchain":receipt["rust_toolchain"]}
         require(receipt["status"]=="CRATE_ADMISSION_PASS" and receipt["tree"]==r["engineering_tree"]
                 and receipt["version"]==a["version"] and receipt["rust_toolchain"]==a["crate"]["rust_toolchain"]
                 and receipt["sha256"]==a["crate"]["sha256"],"crate receipt")
@@ -273,6 +334,56 @@ def collect_inputs(a,r,out,root):
         (native/"SHA256SUMS").write_text(sha(data)+"  "+name+"\n")
         (native/"rust-toolchain.txt").write_text(receipt["rust_toolchain"]+"\n")
     (source/"release-request.json").write_text(json.dumps(r,sort_keys=True,indent=2)+"\n")
+
+
+def replay_candidate(found,out,root):
+    """Use the existing admission replay without a hand-written request.
+
+    No distribution authority is inferred. Public source delivery and a
+    signed-tag publication decision remain outside this read-only operation.
+    """
+    require(found["distribution_authorized"] is False and found["publication_authorized"] is False,
+            "candidate discovery cannot authorize publication")
+    pins=found["pins"];version=found["version"];run_id=found["producer_run"]
+    require(set(pins)=={"request","delivery","binding","source","relink","crate","sdist"}
+            and all(p["run_id"]==run_id for p in pins.values()),"candidate pin inventory")
+    with archive(pins["request"],root,"request") as z:
+        raw=read(z,f"v{version}-release-request-candidate.json")
+    r=json.loads(raw)
+    require(r["status"]=="RELEASE_REQUEST_CANDIDATE_ONLY" and r["version"]==version
+            and r["revision"]==r["dev_revision"]==found["revision"]
+            and r["engineering_tree"]==found["engineering_tree"]
+            and r["producer_run"]==r["final_smoke_run"]==r["source_relink_run"]==r["native_relink_run"]==run_id
+            and r["distribution_authorized"] is False and r["publication_authorized"] is False,
+            "release candidate request identity")
+    require(set(r["inputs"])=={"binding","source","relink"}
+            and all(r["inputs"][name]=={k:pins[name][k] for k in ("artifact_id","zip_sha256")}
+                    for name in r["inputs"]),"request input pins differ from producer")
+    with archive(pins["delivery"],root,"final-delivery") as z:
+        delivery_raw=read(z,"final-delivery-candidate.json")
+        d=json.loads(delivery_raw);v=d["delivery"]
+        prefix=f"https://github.com/{REPO}/releases/download/source-v{version}/"
+        require(v["source_url"]==prefix+f"quprs-v{version}-source-only-candidate.tar.gz"
+                and v["guide_url"]==prefix+f"quprs-v{version}-source-delivery.zip",
+                "candidate source delivery destination")
+        require(hex_digest(v["external_relink_delta_sha256"]),"unchanged external relink scope required")
+        a={"version":version,"request":{**pins["request"],"sha256":sha(raw)},
+           "delivery":{**pins["delivery"],"sha256":sha(delivery_raw),
+                       "guide_sha256":v["guide_sha256"],"browser_sha256":d["browser"]["sha256"],
+                       "browser_source_revision":found["revision"],
+                       "external_relink_delta_sha256":v["external_relink_delta_sha256"]},
+           "input_runs":{name:run_id for name in r["inputs"]},"publisher_files":{},
+           "source_delivery_url":v["source_url"],"source_guide_url":v["guide_url"],
+           "license_review":"PENDING","corresponding_source_review":"PENDING","relink_review":"PENDING",
+           "distribution_authorized":False,"publication_authorized":False,"review_reference":""}
+        from release_delivery import check_receipt,stage_delivery
+        check_receipt(a,r,delivery_raw)
+        collect_inputs(a,r,out,root,candidate_pins=pins)
+        stage_delivery(a,r,z,out,review_only=True)
+    # A draft is convenient for review/recovery, never an approval.
+    print(json.dumps(a,sort_keys=True,indent=2),flush=True)
+    print("RELEASE_CANDIDATE_REPLAY_PASS_NO_PUBLICATION_AUTHORITY",r["engineering_tree"],flush=True)
+    return a
 
 
 def prepare(a,out,root):
@@ -292,7 +403,18 @@ def prepare(a,out,root):
 
 
 def main():
-    require(len(sys.argv)==2,"usage: prepare_admitted_release.py OUTPUT")
+    if sys.argv[1:]==["--discover"] or (len(sys.argv)==3 and sys.argv[1]=="--replay-candidate"):
+        from release_version import verify_source
+        version,_=verify_source()
+        head=run("git","rev-parse","HEAD").decode().strip()
+        found=discover_candidate(version,head)
+        if sys.argv[1]=="--discover":
+            print(json.dumps(found,sort_keys=True,indent=2))
+        else:
+            with tempfile.TemporaryDirectory() as tmp:
+                replay_candidate(found,Path(sys.argv[2]).resolve(),Path(tmp))
+        return
+    require(len(sys.argv)==2,"usage: prepare_admitted_release.py OUTPUT | --discover | --replay-candidate OUTPUT")
     a=approval(REQUEST_PATH)
     with tempfile.TemporaryDirectory() as tmp:
         prepare(a,Path(sys.argv[1]).resolve(),Path(tmp))

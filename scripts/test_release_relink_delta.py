@@ -627,5 +627,99 @@ class WheelDeliveryTests(unittest.TestCase):
             self.assertFalse((root/"rejected").exists())
 
 
+
+class AutoCandidateProducerTests(unittest.TestCase):
+    def test_discovery_requires_exact_promotion_and_same_attempt(self):
+        from prepare_admitted_release import discover_candidate
+        head="a"*40;revision="b"*40;tree="c"*40
+        branch={"ref":"dev","sha":revision,"repo":{"id":7,"full_name":"PhysicsQoo/QuPRS"}}
+        target={"ref":"main","repo":{"id":7,"full_name":"PhysicsQoo/QuPRS"}}
+        pr={"number":21,"merged_at":"2026-12-03","merge_commit_sha":head,"head":branch,"base":target}
+        producer={"id":42,"path":".github/workflows/release-ready-main.yml","event":"pull_request",
+                  "head_branch":"dev","head_sha":revision,"repository":{"id":7},
+                  "pull_requests":[pr],"run_attempt":2}
+        found={"total_count":1,"workflow_runs":[producer]}
+        jobs={"total_count":2,"jobs":[{"name":name,"status":"completed","conclusion":"success","run_id":42}
+              for name in ("Release-Ready / Required","Release-Ready / Delivery candidate")]}
+        expected=["quprs-release-"+name+"-2" for name in ("request","delivery","binding","source","relink")]
+        expected+=["quprs-native-crate-candidate","all-builds-dist-sdist"]
+        with patch("prepare_admitted_release.api",side_effect=[[pr],found,jobs]), \
+             patch("prepare_admitted_release.run",return_value=tree.encode()), \
+             patch("prepare_admitted_release.successful_run",return_value=producer), \
+             patch("prepare_admitted_release.resolve_artifact_pin",return_value={"run_id":42}) as pin:
+            result=discover_candidate("0.18.3",head)
+            self.assertEqual(result["revision"],revision)
+            self.assertEqual(result["run_attempt"],2)
+            self.assertFalse(result["publication_authorized"])
+            self.assertEqual([c.args[1] for c in pin.call_args_list],expected)
+        for prs,trees,exception in (([],[tree,tree],FileNotFoundError),
+                                     ([pr,pr],[tree,tree],ValueError),
+                                     ([pr],[tree,"d"*40],ValueError)):
+            with patch("prepare_admitted_release.api",return_value=prs), \
+                 patch("prepare_admitted_release.run",side_effect=[x.encode() for x in trees]), \
+                 self.assertRaises(exception):
+                discover_candidate("0.18.3",head)
+        for missing,exception in ((True,FileNotFoundError),(False,ValueError)):
+            with patch("prepare_admitted_release.api",side_effect=[[pr],found,jobs]), \
+                 patch("prepare_admitted_release.run",return_value=tree.encode()), \
+                 patch("prepare_admitted_release.successful_run",return_value=producer), \
+                 patch("prepare_admitted_release.resolve_artifact_pin",
+                       side_effect=None if missing else ValueError("invalid artifact metadata"),
+                       return_value=None), self.assertRaises(exception):
+                discover_candidate("0.18.3",head)
+
+
+
+    def test_candidate_replay_uses_exact_pins_and_remains_unauthorized(self):
+        from prepare_admitted_release import replay_candidate
+        version="0.18.3";revision="a"*40;tree="b"*40
+        names=("request","delivery","binding","source","relink","crate","sdist")
+        pins={n:{"artifact_id":i+1,"zip_sha256":sha(n.encode()),"run_id":42}
+              for i,n in enumerate(names)}
+        found={"version":version,"revision":revision,"engineering_tree":tree,"producer_run":42,
+               "pins":pins,"distribution_authorized":False,"publication_authorized":False}
+        request={"status":"RELEASE_REQUEST_CANDIDATE_ONLY","version":version,"revision":revision,
+                 "dev_revision":revision,"engineering_tree":tree,
+                 **{k:42 for k in ("producer_run","final_smoke_run","source_relink_run","native_relink_run")},
+                 "inputs":{n:{k:pins[n][k] for k in ("artifact_id","zip_sha256")}
+                           for n in ("binding","source","relink")},
+                 "distribution_authorized":False,"publication_authorized":False}
+        prefix="https://github.com/PhysicsQoo/QuPRS/releases/download/source-v0.18.3/"
+        delivery={"delivery":{"source_url":prefix+"quprs-v0.18.3-source-only-candidate.tar.gz",
+                              "guide_url":prefix+"quprs-v0.18.3-source-delivery.zip",
+                              "guide_sha256":"c"*64,"external_relink_delta_sha256":"d"*64},
+                  "browser":{"sha256":"e"*64}}
+        def zipped(name,data):
+            raw=io.BytesIO()
+            with zipfile.ZipFile(raw,"w") as z:
+                z.writestr(name,encode(data))
+            return zipfile.ZipFile(raw)
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            with patch("prepare_admitted_release.archive",side_effect=[
+                    zipped("v0.18.3-release-request-candidate.json",request),
+                    zipped("final-delivery-candidate.json",delivery)]), \
+                 patch("prepare_admitted_release.collect_inputs") as collect, \
+                 patch("release_delivery.check_receipt"), \
+                 patch("release_delivery.stage_delivery") as stage:
+                draft=replay_candidate(found,root/"out",root)
+                self.assertEqual(draft["request"]["sha256"],sha(encode(request)))
+                self.assertFalse(draft["publication_authorized"])
+                self.assertEqual(draft["license_review"],"PENDING")
+                self.assertEqual(collect.call_args.kwargs["candidate_pins"],pins)
+                self.assertTrue(stage.call_args.kwargs["review_only"])
+            for bad in ({**request,"revision":"f"*40},
+                        {**request,"publication_authorized":True},
+                        {**request,"inputs":{**request["inputs"],"source":{"artifact_id":99}}}):
+                with patch("prepare_admitted_release.archive",return_value=zipped(
+                        "v0.18.3-release-request-candidate.json",bad)), \
+                     patch("prepare_admitted_release.collect_inputs") as collect, \
+                     self.assertRaises(ValueError):
+                    replay_candidate(found,root/"rejected",root)
+                collect.assert_not_called()
+            with self.assertRaises(ValueError):
+                replay_candidate({**found,"distribution_authorized":True},root/"rejected",root)
+
+
 if __name__ == "__main__":
     unittest.main()

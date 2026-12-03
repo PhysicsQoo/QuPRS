@@ -193,6 +193,42 @@ class CandidateUnavailable(FileNotFoundError):
     """Only an explicitly absent or incompatible reusable candidate is a cache miss."""
 
 
+def original_delivery_attempt(producer,delivery):
+    """Recover the actual successful execution, not the copied rerun job ID."""
+    run_id=producer["id"]
+    attempt=delivery["run_attempt"]
+    require(type(attempt) is int and 0<attempt<=producer["run_attempt"]
+            and delivery["run_id"]==run_id and delivery["status"]=="completed"
+            and delivery["conclusion"]=="success","invalid release producer attempt")
+    if attempt==1:
+        return attempt
+    fields=("started_at","completed_at","runner_name")
+    identity=tuple(delivery.get(k) for k in fields)
+    require(all(isinstance(v,str) and v for v in identity),
+            "missing delivery execution identity")
+    # GitHub can materialize an inherited successful job with a new ID and
+    # run_attempt while preserving its original start/end and runner.
+    for previous in range(attempt-1,0,-1):
+        inventory=api(f"actions/runs/{run_id}/attempts/{previous}/jobs?per_page=100")
+        require(inventory["total_count"]==len(inventory["jobs"]),
+                "incomplete delivery attempt inventory")
+        matches=[j for j in inventory["jobs"] if j["name"]==delivery["name"]]
+        require(len(matches)<=1,"ambiguous delivery attempt")
+        if not matches:
+            break
+        job=matches[0]
+        require(job["run_id"]==run_id,"delivery attempt run mismatch")
+        if job["status"]!="completed" or job["conclusion"]!="success":
+            break
+        prior=tuple(job.get(k) for k in fields)
+        require(all(isinstance(v,str) and v for v in prior),
+                "missing historical delivery execution identity")
+        if prior!=identity:
+            break
+        attempt=previous
+    return attempt
+
+
 def discover_candidate(version,head):
     """Find the current merged dev-to-main producer, without granting authority.
 
@@ -230,8 +266,7 @@ def discover_candidate(version,head):
                            "browser_producer_run":run_id,"source_relink_run":run_id,
                            "final_smoke_run":run_id},producer,jobs=jobs)
     delivery=next(j for j in jobs["jobs"] if j["name"]=="Release-Ready / Delivery candidate")
-    attempt=delivery["run_attempt"]
-    require(type(attempt) is int and 0<attempt<=producer["run_attempt"],"invalid release producer attempt")
+    attempt=original_delivery_attempt(producer,delivery)
     return candidate_pins(version,revision,tree,run_id,attempt)
 
 
@@ -257,8 +292,7 @@ def discover_rebuilt_candidate(version,head):
                            "source_relink_run":run_id,"final_smoke_run":run_id},
                           producer,rebuilt=True,jobs=jobs)
     delivery=next(j for j in jobs["jobs"] if j["name"]==REBUILD_PREFIX+"Release-Ready / Delivery candidate")
-    attempt=delivery["run_attempt"]
-    require(type(attempt) is int and 0<attempt<=producer["run_attempt"],"invalid rebuilt delivery attempt")
+    attempt=original_delivery_attempt(producer,delivery)
     tree=run("git","rev-parse",head+"^{tree}").decode().strip()
     return {**candidate_pins(version,head,tree,run_id,attempt),"rebuilt":True}
 
@@ -320,6 +354,22 @@ def source_delivery(url,expected):
             require(total<=1024**3,"source delivery exceeds bound")
             digest.update(chunk)
     require(digest.hexdigest()==expected,"public source delivery digest mismatch")
+
+
+def readback_public_source(url,expected):
+    """Retry propagation/transport only; never retry a conflicting digest."""
+    for attempt in range(5):
+        try:
+            source_delivery(url,expected)
+            return
+        except urllib.error.HTTPError as exc:
+            if exc.code not in (404,408,429,500,502,503,504) or attempt==4:
+                raise
+        except (urllib.error.URLError,TimeoutError):
+            if attempt==4:
+                raise
+        print("Retrying public source readback",attempt+1,flush=True)
+        time.sleep(2**(attempt+1))
 
 
 def optional_api(path):
@@ -434,7 +484,7 @@ def ensure_public_source(a,r,source):
     require(len(rows)==len(names) and {x["name"]:x.get("digest") for x in rows}
             =={n:"sha256:"+h for n,(_,h) in names.items()},"published source asset inventory")
     for url,digest in names.values():
-        source_delivery(url,digest)
+        readback_public_source(url,digest)
     print("PUBLIC_CORRESPONDING_SOURCE_READBACK_PASS",tag,flush=True)
 
 

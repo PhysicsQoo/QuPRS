@@ -304,6 +304,13 @@ class CrateProducerTests(unittest.TestCase):
         with patch("prepare_admitted_release.api",side_effect=[jobs,artifacts]):
             self.assertEqual(resolve_crate_pin(approval,request,producer),
                              {**approval["crate"],"artifact_id":17,"run_id":42,"zip_sha256":"c"*64})
+        from prepare_admitted_release import require_release_ready
+        request2={**request,"browser_producer_run":43,"source_relink_run":42,"final_smoke_run":42}
+        delivery_job={**jobs["jobs"][0],"name":"Release-Ready / Delivery candidate"}
+        with patch("prepare_admitted_release.api",return_value={"total_count":2,"jobs":[*jobs["jobs"],delivery_job]}):
+            self.assertEqual(require_release_ready(request2,producer),42)
+        with patch("prepare_admitted_release.api",return_value=jobs), self.assertRaisesRegex(ValueError,"release delivery producer required check"):
+            require_release_ready(request2,producer)
         for bad in ({**producer,"path":".github/workflows/python-publish.yml"},
                     {**producer,"head_sha":"d"*40},{**producer,"pull_requests":[]}):
             with self.assertRaises(ValueError):
@@ -404,6 +411,35 @@ class WheelDeliveryTests(unittest.TestCase):
             seal_delivery_wheel(modified,name,{**row,"sha256":sha(modified)},delivery,notice)
 
 
+
+
+    def test_browser_producer_selection(self):
+        from prepare_release_candidate import browser_pins, BROWSER_PREFIX
+        revision="a"*40
+        run={"id":42,"path":".github/workflows/website-deploy.yml","event":"push","head_branch":"dev",
+             "head_sha":revision,"repository":{"full_name":"PhysicsQoo/QuPRS"},
+             "head_repository":{"full_name":"PhysicsQoo/QuPRS"}}
+        jobs={"total_count":2,"jobs":[{"name":BROWSER_PREFIX+n,"status":"completed","conclusion":"success","id":i}
+                                     for i,n in enumerate(("core","validate"),1)]}
+        pin={"artifact_id":17,"run_id":42,"zip_sha256":"b"*64}
+        with patch("prepare_release_candidate.api",return_value=jobs), \
+             patch("prepare_release_candidate.resolve_artifact_pin",return_value=pin):
+            self.assertEqual(browser_pins(run,revision),{"quprs-core":pin,"tested-browser-site":pin})
+            with self.assertRaisesRegex(ValueError,"Browser producer source"):
+                browser_pins(run,"c"*40)
+        failed=copy.deepcopy(jobs);failed["jobs"][1]["conclusion"]="failure"
+        with patch("prepare_release_candidate.api",return_value=failed):
+            self.assertIsNone(browser_pins(run,revision))
+        with patch("prepare_release_candidate.api",return_value=jobs), \
+             patch("prepare_release_candidate.resolve_artifact_pin",return_value=None):
+            self.assertIsNone(browser_pins(run,revision))
+        with patch("prepare_admitted_release.api",return_value={"total_count":0,"artifacts":[]}):
+            self.assertIsNone(resolve_artifact_pin(42,"quprs-core",allow_missing=True))
+            with self.assertRaises(ValueError):
+                resolve_artifact_pin(42,"quprs-core")
+        with patch("prepare_admitted_release.api",return_value={"total_count":2,"artifacts":[{},{}]}):
+            with self.assertRaises(ValueError):
+                resolve_artifact_pin(42,"quprs-core",allow_missing=True)
 
     def test_browser_build_inputs(self):
         from release_delivery import browser_build_inputs
@@ -538,11 +574,24 @@ class WheelDeliveryTests(unittest.TestCase):
                 with zipfile.ZipFile(path,"w") as z:
                     for n,b in members.items():z.writestr(n,b)
             write_site(tested_zip,site);write_site(prepared_zip,prepared)
-            request={"version":version,"status":"RELEASE_REQUEST_CANDIDATE_ONLY","engineering_tree":tree,
-                "revision":rev,"dev_revision":rev,"distribution_authorized":False,"publication_authorized":False,
-                "source_archive":{"name":source.name,"sha256":srcsha},"wheels":wheels,"sdist":{},
-                "offline_source_browser_receipt_sha256":sha(offraw),"tested_browser_zip_sha256":file_sha(tested_zip),
-                "prepared_browser_zip_sha256":file_sha(prepared_zip)}
+            from prepare_release_candidate import make_request
+            stage={"version":version,"tree":tree,"revision":rev,"run":42,"browser_run":43,
+                   "browser_inputs":{},"producer_revision":rev,
+                   "sdist":{"name":"quprs-"+version+".tar.gz","sha256":sha(b"sdist")}}
+            binding={"tree":tree,"revision":rev,"status":"VERSIONED_ARTIFACT_BINDING_CANDIDATE_ONLY",
+                     "errors":[],"distribution_authorized":False,"publication_authorized":False,
+                     "sdist_sha256":stage["sdist"]["sha256"],
+                     "wheels":[{"wheel":name,"platform":row["platform"],"staged_wheel_sha256":row["sha256"],
+                                "versioned_wheel":row["sha256"]} for name,row in wheels.items()]}
+            pins={k:{"artifact_id":i,"run_id":42,"zip_sha256":sha(k.encode())}
+                  for i,k in enumerate(("binding","source","relink"),1)}
+            request=make_request(stage,binding,source,offraw,tested_zip,prepared_zip,pins)
+            self.assertEqual(set(request["inputs"]),{"binding","source","relink"})
+            self.assertEqual(request["producer_run"],42)
+            self.assertFalse(request["publication_authorized"])
+            with self.assertRaisesRegex(ValueError,"same-run candidate artifacts"):
+                make_request(stage,binding,source,offraw,tested_zip,prepared_zip,
+                             {**pins,"source":{**pins["source"],"run_id":43}})
             raw=encode(request)
             args=(history,raw,dist,source,relink,offline,tested_zip,prepared_zip)
             final=root/"final";again=root/"again"

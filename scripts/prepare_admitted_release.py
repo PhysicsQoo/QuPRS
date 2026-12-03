@@ -104,18 +104,29 @@ def require_release_ready(r,producer):
     require(jobs["total_count"]==len(jobs["jobs"]) and len(required)==1
             and required[0]["status"]=="completed" and required[0]["conclusion"]=="success"
             and required[0]["run_id"]==run_id,"package producer required check")
+    if "browser_producer_run" in r:
+        delivery=[j for j in jobs["jobs"] if j["name"]=="Release-Ready / Delivery candidate"]
+        require(len(delivery)==1 and delivery[0]["status"]=="completed" and delivery[0]["conclusion"]=="success"
+                and delivery[0]["run_id"]==run_id and r["source_relink_run"]==r["final_smoke_run"]==run_id,
+                "release delivery producer required check")
     return run_id
 
 
-def resolve_artifact_pin(run_id,name):
+def resolve_artifact_pin(run_id,name,*,allow_missing=False):
     found=api(f"actions/runs/{run_id}/artifacts?name={name}&per_page=100")
-    require(found["total_count"]==len(found["artifacts"])==1,"missing or ambiguous package artifact")
+    require(found["total_count"]==len(found["artifacts"]),"incomplete package artifact inventory")
+    if allow_missing and not found["artifacts"]:
+        return None
+    require(len(found["artifacts"])==1,"missing or ambiguous package artifact")
     item=found["artifacts"][0]
     digest=item.get("digest","")
-    require(item["name"]==name and item["expired"] is False
+    require(item["name"]==name and type(item["expired"]) is bool
             and type(item["id"]) is int and item["id"]>0
             and isinstance(digest,str) and digest.startswith("sha256:")
             and hex_digest(digest.removeprefix("sha256:")),"invalid package artifact metadata")
+    if allow_missing and item["expired"]:
+        return None
+    require(not item["expired"],"expired package artifact")
     return {"artifact_id":item["id"],"run_id":run_id,"zip_sha256":digest.removeprefix("sha256:")}
 
 

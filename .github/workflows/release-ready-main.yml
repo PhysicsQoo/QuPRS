@@ -29,6 +29,9 @@ jobs:
     name: Release-Ready / Required
     if: ${{ always() }}
     needs: [source-correctness, installed-artifacts]
+    outputs:
+      delivery: ${{ steps.delivery-plan.outputs.delivery }}
+      browser_run: ${{ steps.delivery-plan.outputs.browser_run }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -135,3 +138,102 @@ jobs:
             } else {
               core.info('Release-Ready complete: exact source and installed artifact matrices passed.');
             }
+
+      # Only versioned dev-to-main release PRs prepare delivery. No daily PR work.
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select exact existing Browser producer for new release
+        if: github.event_name == 'pull_request'
+        id: delivery-plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/prepare_release_candidate.py plan
+
+  browser-fallback:
+    name: Release Browser
+    needs: release-ready
+    if: needs.release-ready.outputs.delivery == 'true' && needs.release-ready.outputs.browser_run == ''
+    uses: ./.github/workflows/browser-workbench.yml
+    with:
+      source_sha: ${{ github.event.pull_request.head.sha }}
+    permissions:
+      contents: read
+
+  delivery-candidate:
+    name: Release-Ready / Delivery candidate
+    if: ${{ always() && !cancelled() && needs.release-ready.result == 'success' && needs.release-ready.outputs.delivery == 'true' }}
+    needs: [release-ready, browser-fallback]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BROWSER_RUN: ${{ needs.release-ready.outputs.browser_run }}
+      FALLBACK_RESULT: ${{ needs.browser-fallback.result }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Require the selected Browser route and prepare native relink dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "$BROWSER_RUN" ]]; then
+            test "$FALLBACK_RESULT" = skipped
+          else
+            test "$FALLBACK_RESULT" = success
+          fi
+          sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT sh scripts/install_linux_deps.sh --apt-packages cmake libgmp-dev libmpfr-dev zlib1g-dev pkg-config
+          python - <<'PY'
+          import subprocess,sys,tomllib
+          deps=tomllib.load(open("pyproject.toml","rb"))["project"]["dependencies"]
+          subprocess.run([sys.executable,"-m","pip","install","maturin>=1.5,<2",*deps],check=True)
+          PY
+      - name: Reuse package matrix and Browser; run current native relink once
+        run: python scripts/prepare_release_candidate.py stage "$RUNNER_TEMP/release-candidate" "${BROWSER_RUN:-$GITHUB_RUN_ID}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quprs-release-binding-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-candidate/binding/
+          if-no-files-found: error
+          retention-days: 90
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quprs-release-source-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-candidate/source/
+          if-no-files-found: error
+          retention-days: 90
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quprs-release-relink-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-candidate/relink/
+          if-no-files-found: error
+          retention-days: 90
+      - name: Generate exact release request and final delivery (no release build)
+        run: python scripts/prepare_release_candidate.py finalize "$RUNNER_TEMP/release-candidate"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quprs-release-request-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-candidate/request/
+          if-no-files-found: error
+          retention-days: 90
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quprs-release-delivery-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-candidate/delivery/
+          if-no-files-found: error
+          retention-days: 90
+      - name: Emit exact review-only Stable Request pins
+        run: python scripts/prepare_release_candidate.py summary "$RUNNER_TEMP/release-candidate"

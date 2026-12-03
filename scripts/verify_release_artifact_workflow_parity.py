@@ -1,52 +1,45 @@
 #!/usr/bin/env python3
-"""Fail closed if release validation and tag publishing build/smoke jobs drift.
-
-Only the release publisher's publishing job may differ from the reusable
-read-only candidate validation workflow. No YAML package dependency required.
-"""
-from __future__ import annotations
-
-import difflib
+"""Check the single read-only artifact owner and its explicit callers."""
 from pathlib import Path
+import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-CI = ROOT / ".github/workflows/release-artifact-ci.yml"
-PUBLISH = ROOT / ".github/workflows/python-publish.yml"
-PUBLISH_SECTION = "\n  # --- Job 3: Publish to PyPI"
+WORKFLOWS = ROOT / ".github/workflows"
+CALL = "uses: ./.github/workflows/release-artifact-ci.yml"
+JOBS = ("verify_release_ref", "platform_wheels", "build_sdist", "sdist_install")
 
 
-def normalized_parts(reusable: str, release: str) -> tuple[str, str]:
-    if reusable.count("\njobs:\n") != 1 or release.count("\njobs:\n") != 1:
-        raise ValueError("Missing or duplicate jobs blocks")
-    if release.count(PUBLISH_SECTION) != 1:
-        raise ValueError("Missing or duplicate publishing boundary")
-    a = "jobs:\n" + reusable.split("\njobs:\n", 1)[1]
-    b = "jobs:\n" + release.split("\njobs:\n", 1)[1].split(PUBLISH_SECTION, 1)[0]
-    return a.rstrip(), b.rstrip()
-
-
-def equal_jobs(reusable: str, release: str) -> bool:
-    return normalized_parts(reusable, release)[0] == normalized_parts(reusable, release)[1]
+def check(candidate: str, publisher: str, release: str) -> None:
+    for name in JOBS:
+        if len(re.findall(r"^  " + name + r":$", candidate, re.M)) != 1:
+            raise ValueError("Missing or duplicate candidate job: " + name)
+    for name in JOBS[1:]:
+        if re.search(r"^  " + name + r":$", publisher, re.M):
+            raise ValueError("Duplicate publisher build/smoke job: " + name)
+    for owner in (publisher, release):
+        if owner.count(CALL) != 1:
+            raise ValueError("Missing or duplicate shared artifact call")
+    if re.search(r"^  pull_request:$", publisher, re.M) or not re.search(r"^  pull_request:\n    branches: \[dev\]$", candidate, re.M):
+        raise ValueError("Packaging PRs must use the read-only owner, not Publisher")
+    if "id-token: write" in candidate or "contents: write" in candidate:
+        raise ValueError("Candidate validation must remain read-only")
 
 
 def main() -> None:
-    reusable, release = CI.read_text(), PUBLISH.read_text()
-    first, second = normalized_parts(reusable, release)
+    candidate, publisher, release = (
+        (WORKFLOWS / name).read_text()
+        for name in ("release-artifact-ci.yml", "python-publish.yml", "release-ready-main.yml")
+    )
+    check(candidate, publisher, release)
     if "--self-test" in sys.argv:
-        assert first == second, "Current sources already drifted"
-        assert not equal_jobs(reusable.replace("Build source distribution", "BAD BUILD NAME"), release), (
-            "Negative mutation was not detected"
-        )
-        print("Parity negative mutation check PASS")
-        return
-    if first != second:
-        diff = difflib.unified_diff(
-            second.splitlines(), first.splitlines(), fromfile="tag-publisher",
-            tofile="release-candidate", lineterm=""
-        )
-        raise SystemExit("Release Artifact workflow drift detected:\n" + "\n".join(diff))
-    print("PASS: wheel/sdist build+installed smoke jobs exactly match tagged publisher")
+        try:
+            check(candidate, publisher.replace(CALL, "uses: ./unchecked.yml"), release)
+        except ValueError:
+            print("Single-owner negative mutation check PASS")
+        else:
+            raise AssertionError("Missing shared call accepted")
+    print("PASS: one read-only build and installed smoke definition")
 
 
 if __name__ == "__main__":

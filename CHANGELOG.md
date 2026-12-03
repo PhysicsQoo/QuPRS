@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## v0.18.3 — CI efficiency, reliability and release simplification (candidate)
+
+- Consolidate package validation into the shared release artifact workflow; remove redundant Release-Ready policy checks, obsolete CodSpeed diagnostics and repeated full Docker pytest runs.
+- Separate packaging PR validation from Tag publication, retain full Release-Ready coverage, permit rerun-only replacement of stable-name intermediate artifacts, and retire the unreachable Tag-only wheel upload.
+- Retain verified crate and sdist artifacts and record the actual native and Browser compiler identities. Reuse exact-source artifacts for review-only source, relink and final delivery preparation.
+- Assemble the versioned release request and final delivery in the existing Release-Ready workflow. Preserve current native relink verification, signed historical external witness scope, exact content admission and explicit owner authorization.
+- Make the verified signed Tag the release source of truth: reuse compatible verified artifacts or invoke the same read-only release gate on the tagged source when a candidate is absent or expired. Reconcile existing GitHub Release assets by SHA-256, upload only missing files, and retain existing PyPI/crates.io reconciliation and distribution review requirements.
+- Consolidate Cargo lockfile parity into Dev Fast and allocate Native Cross-Platform PR runners only for explicit qualification.
+- Preserve existing solver pins, numerical semantics, public verifier APIs and supported platform matrix. Release-only end-to-end validation and measured CI efficiency acceptance remain pending.
+
 ## v0.18.2 — CI maintenance and solver-inclusive benchmarking (candidate)
 
 - Retire unused pytest-benchmark and HTML reporting; retain JUnit, coverage XML and scientific correctness checks.

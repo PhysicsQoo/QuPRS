@@ -145,10 +145,7 @@ def check_witness(raw, tree, source, members):
     return w
 
 
-def recipe_delta(old_guide, new_guide, old_request, new_request, old_count, new_count):
-    for n in ROUTE_FILES:
-        require(new_guide[n] == old_guide[n], "historical route or witness changed: " + n)
-    before = old_guide[RECIPE]
+def retarget_recipe(before, old_request, new_request, old_count, new_count):
     replacements = (
         (old_request["source_archive"]["sha256"].encode(), new_request["source_archive"]["sha256"].encode()),
         (old_request["engineering_tree"].encode(), new_request["engineering_tree"].encode()),
@@ -158,6 +155,13 @@ def recipe_delta(old_guide, new_guide, old_request, new_request, old_count, new_
     for a, b in replacements:
         require(before.count(a) == 1 and a != b, "unexpected historical reconstruction recipe")
         before = before.replace(a, b)
+    return before
+
+
+def recipe_delta(old_guide, new_guide, old_request, new_request, old_count, new_count):
+    for n in ROUTE_FILES:
+        require(new_guide[n] == old_guide[n], "historical route or witness changed: " + n)
+    before = retarget_recipe(old_guide[RECIPE], old_request, new_request, old_count, new_count)
     require(new_guide[RECIPE] == before, "recipient reconstruction recipe drift")
     return sha(before)
 
@@ -181,7 +185,7 @@ def public_asset(release, tag, name, expected, root):
     return path
 
 
-def load_history(tag, commit, tag_object, root, *, publishing=False):
+def load_history(tag, commit, tag_object, root, *, publishing=False, include_source=True):
     """Use trusted GitHub API and commit-addressed approval, then public assets.
     The explicit historical identity must be pinned in the current review proof.
     """
@@ -223,7 +227,7 @@ def load_history(tag, commit, tag_object, root, *, publishing=False):
                 "historical released wheel binding")
     guide = public_asset(release, tag, "quprs-" + tag + "-source-delivery.zip",
                          a["delivery"]["guide_sha256"], root).read_bytes()
-    source = public_asset(release, tag, r["source_archive"]["name"], r["source_archive"]["sha256"], root)
+    source = public_asset(release, tag, r["source_archive"]["name"], r["source_archive"]["sha256"], root) if include_source else None
     return {"tag": tag, "commit": commit, "tag_object": tag_object, "approval_raw": approval_raw,
             "request_raw": request_raw, "delivery_raw": delivery_raw, "guide": guide, "source": source}
 
@@ -361,3 +365,365 @@ def verify_delta(a, r, d, guide, source, dist, *, review_only=False):
             "delivery historical witness binding")
     print("HISTORICAL_EXTERNAL_RELINK_DELTA_REPLAY_PASS", len(expected["external_native_members"]),
           len(expected["retained_source_members"]), flush=True)
+
+
+def bind_external_wheels(history, version, tree, revision, packages, native, anchor_dist, out):
+    """Bind unchanged external notices and the actual wheel-build Rust toolchain."""
+    import csv
+    from release_delivery import verify_record
+    from seal_native_wheel_notices import record_hash, write_member
+
+    a = json.loads(history["approval_raw"])
+    old_request = json.loads(history["request_raw"])
+    old = check_receipt(a, old_request, history["delivery_raw"])
+    require(version_key(a["version"]) < version_key(version), "historical version order")
+    old_sha = old_request["source_archive"]["sha256"]
+    om, _ = source_inventory(history["source"], old_sha, old_request["engineering_tree"])
+    nr = json.loads((native / "source-candidate.json").read_bytes())
+    require(nr["status"] == "RUST_SOURCE_CANDIDATE_ONLY" and nr["tree"] == tree
+            and nr["distribution_authorized"] is False and nr["publication_authorized"] is False,
+            "current native source identity")
+    require(re.fullmatch(r"[0-9a-f]{40}", revision) and re.fullmatch(r"[0-9a-f]{40}", nr["revision"]),
+            "source revision identity")
+    name = nr["archive"]["name"]
+    require(Path(name).name == name and name.endswith(".tar.gz"), "native source name")
+    rust_sha = file_sha(native / name)
+    require(rust_sha == nr["archive"]["sha256"], "native source digest")
+    sdist_name = nr["sdist"]["name"]
+    require(sdist_name == "quprs-" + version + ".tar.gz"
+            and file_sha(packages / "all-builds-dist-sdist" / sdist_name) == nr["sdist"]["sha256"],
+            "current sdist digest")
+    runners = {"linux-x64": "ubuntu-latest", "linux-arm64": "ubuntu-24.04-arm",
+               "macos-intel": "macos-15-intel", "macos-arm64": "macos-15"}
+    historical = {row["platform"]: row for row in old["wheels"].values()}
+    require(len(old["wheels"]) == len(historical) == 4 and set(historical) == PLATFORMS,
+            "anchor wheel inventory")
+    toolchains = {}
+    rows = []
+    out.mkdir()
+    with tarfile.open(history["source"], "r:gz") as ht:
+        for platform, runner in sorted(runners.items()):
+            candidates = list((packages / ("all-builds-dist-wheels-" + runner)).glob("*.whl"))
+            require(len(candidates) == 1, "single candidate wheel " + platform)
+            wheel = candidates[0]
+            original = wheel.read_bytes()
+            native_hashes = native_members(original)
+            external = external_members(native_hashes)
+            lr = json.loads((packages / ("quprs-wheel-linkage-" + runner) / "registry-notice-receipt.json").read_bytes())
+            require(lr["status"] == "REGISTRY_NOTICE_REPACK_PASS" and lr["tree"] == tree
+                    and lr["wheel"] == wheel.name and lr["sha256"] == sha(original)
+                    and lr["source_archive_sha256"] == rust_sha and lr["native_members"] == native_hashes
+                    and lr["distribution_authorized"] is False, "current wheel linkage " + platform)
+            prior = historical[platform]
+            require(Path(prior["filename"]).name == prior["filename"] and prior["filename"].endswith(".whl"),
+                    "anchor wheel filename")
+            prior_data = (anchor_dist / prior["filename"]).read_bytes()
+            require(sha(prior_data) == prior["sha256"] and native_members(prior_data) == prior["native_members"]
+                    and external == external_members(prior["native_members"]), "external native member drift " + platform)
+            with zipfile.ZipFile(io.BytesIO(prior_data)) as z:
+                previous = entries(z)
+            old_meta, = [n for n in previous if n.endswith(".dist-info/METADATA")]
+            old_prefix = old_meta.removesuffix("METADATA")
+            review = json.loads(previous[old_prefix + "quprs-external-source-review.json"])
+            require(review["external_exact_identity"] == external, "anchor external review identity")
+            verify_record(previous, old_prefix + "RECORD")
+            payload = {}
+            for n, h in review["notice_files"].items():
+                if n.startswith("third-party/external-candidates/"):
+                    data = previous[old_prefix + "licenses/" + n]
+                    require(sha(data) == h, "anchor notice digest " + n)
+                    payload[n] = data
+            require(payload, "anchor external notices")
+
+            with zipfile.ZipFile(io.BytesIO(original)) as src:
+                current = entries(src)
+                before = dict(current)
+                meta, = [n for n in current if n.endswith(".dist-info/METADATA")]
+                prefix = meta.removesuffix("METADATA")
+                record = prefix + "RECORD"
+                verify_record(current, record)
+                require(not any(n in current for n in (record + ".jws", record + ".p7s")), "signed wheel")
+                registry = json.loads(current[prefix + "quprs-registry-source.json"])
+                require(registry["tree"] == tree and registry["source_archive_sha256"] == rust_sha,
+                        "registry source binding")
+                fields = dict(line.split(": ", 1) for line in
+                              current["QuPRS/utils/wmc_tools/quprs-rustc.txt"].decode().splitlines() if ": " in line)
+                ver, commit = fields["release"], fields["commit-hash"]
+                version_key(ver)
+                require(re.fullmatch(r"[0-9a-f]{40}", commit), "wheel compiler identity")
+                if ver not in toolchains:
+                    docs = {}
+                    if om.get("toolchains", {}).get(ver) == commit:
+                        for doc in ("COPYRIGHT.html", "COPYRIGHT-library.html"):
+                            n = "toolchain/rust-" + ver + "/" + doc
+                            data = ht.extractfile(n).read()
+                            require(sha(data) == om["sources"][n], "anchor toolchain notice digest")
+                            docs[doc] = data
+                    else:
+                        cmd = ["rustup", "run", ver, "rustc", "-vV"]
+                        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+                        if proc.returncode != 0:
+                            subprocess.run(["rustup", "toolchain", "install", ver, "--profile", "minimal"],
+                                           check=True, timeout=300)
+                        actual = subprocess.check_output(cmd, text=True, timeout=60)
+                        require("commit-hash: " + commit in actual.splitlines(), "Rust distribution commit")
+                        sysroot = Path(subprocess.check_output(["rustup", "run", ver, "rustc", "--print", "sysroot"],
+                                                               text=True, timeout=60).strip())
+                        docs = {doc: (sysroot / "share/doc/rust" / doc).read_bytes()
+                                for doc in ("COPYRIGHT.html", "COPYRIGHT-library.html")}
+                    toolchains[ver] = (commit, docs)
+                require(toolchains[ver][0] == commit, "Rust compiler version collision")
+                for n, data in toolchains[ver][1].items():
+                    payload["third-party/rust-toolchain/" + ver + "/" + n] = data
+                header, sep, body = current[meta].partition(b"\n\n")
+                require(sep and ("\nVersion: " + version + "\n").encode() in header + b"\n",
+                        "candidate wheel version")
+                added = {}
+                for n, data in sorted(payload.items()):
+                    path = prefix + "licenses/" + n
+                    require(path not in current, "duplicate external notice " + n)
+                    current[path] = added[path] = data
+                    header += b"\nLicense-File: " + n.encode("ascii")
+                current[meta] = header + sep + body
+                receipt = prefix + "quprs-external-source-review.json"
+                require(receipt not in current, "wheel already externally bound")
+                current[receipt] = added[receipt] = encode({
+                    "tree": tree, "revision": revision, "build_revision": nr["revision"],
+                    "historical_final_wheel_sha256": prior["sha256"], "historical_review": review,
+                    "original_wheel_sha256": sha(original), "rust_source_sha256": rust_sha,
+                    "external_exact_identity": external, "notice_files": {n: sha(b) for n, b in payload.items()},
+                    "rust_toolchain": {"version": ver, "commit": commit, "scope": "wheel build compiler copyright"},
+                    "distribution_authorized": False})
+                buf = io.StringIO(newline="")
+                writer = csv.writer(buf, lineterminator="\n")
+                for n, data in sorted(current.items()):
+                    writer.writerow((n, "", "") if n == record else (n, record_hash(data), len(data)))
+                current[record] = buf.getvalue().encode()
+                dest = out / wheel.name
+                require(not dest.exists(), "duplicate wheel filename")
+                with zipfile.ZipFile(dest, "w") as dst:
+                    for info in src.infolist():
+                        dst.writestr(info, b"" if info.is_dir() else current[info.filename], compresslevel=1)
+                    for n, data in sorted(added.items()):
+                        write_member(dst, n, data)
+                with zipfile.ZipFile(dest) as dst:
+                    actual = entries(dst)
+                    require(actual == current and all(actual[n] == b for n, b in before.items()
+                                                       if n not in (meta, record)), "wheel payload changed")
+                    require(all((dst.getinfo(i.filename).external_attr, dst.getinfo(i.filename).create_system)
+                                == (i.external_attr, i.create_system) for i in src.infolist()), "wheel modes changed")
+                    verify_record(actual, record)
+            require(native_members(dest.read_bytes()) == native_hashes, "native member changed")
+            rows.append({"platform": platform, "wheel": wheel.name, "versioned_wheel": sha(original),
+                         "staged_wheel_sha256": file_sha(dest), "external_unchanged": external,
+                         "external_changed": {}, "native_members": native_hashes, "notice_count": len(payload),
+                         "rust_toolchain": ver, "added_members": {n: sha(b) for n, b in added.items()}})
+    receipt = {"schema": 1, "status": "VERSIONED_ARTIFACT_BINDING_CANDIDATE_ONLY", "tree": tree,
+               "revision": revision, "dev_revision": revision, "build_revision": nr["revision"],
+               "rust_source_sha256": rust_sha, "sdist_sha256": nr["sdist"]["sha256"],
+               "historical_source_only_sha256": old_sha, "errors": [], "wheels": rows,
+               "distribution_authorized": False, "publication_authorized": False}
+    (out / "versioned-binding.json").write_bytes(encode(receipt))
+    return receipt
+
+
+def assemble_source_candidate(history, version, tree, binding_path, dist, native, crate, relink, out):
+    """Produce a current source-only candidate directly from a signed witness origin.
+
+    This consumes existing staged engineering artifacts, not a Stable Request.
+    No chain extension, third-party rebuild, or publication authority is created.
+    """
+    import gzip
+    import tempfile
+
+    a = json.loads(history["approval_raw"])
+    old_request = json.loads(history["request_raw"])
+    old = check_receipt(a, old_request, history["delivery_raw"])
+    require(history["tag"] == "v" + a["version"] and version_key(a["version"]) < version_key(version),
+            "historical version order")
+    with zipfile.ZipFile(io.BytesIO(history["guide"])) as z:
+        guide = entries(z)
+    require(PROOF not in guide and "external_relink_delta_sha256" not in a["delivery"]
+            and "external_relink_delta_sha256" not in old["delivery"], "use original signed witness anchor")
+    old_sha = old_request["source_archive"]["sha256"]
+    om, omraw = source_inventory(history["source"], old_sha, old_request["engineering_tree"])
+    binding_raw = binding_path.read_bytes()
+    b = json.loads(binding_raw)
+    nr = json.loads((native / "source-candidate.json").read_bytes())
+    cr_raw = (crate / "crate-admission.json").read_bytes()
+    cr = json.loads(cr_raw)
+    rr_raw = (relink / "relink-witness.json").read_bytes()
+    rr = json.loads(rr_raw)
+    require(b["status"] == "VERSIONED_ARTIFACT_BINDING_CANDIDATE_ONLY"
+            and b["distribution_authorized"] is False and b["publication_authorized"] is False
+            and not b["errors"] and b["tree"] == tree and b["historical_source_only_sha256"] == old_sha,
+            "current anchor-bound wheel receipt")
+    require(nr["status"] == "RUST_SOURCE_CANDIDATE_ONLY" and nr["tree"] == tree
+            and nr["distribution_authorized"] is False and nr["publication_authorized"] is False
+            and nr["revision"] == b["build_revision"] and b["sdist_sha256"] == nr["sdist"]["sha256"],
+            "current source receipt")
+    name = nr["archive"]["name"]
+    require(Path(name).name == name and name.endswith(".tar.gz"), "native source archive name")
+    rust = native / name
+    rust_sha = file_sha(rust)
+    require(rust_sha == nr["archive"]["sha256"] == b["rust_source_sha256"], "current native source binding")
+    require(cr["status"] == "CRATE_ADMISSION_PASS" and cr["tree"] == tree and cr["version"] == version
+            and cr["distribution_authorized"] is False and cr["publication_authorized"] is False
+            and file_sha(crate / ("quprs-" + version + ".crate")) == cr["sha256"], "current crate binding")
+    require(rr["status"] == "QUPRS_MODIFIED_MPFR_RELINK_WITNESS_PASS" and rr["tree"] == tree
+            and rr["source_sha256"] == rust_sha and rr["distribution_authorized"] is False
+            and rr["modified_wheel_distributed"] is False, "current native relink")
+    rows = b["wheels"]
+    require(len(rows) == 4 and {x["platform"] for x in rows} == PLATFORMS
+            and len({x["wheel"] for x in rows}) == 4, "current binding inventory")
+    r = {"version": version, "engineering_tree": tree,
+         "wheels": {x["wheel"]: {"platform": x["platform"], "sha256": x["staged_wheel_sha256"]} for x in rows}}
+    members = wheel_delta(old, r, dist)
+    witness = guide[WITNESS]
+    require(sha(witness) == old["delivery"]["external_relink_witness_sha256"], "anchor witness digest")
+    check_witness(witness, old_request["engineering_tree"], old_sha, members)
+    require(rr["original_wheel_sha256"] == next(x["versioned_wheel"] for x in rows if x["platform"] == "linux-x64"),
+            "native relink wheel binding")
+    sums = {}
+    for line in (relink / "SHA256SUMS").read_text().splitlines():
+        h, n = line.split(None, 1)
+        n = n.strip()
+        require(Path(n).name == n and n not in sums and digest(h) and file_sha(relink / n) == h,
+                "native relink artifact digest")
+        sums[n] = h
+    require({"original.log", "modified.log", "relink-witness.json"} <= set(sums), "native relink evidence inventory")
+    before, after = ((relink / n).read_bytes() for n in ("original.log", "modified.log"))
+    require(b"QUPRS_RELINK_API_PASS" in before and b"QUPRS_RELINK_API_PASS" in after
+            and b"QUPRS_TEST_ONLY_MPFR_RELINK" not in before and b"QUPRS_TEST_ONLY_MPFR_RELINK" in after,
+            "native relink runtime markers")
+
+    prefix = "provenance/v" + version.replace(".", "")
+    replace = {"BUILD-INPUTS.md": ("# QuPRS v" + version + " corresponding source candidate\n\n"
+               "Current first-party and locked vendor inputs; unchanged external source retained from "
+               + history["tag"] + ". Review only; no distribution authorization.\n").encode(),
+               "provenance/rust-receipt.json": encode(nr),
+               "provenance/versioned-binding.json": binding_raw,
+               "rust/quprs-native-rust-source-candidate.tar.gz": rust,
+               "provenance/v" + a["version"].replace(".", "") + "-source-only-manifest.json": omraw,
+               prefix + "-crate-admission.json": cr_raw, prefix + "-relink-witness.json": rr_raw}
+    retained = {n: h for n, h in om["sources"].items() if n not in REPLACED_SOURCE}
+    toolchains = dict(om.get("toolchains", {}))
+    for row in rows:
+        platform = row["platform"]
+        old_row = next(x for x in old["wheels"].values() if x["platform"] == platform)
+        with zipfile.ZipFile(dist / row["wheel"]) as z:
+            e = entries(z)
+        metadata, = [n for n in e if n.endswith(".dist-info/METADATA")]
+        review = json.loads(e[metadata.removesuffix("METADATA") + "quprs-external-source-review.json"])
+        require(review["tree"] == tree and review["distribution_authorized"] is False
+                and review["rust_source_sha256"] == rust_sha
+                and review["historical_final_wheel_sha256"] == old_row["sha256"]
+                and review["original_wheel_sha256"] == row["versioned_wheel"]
+                and review["external_exact_identity"] == members[platform], "anchor-bound external notice receipt")
+        ver, commit = (review["rust_toolchain"][k] for k in ("version", "commit"))
+        version_key(ver)
+        require(re.fullmatch(r"[0-9a-f]{40}", commit) and toolchains.get(ver, commit) == commit,
+                "Rust toolchain identity")
+        toolchains[ver] = commit
+        for doc in ("COPYRIGHT.html", "COPYRIGHT-library.html"):
+            rel = "third-party/rust-toolchain/" + ver + "/" + doc
+            data = e[metadata.removesuffix("METADATA") + "licenses/" + rel]
+            require(sha(data) == review["notice_files"][rel], "toolchain notice digest")
+            n = "toolchain/rust-" + ver + "/" + doc
+            if n in retained:
+                require(retained[n] == sha(data), "retained toolchain notice drift")
+            else:
+                require(replace.get(n, data) == data, "toolchain notice collision")
+                replace[n] = data
+
+    require(not set(retained) & set(replace), "source collision")
+    inventory = {**retained, **{n: file_sha(v) if isinstance(v, Path) else sha(v) for n, v in replace.items()}}
+    manifest = {"schema": 1, "status": "VERSIONED_SOURCE_ONLY_CANDIDATE_ONLY", "tree": tree,
+                "revision": b["revision"], "build_revision": b["build_revision"],
+                "historical_source_tree": om["tree"], "historical_source_only_sha256": old_sha,
+                "rust_source_sha256": rust_sha, "sources": inventory,
+                "external_exact_identity": sum(map(len, members.values())),
+                "staged_wheels": {x["platform"]: x["staged_wheel_sha256"] for x in rows},
+                "toolchains": toolchains, "distribution_authorized": False, "publication_authorized": False,
+                "pending": ["Final Delivery", "source and relink review", "owner authorization"]}
+    source_delta(om, omraw, manifest, a["version"], version, old_sha)
+    raw = encode(manifest)
+    require(not out.exists(), "source candidate output already exists")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".source-candidate-", dir=out.parent) as tmp:
+        stage = Path(tmp) / "source"
+        stage.mkdir()
+        dest = stage / ("quprs-v" + version + "-source-only-candidate.tar.gz")
+        with dest.open("wb") as f, gzip.GzipFile(fileobj=f, filename="", mode="wb", mtime=0, compresslevel=1) as gz, tarfile.open(fileobj=gz, mode="w|") as tar:
+            def add(n, stream, size):
+                info = tarfile.TarInfo(n)
+                info.mode, info.size = 0o644, size
+                tar.addfile(info, stream)
+            with tarfile.open(history["source"], "r|gz") as historical:
+                for member in historical:
+                    if member.name in retained:
+                        add(member.name, historical.extractfile(member), member.size)
+            for n, v in sorted(replace.items()):
+                if isinstance(v, Path):
+                    with v.open("rb") as stream:
+                        add(n, stream, v.stat().st_size)
+                else:
+                    add(n, io.BytesIO(v), len(v))
+            add("source-only-manifest.json", io.BytesIO(raw), len(raw))
+        h = file_sha(dest)
+        require(source_inventory(dest, h, tree) == (manifest, raw), "source candidate replay")
+        (stage / "versioned-source-only-manifest.json").write_bytes(raw)
+        (stage / "SHA256SUMS").write_text(h + "  " + dest.name + "\n")
+        stage.rename(out)
+    print("SOURCE_DELTA_CANDIDATE_PASS", len(retained), len(inventory), h, flush=True)
+    return manifest
+
+
+def main():
+    import argparse
+    import tempfile
+    from prepare_admitted_release import api
+    from release_version import verify_source
+
+    p = argparse.ArgumentParser(description="Bind wheel notices and assemble source from an original signed witness")
+    p.add_argument("--anchor-tag", required=True)
+    for flag in ("packages", "native", "crate", "relink", "out"):
+        p.add_argument("--" + flag, type=Path, required=True)
+    args = p.parse_args()
+    version, _ = verify_source()
+    version_key(version)
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], text=True).strip()
+    require(re.fullmatch(r"v\d+\.\d+\.\d+", args.anchor_tag), "stable witness anchor tag required")
+    ref = api("git/ref/tags/" + args.anchor_tag)
+    require(ref["object"]["type"] == "tag", "signed annotated witness anchor required")
+    obj = ref["object"]["sha"]
+    commit = api("git/tags/" + obj)["object"]["sha"]
+    out = args.out.resolve()
+    require(not out.exists(), "candidate output already exists")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="quprs-source-anchor-") as tmp, tempfile.TemporaryDirectory(
+            prefix=".release-candidate-", dir=out.parent) as work:
+        history = load_history(args.anchor_tag, commit, obj, Path(tmp))
+        with zipfile.ZipFile(io.BytesIO(history["guide"])) as z:
+            require(PROOF not in entries(z), "use original signed witness anchor")
+        old = json.loads(history["delivery_raw"])
+        release = api("releases/tags/" + args.anchor_tag)
+        for name, row in old["wheels"].items():
+            public_asset(release, args.anchor_tag, name, row["sha256"], Path(tmp))
+        stage = Path(work) / "candidate"
+        stage.mkdir()
+        dist = stage / "binding"
+        binding = bind_external_wheels(history, version, tree, revision, args.packages, args.native, Path(tmp), dist)
+        assemble_source_candidate(history, version, tree, dist / "versioned-binding.json", dist,
+                                  args.native, args.crate, args.relink, stage / "source")
+        # Preserve the existing publisher binding archive layout.
+        for row in binding["wheels"]:
+            platform_dir = dist / row["platform"]
+            platform_dir.mkdir()
+            (dist / row["wheel"]).rename(platform_dir / row["wheel"])
+        stage.rename(out)
+
+
+if __name__ == "__main__":
+    main()

@@ -7,6 +7,7 @@ const {VERSION_PATHS, canonicalVersion, isVersionOnlyChange} =
 
 for (const path of [
   'src/QuPRS/interface/load_qiskit.py', 'rust/quprs/src/ir.rs',
+  'rust/quprs/src/wmc.rs', 'rust/quprs/src/wmc/unknown.rs',
   'GPMC', '.gitmodules', 'pyproject.toml',
   'benchmarks/codspeed/test_pr_solver_walltime.py',
   'test/test_MQT.py', 'test/test_Feynman.py', 'test/conftest.py',
@@ -30,7 +31,10 @@ for (const path of [
   '.github/scripts/test-ci-impact-reuse.cjs',
   '.github/scripts/test-codspeed-pr-impact.cjs',
   'scripts/test_release_ready_policy.js',
-  'test/test_qiskit_library_constructor_compat.py'
+  'test/test_qiskit_library_constructor_compat.py',
+  'rust/quprs/src/wmc/count_parser_tests.rs',
+  'rust/quprs/src/wmc/repeated_precise_weight_tests.rs',
+  'rust/quprs/src/wmc/exact_unweighted_count_tests.rs', 'test/test_solver_failure_matrix.py'
 ]) assert.equal(isMeasured(path), false, `CI/docs-only must not measure: ${path}`);
 assert.equal(isMeasured(undefined), false);
 
@@ -266,8 +270,21 @@ pushContracts().catch(err => {console.error(err);process.exitCode = 1;});
 
 // Every measurement must use the same preflighted official CLI; preserve the
 // selected instrument and actual run-id, not an independently timed surrogate.
-assert.equal((workflow.match(/uses: \.\/\.github\/actions\/prepare-codspeed/g)||[]).length,12);
-assert.equal((workflow.match(/uses: \.\/\.github\/actions\/run-codspeed/g)||[]).length,13);
+const measurementJobs = ['codspeed', 'pr-solver-inclusive-walltime', 'native-core',
+  'native-memory', 'solver-inclusive-cpu', 'cross-method', 'candidate-pilot', 'python-core'];
+const jobBlocks = workflow.split('\njobs:\n')[1].split(/(?=^  [\w-]+:$)/m).filter(block => block.trim());
+const measured = [];
+for (const block of jobBlocks) {
+  const name = block.trim().split(':')[0];
+  const prepare = 'uses: ./.github/actions/prepare-codspeed';
+  const run = 'uses: ./.github/actions/run-codspeed';
+  if (!block.includes(run)) continue;
+  measured.push(name);
+  assert.ok(block.includes(prepare) && block.indexOf(prepare) < block.indexOf(run),
+    name + ' must prepare the official CLI before measurement');
+}
+assert.deepEqual(measured.sort(), measurementJobs.sort());
+assert.doesNotMatch(workflow, /github\.event\.action\s*[!=]=\s*'edited'/);
 assert.doesNotMatch(workflow,/uses: CodSpeedHQ\/action|CURL_HOME/);
 assert.match(workflow,/Acquire official pinned CodSpeed CLI once/);
 assert.match(workflow,/simulation-track-subprocess: 'true'/);

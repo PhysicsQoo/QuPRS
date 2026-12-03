@@ -123,7 +123,7 @@ def main() -> int:
     parser.add_argument("--arch", choices=("arm64", "x86_64"))
     args = parser.parse_args()
     minimums = validate_policy(
-        (ROOT / ".github/workflows/python-publish.yml").read_text(encoding="utf-8"),
+        (ROOT / ".github/workflows/release-artifact-ci.yml").read_text(encoding="utf-8"),
         (ROOT / ".github/workflows/platform-wheel-ci.yml").read_text(encoding="utf-8"),
     )
     print(f"macOS release wheel policy: {minimums}")

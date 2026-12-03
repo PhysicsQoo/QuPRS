@@ -20,6 +20,10 @@ const direct = new Set([
 function isPerformanceBearingPath(path) {
   if (typeof path !== 'string' || !path) return false;
   if (direct.has(path)) return true;
+  // This module is reachable only through #[cfg(test)] in wmc.rs.
+  if (['rust/quprs/src/wmc/count_parser_tests.rs',
+       'rust/quprs/src/wmc/repeated_precise_weight_tests.rs',
+       'rust/quprs/src/wmc/exact_unweighted_count_tests.rs'].includes(path)) return false;
   if (/^\.github\/scripts\/fixtures\/codspeed-attempt-\d+\.json$/.test(path)) return true;
   if (path.startsWith('rust/') && path.endsWith('.md')) return false;
   if (/^(?:src|rust|benchmarks)\//.test(path)) return true;

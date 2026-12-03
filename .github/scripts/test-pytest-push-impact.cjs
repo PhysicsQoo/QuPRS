@@ -121,6 +121,77 @@ async function tests(){
   await run({eventName:'pull_request'},'reusable PR caller must run');
   await run({forceFullMatrix:true},'reusable workflow called from a push must run');
 
+
+  // Exact-tree promotion proof: actual resolver and native API shapes.
+  const reuse = decide.findReusableDevRun;
+  const repoName = 'PhysicsQoo/QuPRS', merge = 'c'.repeat(40), tree = 'd'.repeat(40);
+  const successStep = name => ({name, status:'completed', conclusion:'success'});
+  const job = (name, steps) => ({name, run_id:42, head_sha:newSHA, run_attempt:1,
+    status:'completed', conclusion:'success', steps:steps.map(successStep)});
+  function reuseFixture(kind='pr', mutate=()=>{}) {
+    const context = {repo:{owner:'PhysicsQoo',repo:'QuPRS'},sha:merge,
+      eventName:kind==='pr'?'pull_request':'push',ref:'refs/heads/main',
+      payload:{repository:{full_name:repoName},ref:'refs/heads/main',
+        before:oldSHA,after:merge,created:false,deleted:false,forced:false,
+        pull_request:{base:{ref:'main',sha:oldSHA,repo:{full_name:repoName}},
+          head:{ref:'dev',sha:newSHA,repo:{full_name:repoName}}}}};
+    const promotion={sha:merge,parents:[{sha:oldSHA},{sha:newSHA}],commit:{tree:{sha:tree}}};
+    const dev={sha:newSHA,commit:{tree:{sha:tree}}};
+    const run={id:42,run_attempt:2,path:'.github/workflows/pytest.yml',event:'push',
+      head_branch:'dev',head_sha:newSHA,repository:{full_name:repoName},
+      head_repository:{full_name:repoName},status:'completed',conclusion:'success'};
+    const jobs=[job('Pytest push source admission',[
+      'Test Pytest source-routing safety contracts','Test coverage XML positive and failure contracts',
+      'Verify exact push source before allocating 16-platform matrix'])];
+    for(const py of ['3.11','3.12','3.13','3.14']) for(const os of ['ubuntu-latest','ubuntu-24.04-arm','macos-15-intel','macos-15']){
+      const steps=['Check out repository code','Install and build (Unix)','Run tests (Unix)',
+        'Audit representative benchmark outcomes','Validate coverage XML for reporting'];
+      if(py==='3.12')steps.push('Verify pinned GPMC release archive and provenance',
+        'Verify source default GPMC release executes and matches Python SolverAdapter','Run Rust source tests (once per OS)');
+      if(py==='3.12'&&os==='macos-15')steps.push('Validate extracted quprs Rust crate on macOS ARM64');
+      jobs.push(job(`build (${py}, ${os})`,steps));
+    }
+    const response={data:{total_count:1,workflow_runs:[run]}};
+    const github={rest:{repos:{getCommit:async ({ref})=>({data:ref===merge?promotion:dev})},
+      actions:{listWorkflowRuns:async()=>response,listJobsForWorkflowRun:()=>{}}},paginate:async()=>jobs};
+    mutate({context,promotion,dev,run,jobs,response,github});
+    return reuse({github,context});
+  }
+  assert.equal(await reuseFixture(),42,'exact release PR reuses dev');
+  assert.equal(await reuseFixture('push'),42,'normal main promotion reuses dev');
+  const invalidReuse=[
+    x=>x.context.payload.pull_request.head.repo.full_name='fork/QuPRS',
+    x=>x.context.payload.pull_request.head.ref='feature',
+    x=>x.context.payload.pull_request.base.ref='dev',
+    x=>x.context.payload.pull_request.head.sha=oldSHA,
+    x=>x.context.payload.pull_request.head.sha=undefined,
+    x=>x.promotion.parents.pop(),
+    x=>x.promotion.commit.tree.sha='e'.repeat(40),
+    x=>x.dev.sha=oldSHA,
+    x=>x.run.path='.github/workflows/other.yml',
+    x=>x.run.head_sha=oldSHA,
+    x=>x.run.head_branch='main',
+    x=>x.run.head_repository.full_name='fork/QuPRS',
+    x=>x.run.event='pull_request',
+    x=>x.run.status='in_progress',
+    x=>x.run.conclusion='failure',
+    x=>x.response.data.total_count=2,
+    x=>x.response.data.workflow_runs=[],
+    x=>x.jobs.pop(),
+    x=>x.jobs[1].name=x.jobs[2].name,
+    x=>x.jobs[1].head_sha=oldSHA,
+    x=>x.jobs[1].run_id=43,
+    x=>x.jobs[1].conclusion='cancelled',
+    x=>x.jobs[1].steps.find(s=>s.name==='Run tests (Unix)').conclusion='skipped',
+    x=>x.jobs.find(j=>j.name==='build (3.12, ubuntu-latest)').steps.pop(),
+    x=>x.jobs.find(j=>j.name==='build (3.12, macos-15)').steps.pop(),
+    x=>x.github.paginate=async()=>{throw Error('API unavailable');}
+  ];
+  for(const mutation of invalidReuse) assert.equal(await reuseFixture('pr',mutation),null,'unsafe reuse falls back');
+  assert.equal(await reuseFixture('push',x=>x.context.payload.forced=true),null,'forced main push falls back');
+  assert.equal(await reuseFixture('push',x=>x.context.payload.before=newSHA),null,'wrong main parent falls back');
+  process.stdout.write(`dev-source reuse: 2 positive and ${invalidReuse.length+2} fallback scenarios passed\n`);
+
   const workflow=fs.readFileSync('.github/workflows/pytest.yml','utf8');
   assert.match(workflow, /workflow_call:\n    inputs:\n      require_full_matrix:\n/);
   assert.match(workflow, /required: false\n        default: true/);

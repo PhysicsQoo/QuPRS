@@ -52,32 +52,9 @@ RUN pip install --no-cache-dir maturin && \
     maturin build --release --out /wheels
 
 # =================================================================
-# Tester Stage: Verify the build in a clean runtime environment
+# Tester Stage: Production runtime and installed package smoke
 # =================================================================
 FROM python:3.12-slim AS tester
-WORKDIR /app
-
-# Install ONLY the required runtime system libraries
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    zlib1g libssl3 ca-certificates \
-    libgmp10 libmpfr6 libgmpxx4ldbl \
-    && rm -rf /var/lib/apt/lists/*
-
-# Copy built wheels and test files from the builder stage
-COPY --from=builder /wheels /wheels
-COPY . /app
-
-# Install the built wheel along with development dependencies for testing
-RUN set -eu; \
-    set -- /wheels/quprs-*.whl; \
-    test "$#" -eq 1; \
-    pip install --no-cache-dir "${1}[dev]"
-RUN pytest /app/test -n auto
-
-# =================================================================
-# Final Stage: Minimal production-ready image
-# =================================================================
-FROM python:3.12-slim AS final
 WORKDIR /app
 
 # Install ONLY the required runtime system libraries
@@ -96,6 +73,18 @@ RUN set -eu; \
     test "$#" -eq 1; \
     pip install --no-cache-dir "$1"; \
     rm -rf /wheels
+
+# Use the existing installed archive smoke in the actual runtime environment.
+# No development extras, source checkout, or test scripts remain in the image.
+RUN --mount=type=bind,source=scripts/release_artifact_smoke.py,target=/tmp/quprs-smoke.py \
+    --mount=type=bind,source=src/QuPRS/_version.py,target=/tmp/quprs-version.py \
+    PYTHONDONTWRITEBYTECODE=1 python /tmp/quprs-smoke.py \
+    --expected-version "$(python -c 'import runpy; print(runpy.run_path("/tmp/quprs-version.py")["__version__"])')"
+
+# =================================================================
+# Final Stage: Reuse the tested runtime, without a second installation
+# =================================================================
+FROM tester AS final
 
 # Copy documentation and license files
 COPY README.md LICENSE.md NOTICE.md /app/

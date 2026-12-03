@@ -1,17 +1,49 @@
-# Reusable, read-only validation of actual candidate wheel/sdist archives.
-# Intentionally contains NO release or PyPI publishing job, permission or trigger.
-# Keep smoke acceptance in sync with the tag-time python-publish.yml workflow.
+# Read-only validation of actual candidate wheel/sdist archives.
+# No release or registry publishing job or permission.
+# One build/install matrix for packaging PRs, Release-Ready and manual dry-runs.
 name: Release Artifact Validation
 
 on:
   workflow_call:
+    inputs:
+      tag_rebuild:
+        type: boolean
+        default: false
+  pull_request:
+    branches: [dev]
+    paths:
+      - 'scripts/release_artifact_smoke.py'
+      - 'scripts/seal_sdist_lock.py'
+      - 'scripts/stage_native_wheel_source.py'
+      - 'scripts/stage_rust_crate_candidate.py'
+      - 'scripts/fetch_gpmc_wheel_source.sh'
+      - 'scripts/release_version.py'
+      - 'scripts/install_linux_deps.sh'
+      - 'MANIFEST.in'
+      - 'scripts/seal_native_wheel_notices.py'
+      - 'scripts/inspect_native_wheel.py'
+      - 'scripts/check_installed_typing.py'
+      - 'src/QuPRS/py.typed'
+      - '.github/workflows/release-artifact-ci.yml'
+      - '.github/workflows/platform-wheel-ci.yml'
+      - 'scripts/verify_macos_wheel_support.py'
+      - 'test/test_macos_wheel_support.py'
+      - 'rust/Cargo.toml'
+      - 'src/QuPRS/_version.py'
+      - 'pyproject.toml'
+
+# Only obsolete packaging PR candidates may be cancelled. A Release-Ready or
+# manual caller has its own run ID and cannot share the dev PR lock.
+concurrency:
+  group: release-artifact-${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev' }}
 
 permissions:
   contents: read
 jobs:
   verify_release_ref:
     name: Verify version and release ref
-    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.recover_tag }}
+    if: ${{ github.event_name != 'push' || github.ref_type != 'tag' || inputs.tag_rebuild }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -21,69 +53,10 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Check Cargo/Python version and tagged main commit
-        shell: bash
-        env:
-          RELEASE_EVENT: ${{ github.event_name }}
-          RELEASE_REF_NAME: ${{ github.ref_name }}
-          RELEASE_REF_TYPE: ${{ github.ref_type }}
-        run: |
-          set -euo pipefail
-          python - <<'PY'
-          import os
-          import re
-          import tomllib
-          from pathlib import Path
+      - name: Verify Cargo/Python source version
+        run: python3 scripts/release_version.py --kind python
 
-          import sys
-          sys.path.insert(0, "scripts")
-          from release_version import python_from_cargo
-          cargo = tomllib.loads(Path("rust/Cargo.toml").read_text())
-          workspace_version = cargo["workspace"]["package"]["version"]
-          version_module = Path("src/QuPRS/_version.py").read_text()
-          match = re.search(r'^__version__\s*=\s*"([^"]+)"', version_module, re.MULTILINE)
-          if not match or match.group(1) != python_from_cargo(workspace_version):
-              raise SystemExit(
-                  f"Cargo version {workspace_version} != Python version "
-                  f"{match.group(1) if match else '<missing>'}"
-              )
-
-          if os.environ["RELEASE_EVENT"] == "push" and os.environ["RELEASE_REF_TYPE"] == "tag":
-              expected_tag = f"v{workspace_version}"
-              actual_tag = os.environ["RELEASE_REF_NAME"]
-              if actual_tag != expected_tag:
-                  raise SystemExit(
-                      f"Tag {actual_tag!r} != expected {expected_tag!r}"
-                  )
-              print(f"Release version verified: {expected_tag}")
-          elif os.environ["RELEASE_EVENT"] == "workflow_dispatch" or (
-              os.environ["RELEASE_EVENT"] == "push"
-              and os.environ["RELEASE_REF_TYPE"] == "branch"
-          ):
-              print(f"Packaging dry-run for version {workspace_version}; no publishing")
-          else:
-              print(f"PR-only preflight for version {workspace_version}; no build or publish")
-          PY
-
-          if [[ "$RELEASE_EVENT" == "push" && "$RELEASE_REF_TYPE" == "tag" ]]; then
-            # Tag must point to latest protected main commit, not a feature
-            # branch or an outdated main ancestor.
-            git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
-            tag_commit="$(git rev-parse HEAD)"
-            main_commit="$(git rev-parse refs/remotes/origin/main)"
-            echo "Release tag commit: $tag_commit"
-            echo "Current main commit: $main_commit"
-            if [[ "$tag_commit" != "$main_commit" ]]; then
-              echo "::error::Release tag must point at the current main HEAD"
-              exit 1
-            fi
-          fi
-
-      - name: Require explicit immutable distribution approval before tag admission
-        if: github.event_name == 'push' && github.ref_type == 'tag'
-        run: |
-          test -s releases/stable-request.json || { echo "::error::RAWMOCS_NATIVE_DISTRIBUTION_HOLD: no approved immutable release request"; exit 1; }
-
+      # Sole owner of release policy/parity checks for both read-only callers.
       - name: Verify release publication safety policy
         run: |
           node scripts/test_release_ready_policy.js
@@ -91,7 +64,6 @@ jobs:
           python -m unittest discover -s test -p 'test_pypi_publish_recovery.py'
 
       - name: Verify reproducible locked native crate archives without uploading
-        if: github.event_name != 'push' || github.ref_type != 'tag'
         shell: bash
         env:
           QUPRS_SOLVER_PROVISION: external
@@ -118,6 +90,39 @@ jobs:
           cmp "$RUNNER_TEMP/quprs-package-first/target/package/quprs-$version.crate" \
               "$RUNNER_TEMP/quprs-package-second/target/package/quprs-$version.crate"
 
+      # Retain the already verified bytes for release admission, not a new build.
+      - name: Retain verified native crate candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(python3 scripts/release_version.py --kind cargo)"
+          out="$RUNNER_TEMP/quprs-native-crate-candidate"
+          mkdir "$out"
+          cp "$RUNNER_TEMP/quprs-package-first/target/package/quprs-$version.crate" "$out/"
+          python3 - "$out" "$version" "$(rustc --version | awk '{print $2}')" "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{tree}')" <<'PY'
+          import hashlib, json, os, re, sys
+          from pathlib import Path
+
+          out, version, toolchain, revision, tree = sys.argv[1:]
+          if revision != os.environ["GITHUB_SHA"] or not re.fullmatch(r"\d+\.\d+\.\d+", toolchain):
+              raise SystemExit("Unverifiable crate revision or toolchain")
+          out = Path(out)
+          digest = hashlib.sha256((out / f"quprs-{version}.crate").read_bytes()).hexdigest()
+          (out / "crate-admission.json").write_text(json.dumps({
+              "status": "CRATE_ADMISSION_PASS", "revision": revision, "tree": tree,
+              "version": version, "rust_toolchain": toolchain, "sha256": digest,
+              "distribution_authorized": False, "publication_authorized": False,
+          }, sort_keys=True, indent=2) + "\n")
+          PY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quprs-native-crate-candidate
+          path: ${{ runner.temp }}/quprs-native-crate-candidate/
+          if-no-files-found: error
+          retention-days: 90
+          overwrite: ${{ github.run_attempt > 1 }}
+
       - name: Check platform support statements against deployment policy
         run: |
           python scripts/verify_macos_wheel_support.py
@@ -126,7 +131,6 @@ jobs:
   # Parallel platform pipelines; each smoke depends only on its own wheel build.
   platform_wheels:
     name: Platform wheels (${{ matrix.os }})
-    if: ${{ !(github.event_name == 'push' && github.ref_type == 'tag') }}
     needs: [verify_release_ref, build_sdist]
     strategy:
       fail-fast: false
@@ -145,10 +149,9 @@ jobs:
       os: ${{ matrix.os }}
       arch: ${{ matrix.arch }}
   # --- Job 2: Build Source Distribution (Sdist) ---
-  # This job runs on all triggers and builds the source distribution.
+  # Build the read-only candidate source archive.
   build_sdist:
     name: Build source distribution
-    if: ${{ !(github.event_name == 'push' && github.ref_type == 'tag') }}
     needs: verify_release_ref
     runs-on: ubuntu-latest
     steps:
@@ -181,6 +184,7 @@ jobs:
           path: ${{ runner.temp }}/quprs-native-source/
           if-no-files-found: error
           retention-days: 90
+          overwrite: ${{ github.run_attempt > 1 }}
 
       - name: Prepare one shared registry notice payload
         run: python scripts/seal_native_wheel_notices.py prepare --source "$RUNNER_TEMP/quprs-native-source" --payload "$RUNNER_TEMP/quprs-registry-notices/notices.zip"
@@ -190,6 +194,7 @@ jobs:
           name: quprs-registry-notice-payload
           path: ${{ runner.temp }}/quprs-registry-notices/notices.zip
           if-no-files-found: error
+          overwrite: ${{ github.run_attempt > 1 }}
 
       - name: Upload sdist artifact (for all builds - general purpose)
         uses: actions/upload-artifact@v4
@@ -197,20 +202,11 @@ jobs:
           name: all-builds-dist-sdist
           path: dist/*.tar.gz
           if-no-files-found: error
-
-      - name: Upload sdist artifact (for PyPI release - only on tags)
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-        uses: actions/upload-artifact@v4
-        with:
-          name: pypi-release-sdist
-          path: dist/*.tar.gz
-          if-no-files-found: error
-
+          overwrite: ${{ github.run_attempt > 1 }}
 
   # Wheel smoke is platform-local in platform-wheel-ci.yml.
   sdist_install:
     name: Sdist smoke (${{ matrix.os }}, py3.12)
-    if: ${{ !(github.event_name == 'push' && github.ref_type == 'tag') }}
     needs: [verify_release_ref, build_sdist]
     runs-on: ${{ matrix.os }}
     strategy:

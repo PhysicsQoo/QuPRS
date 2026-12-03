@@ -11,6 +11,15 @@ on:
         type: boolean
         required: false
         default: true
+      allow_dev_reuse:
+        description: 'Reuse a complete trusted dev matrix for an identical release tree'
+        type: boolean
+        required: false
+        default: false
+    outputs:
+      reused_dev_run:
+        description: 'Verified dev push run ID, empty when running local tests'
+        value: ${{ jobs.source-admission.outputs.reused_dev_run }}
   push:
     branches: [main, dev]
     paths:
@@ -42,7 +51,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
     outputs:
+      reused_dev_run: ${{ steps.scope.outputs.reused_dev_run }}
       run_heavy: ${{ steps.scope.outputs.run_heavy }}
     steps:
       - uses: actions/checkout@v4
@@ -58,9 +69,20 @@ jobs:
         uses: actions/github-script@v7
         env:
           REQUIRE_FULL_MATRIX: ${{ inputs.require_full_matrix }}
+          ALLOW_DEV_REUSE: ${{ inputs.allow_dev_reuse }}
         with:
           script: |
             const decide = require('./.github/scripts/ci-pytest-push-impact.cjs');
+            const reuseAllowed = process.env.ALLOW_DEV_REUSE === 'true' ||
+              (context.eventName === 'push' && context.ref === 'refs/heads/main' &&
+                process.env.REQUIRE_FULL_MATRIX !== 'true');
+            const reused = reuseAllowed ? await decide.findReusableDevRun({github, context}) : null;
+            core.setOutput('reused_dev_run', reused ? String(reused) : '');
+            if (reused) {
+              core.setOutput('run_heavy', 'false');
+              core.info(`SOURCE_MATRIX_REUSED: trusted dev push run ${reused}; identical promotion tree`);
+              return;
+            }
             const verdict = await decide({
               github, context,
               forceFullMatrix: process.env.REQUIRE_FULL_MATRIX === 'true'

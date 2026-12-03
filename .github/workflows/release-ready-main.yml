@@ -3,11 +3,16 @@
 name: Release-Ready Main
 
 on:
+  workflow_call:
+    inputs:
+      tag_rebuild:
+        type: boolean
+        required: true
   pull_request:
     branches: [main]
   workflow_dispatch:
 
-# Never publish on this workflow. Called package builder publishes only on v* tag pushes.
+# Read-only source and package acceptance. Policy checks run in the shared package preflight.
 permissions:
   contents: read
   actions: read
@@ -16,35 +21,24 @@ jobs:
   source-correctness:
     name: Source correctness
     uses: ./.github/workflows/pytest.yml
+    with:
+      allow_dev_reuse: ${{ !inputs.tag_rebuild }}
 
   installed-artifacts:
     name: Installed artifacts
     # Independent source and built-artifact suites start together; the final
     # fail-closed aggregator still requires both full matrices to pass.
     uses: ./.github/workflows/release-artifact-ci.yml
-
-  release-parity:
-    name: Release builder/drift parity
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Verify matching build/smoke job definitions and intentional failure
-        run: |
-          python3 scripts/verify_release_artifact_workflow_parity.py --self-test
-          python3 scripts/verify_release_artifact_workflow_parity.py
-
-  policy-negative-tests:
-    name: Release policy negative tests
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Execute actual aggregator under valid and invalid PR/job fixtures
-        run: node scripts/test_release_ready_policy.js
+    with:
+      tag_rebuild: ${{ inputs.tag_rebuild || false }}
 
   release-ready:
     name: Release-Ready / Required
     if: ${{ always() }}
-    needs: [source-correctness, installed-artifacts, release-parity, policy-negative-tests]
+    needs: [source-correctness, installed-artifacts]
+    outputs:
+      delivery: ${{ steps.delivery-plan.outputs.delivery }}
+      browser_run: ${{ steps.delivery-plan.outputs.browser_run }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -54,20 +48,16 @@ jobs:
         uses: actions/github-script@v7
         env:
           SOURCE_RESULT: ${{ needs.source-correctness.result }}
+          SOURCE_REUSED_RUN: ${{ needs.source-correctness.outputs.reused_dev_run }}
           ARTIFACT_RESULT: ${{ needs.installed-artifacts.result }}
-          PARITY_RESULT: ${{ needs.release-parity.result }}
-          NEGATIVE_RESULT: ${{ needs.policy-negative-tests.result }}
+          TAG_REBUILD: ${{ inputs.tag_rebuild }}
         with:
           script: |
             const failures = [];
             const source = process.env.SOURCE_RESULT;
             const artifact = process.env.ARTIFACT_RESULT;
-            const parity = process.env.PARITY_RESULT;
-            const negative = process.env.NEGATIVE_RESULT;
             if (source !== 'success') failures.push(`Source correctness workflow: ${source}`);
             if (artifact !== 'success') failures.push(`Installed artifacts workflow: ${artifact}`);
-            if (parity !== 'success') failures.push(`Release builder parity: ${parity}`);
-            if (negative !== 'success') failures.push(`Release negative tests: ${negative}`);
 
             // A release PR must originate from this repo's integration branch.
             // Non-main PRs use Dev Fast CI; manual release acceptance remains available.
@@ -86,13 +76,42 @@ jobs:
             // Important: success of a reusable workflow alone does NOT prove its
             // internal jobs ran. In particular, packaging jobs used to be skipped
             // on pull_request, while the reusable workflow still appeared green.
-            const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
+            let jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
               owner: context.repo.owner,
               repo: context.repo.repo,
               run_id: context.runId,
               filter: 'latest',
               per_page: 100
             });
+            if (process.env.TAG_REBUILD === 'true') {
+              if (context.eventName !== 'push' || !/^refs\/tags\/v\d+\.\d+\.\d+$/.test(context.ref)) {
+                failures.push('Rebuild must belong to the signed Tag publisher');
+              }
+              const prefix = 'Rebuild missing release candidate / ';
+              jobs = jobs.filter(j => j.name.startsWith(prefix))
+                .map(j => ({...j, name:j.name.slice(prefix.length)}));
+            }
+            const platforms = ['ubuntu-latest', 'ubuntu-24.04-arm', 'macos-15-intel', 'macos-15'];
+            const pyVersions = ['3.11', '3.12', '3.13', '3.14'];
+            const reused = process.env.SOURCE_REUSED_RUN || '';
+            if (reused) {
+              const admission = jobs.filter(j => j.name === 'Source correctness / Pytest push source admission');
+              // A skipped matrix can appear as a single parent job in Actions.
+              // Accept only absent jobs, that skipped parent, or all exact skipped slots.
+              const prefix = 'Source correctness / build';
+              const sourceJobs = jobs.filter(j => j.name === prefix || j.name.startsWith(prefix + ' ('));
+              const names = pyVersions.flatMap(py => platforms.map(os => `${prefix} (${py}, ${os})`));
+              const skipped = sourceJobs.every(j => j.status === 'completed' && j.conclusion === 'skipped');
+              const validSkipped = skipped && (sourceJobs.length === 0 ||
+                (sourceJobs.length === 1 && sourceJobs[0].name === prefix) ||
+                (sourceJobs.length === names.length && names.every(name => sourceJobs.filter(j => j.name === name).length === 1)));
+              if (!/^[1-9][0-9]*$/.test(reused) || context.eventName !== 'pull_request' ||
+                  context.payload.pull_request?.base?.ref !== 'main' ||
+                  admission.length !== 1 || admission[0].status !== 'completed' || admission[0].conclusion !== 'success' ||
+                  !validSkipped) {
+                failures.push('Invalid source matrix reuse result');
+              } else core.info(`Source matrix verified by source admission: dev run ${reused}`);
+            }
             const requirements = [
               ['Source correctness / build (', 16],
               ['Installed artifacts / Verify version and release ref', 1],
@@ -102,6 +121,7 @@ jobs:
               ['Installed artifacts / Sdist smoke (', 2]
             ];
             for (const [token, expected] of requirements) {
+              if (reused && token === 'Source correctness / build (') continue;
               const found = jobs.filter(job => job.name.includes(token));
               const invalid = found.filter(job =>
                 job.status !== 'completed' || job.conclusion !== 'success'
@@ -115,8 +135,6 @@ jobs:
               }
             }
             // Reject missing platform/version jobs masked by duplicates.
-            const platforms = ['ubuntu-latest', 'ubuntu-24.04-arm', 'macos-15-intel', 'macos-15'];
-            const pyVersions = ['3.11', '3.12', '3.13', '3.14'];
             const requireExactlyOne = suffix => {
               const found = jobs.filter(job => job.name.endsWith(suffix));
               if (found.length !== 1) {
@@ -127,6 +145,7 @@ jobs:
               requireExactlyOne(`Build wheels on ${os}`);
               for (const py of pyVersions) {
                 requireExactlyOne(`Wheel smoke (${os}, py${py})`);
+                if (!reused) requireExactlyOne(`Source correctness / build (${py}, ${os})`);
               }
             }
 
@@ -135,3 +154,104 @@ jobs:
             } else {
               core.info('Release-Ready complete: exact source and installed artifact matrices passed.');
             }
+
+      # Only versioned dev-to-main release PRs prepare delivery. No daily PR work.
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request' || inputs.tag_rebuild
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select exact existing Browser producer for new release
+        if: github.event_name == 'pull_request' || inputs.tag_rebuild
+        id: delivery-plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QUPRS_TAG_REBUILD: ${{ inputs.tag_rebuild }}
+        run: python3 scripts/prepare_release_candidate.py plan
+
+  browser-fallback:
+    name: Release Browser
+    needs: release-ready
+    if: needs.release-ready.outputs.delivery == 'true' && needs.release-ready.outputs.browser_run == ''
+    uses: ./.github/workflows/browser-workbench.yml
+    with:
+      source_sha: ${{ github.event.pull_request.head.sha || github.sha }}
+    permissions:
+      contents: read
+
+  delivery-candidate:
+    name: Release-Ready / Delivery candidate
+    if: ${{ always() && !cancelled() && needs.release-ready.result == 'success' && needs.release-ready.outputs.delivery == 'true' }}
+    needs: [release-ready, browser-fallback]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BROWSER_RUN: ${{ needs.release-ready.outputs.browser_run }}
+      FALLBACK_RESULT: ${{ needs.browser-fallback.result }}
+      QUPRS_TAG_REBUILD: ${{ inputs.tag_rebuild }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Require the selected Browser route and prepare native relink dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "$BROWSER_RUN" ]]; then
+            test "$FALLBACK_RESULT" = skipped
+          else
+            test "$FALLBACK_RESULT" = success
+          fi
+          sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT sh scripts/install_linux_deps.sh --apt-packages cmake libgmp-dev libmpfr-dev zlib1g-dev pkg-config
+          python - <<'PY'
+          import subprocess,sys,tomllib
+          deps=tomllib.load(open("pyproject.toml","rb"))["project"]["dependencies"]
+          subprocess.run([sys.executable,"-m","pip","install","maturin>=1.5,<2",*deps],check=True)
+          PY
+      - name: Reuse package matrix and Browser; run current native relink once
+        run: python scripts/prepare_release_candidate.py stage "$RUNNER_TEMP/release-candidate" "${BROWSER_RUN:-$GITHUB_RUN_ID}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quprs-release-binding-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-candidate/binding/
+          if-no-files-found: error
+          retention-days: 90
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quprs-release-source-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-candidate/source/
+          if-no-files-found: error
+          retention-days: 90
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quprs-release-relink-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-candidate/relink/
+          if-no-files-found: error
+          retention-days: 90
+      - name: Generate exact release request and final delivery (no release build)
+        run: python scripts/prepare_release_candidate.py finalize "$RUNNER_TEMP/release-candidate"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quprs-release-request-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-candidate/request/
+          if-no-files-found: error
+          retention-days: 90
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quprs-release-delivery-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-candidate/delivery/
+          if-no-files-found: error
+          retention-days: 90
+      - name: Emit exact review-only Stable Request pins
+        run: python scripts/prepare_release_candidate.py summary "$RUNNER_TEMP/release-candidate"

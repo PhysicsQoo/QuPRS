@@ -304,6 +304,10 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.match(rust, /cargo publish --manifest-path "\$RUNNER_TEMP\/quprs-crate\/Cargo\.toml" --registry crates-io --locked --no-verify/);
     assert.match(rust, /cmp "quprs-\$version\.crate"/);
     assert.match(rust, /static\.crates\.io/);
+    assert.match(rust, /if ! cargo publish --manifest-path /,
+      "Normal rerun must reconcile a possible already published crate");
+    assert.match(rust, /echo "\$expected  \$RUNNER_TEMP\/published\.crate" \| sha256sum -c -/,
+      "Even a failed Cargo upload must never pass without exact public bytes");
     assert.match(release, /release-source-admitted/);
     assert.match(release, /rust-dist\/stable-request\.json/);
     assert.match(release, /needs: \[verify_release_ref, rust_preflight, publish, publish_crates_io\]/,
@@ -343,6 +347,8 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     ["Rust publish recompiles admitted crate", x => x.replace(
       'cargo publish --manifest-path "$RUNNER_TEMP/quprs-crate/Cargo.toml" --registry crates-io --locked --no-verify',
       'cargo publish --manifest-path "$RUNNER_TEMP/quprs-crate/Cargo.toml" --registry crates-io --locked')],
+    ["Rust retry ignores published crate digest", x => x.replace(
+      'echo "$expected  $RUNNER_TEMP/published.crate" | sha256sum -c -', 'echo unchecked-public-crate')],
     ["Rust opt-in disabled by mutation", x => x.replace(
       "vars.QUPRS_CRATES_IO_PUBLISH_ENABLED == 'true'", "true")],
     ["Python publishes before Rust preflight", x => x.replace(

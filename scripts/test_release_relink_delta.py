@@ -822,17 +822,29 @@ class SignedScopeAdmissionTests(unittest.TestCase):
         meta={"sha":obj,"tag":tag,"object":{"type":"commit","sha":head},
               "verification":{"verified":True,"reason":"valid"}}
         main={"object":{"sha":head}}
-        env={"GITHUB_REPOSITORY":"PhysicsQoo/QuPRS","GITHUB_EVENT_NAME":"push",
-             "GITHUB_REF":"refs/tags/"+tag,"GITHUB_SHA":head}
-        with patch.dict(os.environ,env),patch("prepare_admitted_release.run",return_value=obj.encode()):
-            with patch("prepare_admitted_release.api",side_effect=[ref,meta,main]):
-                self.assertEqual(signed_tag("0.18.3",head),obj)
-            for changed in ({**meta,"verification":{"verified":False,"reason":"invalid"}},
-                            {**meta,"object":{"type":"commit","sha":"c"*40}}):
-                with patch("prepare_admitted_release.api",side_effect=[ref,changed,main]),self.assertRaises(ValueError):
+        event={"ref":"refs/tags/"+tag,
+               "repository":{"full_name":"PhysicsQoo/QuPRS","owner":{"id":42}},
+               "sender":{"id":42}}
+        with tempfile.TemporaryDirectory() as tmp:
+            event_path=Path(tmp)/"event.json"
+            event_path.write_bytes(encode(event))
+            env={"GITHUB_REPOSITORY":"PhysicsQoo/QuPRS","GITHUB_EVENT_NAME":"push",
+                 "GITHUB_REF":"refs/tags/"+tag,"GITHUB_SHA":head,
+                 "GITHUB_EVENT_PATH":str(event_path),"GITHUB_ACTOR_ID":"42"}
+            with patch.dict(os.environ,env),patch("prepare_admitted_release.run",return_value=obj.encode()):
+                with patch("prepare_admitted_release.api",side_effect=[ref,meta,main]):
+                    self.assertEqual(signed_tag("0.18.3",head),obj)
+                for changed in ({**meta,"verification":{"verified":False,"reason":"invalid"}},
+                                {**meta,"object":{"type":"commit","sha":"c"*40}}):
+                    with patch("prepare_admitted_release.api",side_effect=[ref,changed,main]),self.assertRaises(ValueError):
+                        signed_tag("0.18.3",head)
+                with patch.dict(os.environ,{"GITHUB_EVENT_NAME":"workflow_dispatch"}),self.assertRaises(ValueError):
                     signed_tag("0.18.3",head)
-            with patch.dict(os.environ,{"GITHUB_EVENT_NAME":"workflow_dispatch"}),self.assertRaises(ValueError):
-                signed_tag("0.18.3",head)
+                with patch.dict(os.environ,{"GITHUB_ACTOR_ID":"43"}),self.assertRaisesRegex(ValueError,"repository owner"):
+                    signed_tag("0.18.3",head)
+                event_path.write_bytes(encode({**event,"sender":{"id":43}}))
+                with self.assertRaisesRegex(ValueError,"repository owner"):
+                    signed_tag("0.18.3",head)
 
 
     def test_automatic_authority_only_after_scope_and_replay(self):

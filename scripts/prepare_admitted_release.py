@@ -468,6 +468,14 @@ def signed_tag(version,head):
     require(os.environ.get("GITHUB_REPOSITORY")==REPO and os.environ.get("GITHUB_EVENT_NAME")=="push"
             and os.environ.get("GITHUB_REF")=="refs/tags/"+tag and os.environ.get("GITHUB_SHA")==head,
             "not trusted signed release event")
+    # A verified signature alone does not identify the repository owner.
+    # GitHub supplies the original push actor even when a job is rerun.
+    event=json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes())
+    repo=event["repository"];owner=repo["owner"];sender=event["sender"]
+    require(repo["full_name"]==REPO and event["ref"]=="refs/tags/"+tag
+            and type(owner["id"]) is int and owner["id"]>0
+            and sender["id"]==owner["id"] and str(owner["id"])==os.environ.get("GITHUB_ACTOR_ID"),
+            "signed tag must be pushed by the repository owner")
     obj=run("git","rev-parse","refs/tags/"+tag).decode().strip()
     ref=api("git/ref/tags/"+tag);meta=api("git/tags/"+obj)
     require(ref["object"]["type"]=="tag" and ref["object"]["sha"]==obj==meta["sha"]

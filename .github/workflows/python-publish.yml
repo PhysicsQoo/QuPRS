@@ -396,7 +396,12 @@ jobs:
           QUPRS_SOLVER_PROVISION: external
         run: |
           set -euo pipefail
-          cargo publish --manifest-path "$RUNNER_TEMP/quprs-crate/Cargo.toml" --registry crates-io --locked --no-verify
+          # A prior partial release may already have published this exact crate.
+          # Cargo remains the sole publisher; success requires the same public
+          # bytes even if the upload itself reports an error.
+          if ! cargo publish --manifest-path "$RUNNER_TEMP/quprs-crate/Cargo.toml" --registry crates-io --locked --no-verify; then
+            echo "::notice::Cargo publish did not report success; verify existing immutable registry bytes"
+          fi
           version="${GITHUB_REF_NAME#v}"
           expected="$(cut -d" " -f1 "$RUNNER_TEMP/quprs-native-assets/SHA256SUMS")"
           curl --fail --silent --show-error --retry 5 --retry-all-errors --retry-delay 3 "https://static.crates.io/crates/quprs/quprs-$version.crate" -o "$RUNNER_TEMP/published.crate"

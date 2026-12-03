@@ -22,6 +22,8 @@ on:
       - 'scripts/install_linux_deps.sh'
       - 'scripts/test_install_linux_deps.py'
       - 'scripts/test_release_ready_policy.js'
+      - 'scripts/stage_rust_crate_candidate.py'
+      - '.github/scripts/test-native-matrix-reuse-admission.cjs'
       - '.github/workflows/python-publish.yml'
       - 'scripts/prepare_release_candidate.py'
       - 'scripts/verify_release_artifact_workflow_parity.py'
@@ -70,6 +72,8 @@ jobs:
           persist-credentials: false
       - name: Shared incremental routing contract owner
         run: node .github/scripts/test-ci-impact-reuse.cjs
+      - name: Verify explicit full-matrix request policy
+        run: node .github/scripts/test-native-matrix-reuse-admission.cjs
       - name: Exercise APT recovery policy without network or root
         run: python3 scripts/test_install_linux_deps.py
       - name: Verify release-policy contracts without native/package matrix
@@ -115,6 +119,28 @@ jobs:
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
+
+      - name: Verify workspace and standalone crate lockfile parity when affected
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          # Missing history is checked; only an exact unaffected diff skips.
+          if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] && git diff --quiet "$BASE_SHA" HEAD -- rust/Cargo.toml rust/Cargo.lock rust/quprs/Cargo.toml rust/quprs/Cargo.lock scripts/stage_rust_crate_candidate.py .github/workflows/dev-fast.yml; then
+            echo "LOCKFILE_PARITY_NOT_AFFECTED"
+            exit 0
+          fi
+          cargo update --workspace --manifest-path rust/Cargo.toml
+          git diff --exit-code -- rust/Cargo.lock
+          cargo metadata --locked --manifest-path rust/Cargo.toml --format-version 1 --no-deps >/dev/null
+          sha256sum rust/Cargo.lock
+          python3 scripts/stage_rust_crate_candidate.py --output "$RUNNER_TEMP/quprs-parity"
+          cargo update --workspace --manifest-path "$RUNNER_TEMP/quprs-parity/Cargo.toml"
+          cmp rust/quprs/Cargo.lock "$RUNNER_TEMP/quprs-parity/Cargo.lock"
+          cargo metadata --locked --manifest-path "$RUNNER_TEMP/quprs-parity/Cargo.toml" --format-version 1 --no-deps >/dev/null
+          sha256sum rust/quprs/Cargo.lock "$RUNNER_TEMP/quprs-parity/Cargo.lock"
+          echo LOCKFILE_PARITY_PASS
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2

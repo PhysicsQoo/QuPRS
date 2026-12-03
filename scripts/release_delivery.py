@@ -497,7 +497,7 @@ def assemble_delivery(history, request_raw, dist, source, relink, offline, teste
     return d
 
 
-def stage_delivery(a,r,z,out):
+def stage_delivery(a,r,z,out,*,review_only=False):
     raw=read(z,"final-delivery-candidate.json");d=check_receipt(a,r,raw)
     source=out/"source";dist=out/"python"
     guide_name=f"quprs-v{a['version']}-source-delivery.zip"
@@ -509,7 +509,7 @@ def stage_delivery(a,r,z,out):
                        or "external_relink_delta_sha256" in a["delivery"])
         if delta_present:
             from release_relink_delta import verify_delta
-            verify_delta(a,r,d,e,source/r["source_archive"]["name"],dist)
+            verify_delta(a,r,d,e,source/r["source_archive"]["name"],dist,review_only=review_only)
         else:
             require(sha(e["external-modified-mpfr-witness.json"])==d["delivery"]["external_relink_witness_sha256"] and w["status"]=="EXTERNAL_MODIFIED_MPFR_RELINK_WITNESS_PASS" and w["tree"]==r["engineering_tree"] and w["source_sha256"]==r["source_archive"]["sha256"] and set(w["solver_observations"])=={"ganak","gpmc"} and all(x["marker"] and x["original_count"]==x["modified_count"] for x in w["solver_observations"].values()) and w["rebuilt_executables_distributed"] is False,"external relink evidence")
         require(d["delivery"]["source_url"].encode() in e["RELINK.md"],"guide source URL")
@@ -529,9 +529,9 @@ def stage_delivery(a,r,z,out):
     print("FINAL_DELIVERY_REPLAY_PASS",len(replacements),"browser_files",d["browser"]["file_count"],flush=True)
     return d
 
-def stage_released_browser(release_dir,out):
+def stage_released_browser(release_dir,out,approval_path=None):
     from prepare_admitted_release import approval,REQUEST_PATH,check_source_scope,source_delivery
-    a=approval(REQUEST_PATH)
+    a=approval(approval_path or REQUEST_PATH)
     data=(release_dir/"release-request.json").read_bytes()
     require(sha(data)==a["request"]["sha256"],"published request digest")
     r=json.loads(data)
@@ -551,7 +551,7 @@ def stage_released_browser(release_dir,out):
 
 def main():
     # Keep the existing stable Pages invocation unchanged.
-    if len(sys.argv)==3 and sys.argv[1] not in {'assemble','prepare-browser'}:
+    if len(sys.argv) in (3,4) and sys.argv[1] not in {'assemble','prepare-browser'}:
         stage_released_browser(*(Path(x).resolve() for x in sys.argv[1:]))
         return
     import argparse

@@ -6,6 +6,12 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 
+const nativeTestOnly = [
+  'rust/quprs/src/wmc/count_parser_tests.rs',
+  'rust/quprs/src/wmc/repeated_precise_weight_tests.rs',
+  'rust/quprs/src/wmc/exact_unweighted_count_tests.rs'
+];
+
 function eventPaths(source, event) {
   const segment = source.split(`\n  ${event}:\n`)[1];
   assert.ok(segment, `Missing ${event} event`);
@@ -21,7 +27,12 @@ function eventPaths(source, event) {
     if (!line.trim() || line.trim().startsWith('#')) continue;
     const match = /^      - '([^']+)'$/.exec(line);
     if (match) {
-      assert.ok(!match[1].startsWith('!'), 'Unsupported exclusion path');
+      if (match[1].startsWith('!')) {
+        const excluded = match[1].slice(1);
+        assert.ok(nativeTestOnly.includes(excluded), 'Unsupported exclusion path: ' + excluded);
+        assert.ok(paths.some(path => path.endsWith('/**') && excluded.startsWith(path.slice(0, -2))),
+          'Exclusion must follow its positive Rust scope: ' + excluded);
+      }
       paths.push(match[1]);
     } else {
       assert.ok(!line.startsWith('    '), `Unsupported paths syntax: ${line}`);
@@ -57,6 +68,15 @@ const local = [
 const prPaths = eventPaths(website, 'pull_request');
 const devDeploy = fs.readFileSync('.github/workflows/website-deploy.yml', 'utf8');
 const devDeployPaths = eventPaths(devDeploy, 'push');
+for (const path of nativeTestOnly) {
+  for (const patterns of [prPaths, devDeployPaths]) {
+    const exclusion = patterns.indexOf('!' + path);
+    assert.ok(exclusion >= 0, 'Missing exact test-only exclusion: ' + path);
+    assert.ok(!patterns.slice(exclusion + 1).some(pattern => pattern === path ||
+      (pattern.endsWith('/**') && path.startsWith(pattern.slice(0, -2)))),
+      'Later inclusion restores test-only path: ' + path);
+  }
+}
 for (const path of local) {
   assert.ok(prPaths.includes(path), `Website PR lost strict documentation coverage: ${path}`);
 }

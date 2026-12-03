@@ -93,8 +93,7 @@ async function execute({files = [{filename: 'docs/development/notes.md'}], prior
   assert.equal(await execute({eventName:'push'}), true, 'push unchanged policy');
   assert.equal(await execute({action:'opened'}), true, 'first PR opens require fresh evidence');
   assert.equal(await execute({files: [], prior: before({head_sha:sha}), action:'edited'}), false, 'non-code edited event can reuse exact successful SHA');
-  assert.equal(await execute({files: [{filename: '.github/workflows/wmc-conservative-policy.yml'}]}), false, 'unrelated WMC workflow does not force CodSpeed');
-  assert.equal(await execute({workflowFile: 'wmc-conservative-policy.yml', files: [{filename: '.github/workflows/wmc-conservative-policy.yml'}]}), true, 'own workflow change forces validation');
+  assert.equal(await execute({files: [{filename: '.github/workflows/wmc-conservative-policy.yml'}]}), false, 'manual WMC workflow does not force CodSpeed');
   assert.equal(await execute({workflowFile: 'native-cross-platform-pr.yml', files: [{filename: '.github/workflows/pytest.yml'}]}), true, 'called pytest workflow invalidates native evidence');
   // A green lightweight admission job is not proof that the expensive
   // official asset, native and installed-wheel gates ever ran.
@@ -155,4 +154,9 @@ async function execute({files = [{filename: 'docs/development/notes.md'}], prior
   const owners=fs.readdirSync(root).filter(name=>name.endsWith('.yml') &&
     fs.readFileSync(root+name,'utf8').split('\n').some(line=>/^\s*(?:run:\s*)?node \.github\/scripts\/test-ci-impact-reuse\.cjs\s*$/.test(line)));
   assert.deepEqual(owners,['dev-fast.yml']);
+  for (const name of ['wmc-conservative-policy.yml','solver-cross-backend-conformance.yml']) {
+    const workflow=fs.readFileSync(root+name,'utf8');
+    assert.match(workflow,/^on:\n  workflow_dispatch:\n\npermissions:/m);
+    assert.doesNotMatch(workflow,/^  ci-impact:|^    needs: \[ci-impact\]/m);
+  }
 }

@@ -32,6 +32,14 @@ class ScopeContract(unittest.TestCase):
                                         "scripts/test_release_ready_policy.js",
                                         "docs/development/notes.md"]))
 
+    def test_independent_native_fault_fixture_is_offline(self):
+        for fixture in ("rust/quprs/src/wmc/count_parser_tests.rs",
+                        "rust/quprs/src/wmc/repeated_precise_weight_tests.rs",
+                        "rust/quprs/src/wmc/exact_unweighted_count_tests.rs"):
+            self.assertFalse(full_required([fixture, "test/test_solver_failure_matrix.py"]))
+            self.assertTrue(full_required([fixture, "rust/quprs/src/wmc.rs"]))
+        self.assertTrue(full_required(["rust/quprs/src/wmc/unknown.rs"]))
+
     def test_deleted_pin_is_not_ignored(self):
         self.assertTrue(full_required(["scripts/web/rawmocs-release.json"]))
 

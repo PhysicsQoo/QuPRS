@@ -1,10 +1,38 @@
-# Reusable, read-only validation of actual candidate wheel/sdist archives.
-# Intentionally contains NO release or PyPI publishing job, permission or trigger.
-# Single owner of the build/install matrix used by both read-only entry points.
+# Read-only validation of actual candidate wheel/sdist archives.
+# No release or registry publishing job or permission.
+# One build/install matrix for packaging PRs, Release-Ready and manual dry-runs.
 name: Release Artifact Validation
 
 on:
   workflow_call:
+  pull_request:
+    branches: [dev]
+    paths:
+      - 'scripts/release_artifact_smoke.py'
+      - 'scripts/seal_sdist_lock.py'
+      - 'scripts/stage_native_wheel_source.py'
+      - 'scripts/stage_rust_crate_candidate.py'
+      - 'scripts/fetch_gpmc_wheel_source.sh'
+      - 'scripts/release_version.py'
+      - 'scripts/install_linux_deps.sh'
+      - 'MANIFEST.in'
+      - 'scripts/seal_native_wheel_notices.py'
+      - 'scripts/inspect_native_wheel.py'
+      - 'scripts/check_installed_typing.py'
+      - 'src/QuPRS/py.typed'
+      - '.github/workflows/release-artifact-ci.yml'
+      - '.github/workflows/platform-wheel-ci.yml'
+      - 'scripts/verify_macos_wheel_support.py'
+      - 'test/test_macos_wheel_support.py'
+      - 'rust/Cargo.toml'
+      - 'src/QuPRS/_version.py'
+      - 'pyproject.toml'
+
+# Only obsolete packaging PR candidates may be cancelled. A Release-Ready or
+# manual caller has its own run ID and cannot share the dev PR lock.
+concurrency:
+  group: release-artifact-${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev' }}
 
 permissions:
   contents: read
@@ -87,6 +115,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: quprs-native-crate-candidate
+          overwrite: ${{ github.run_attempt > 1 }}
           path: ${{ runner.temp }}/quprs-native-crate-candidate/
           if-no-files-found: error
           retention-days: 90
@@ -151,6 +180,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: quprs-native-rust-source-candidate
+          overwrite: ${{ github.run_attempt > 1 }}
           path: ${{ runner.temp }}/quprs-native-source/
           if-no-files-found: error
           retention-days: 90
@@ -161,6 +191,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: quprs-registry-notice-payload
+          overwrite: ${{ github.run_attempt > 1 }}
           path: ${{ runner.temp }}/quprs-registry-notices/notices.zip
           if-no-files-found: error
 
@@ -168,6 +199,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: all-builds-dist-sdist
+          overwrite: ${{ github.run_attempt > 1 }}
           path: dist/*.tar.gz
           if-no-files-found: error
 

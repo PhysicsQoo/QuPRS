@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check that both read-only entry points use the single artifact workflow."""
+"""Check the single read-only artifact owner and its explicit callers."""
 from pathlib import Path
 import re
 import sys
@@ -20,6 +20,8 @@ def check(candidate: str, publisher: str, release: str) -> None:
     for owner in (publisher, release):
         if owner.count(CALL) != 1:
             raise ValueError("Missing or duplicate shared artifact call")
+    if re.search(r"^  pull_request:$", publisher, re.M) or not re.search(r"^  pull_request:\n    branches: \[dev\]$", candidate, re.M):
+        raise ValueError("Packaging PRs must use the read-only owner, not Publisher")
     if "id-token: write" in candidate or "contents: write" in candidate:
         raise ValueError("Candidate validation must remain read-only")
 

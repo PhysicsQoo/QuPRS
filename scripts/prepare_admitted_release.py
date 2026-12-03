@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only admission of exact pre-Tag release bytes; no registry credentials."""
+"""Admit exact reviewed pre-Tag release bytes; no registry credentials."""
 import hashlib
 import json
 import os
@@ -8,6 +8,8 @@ import re
 import subprocess
 import sys
 import tempfile
+import tomllib
+import urllib.error
 import urllib.request
 import zipfile
 
@@ -130,6 +132,59 @@ def resolve_artifact_pin(run_id,name,*,allow_missing=False):
     return {"artifact_id":item["id"],"run_id":run_id,"zip_sha256":digest.removeprefix("sha256:")}
 
 
+def discover_candidate(version,head):
+    """Find the current merged dev-to-main producer, without granting authority.
+
+    Missing/expired artifacts are distinct from contradictory provenance.
+    The caller must still replay content, review scope and publish source.
+    """
+    require(re.fullmatch(r"\d+\.\d+\.\d+",version) is not None
+            and re.fullmatch(r"[a-f0-9]{40}",head) is not None,"candidate identity")
+    pulls=api(f"commits/{head}/pulls?per_page=100")
+    require(isinstance(pulls,list) and len(pulls)<100,"incomplete merged PR inventory")
+    matches=[p for p in pulls if p.get("merged_at") and p.get("merge_commit_sha")==head
+             and p["base"]["ref"]=="main" and p["head"]["ref"]=="dev"
+             and p["base"]["repo"]["full_name"]==p["head"]["repo"]["full_name"]==REPO]
+    require(len(matches)<=1,"ambiguous release promotion")
+    if not matches:
+        raise FileNotFoundError("no merged dev-to-main release promotion")
+    pr=matches[0];revision=pr["head"]["sha"]
+    require(re.fullmatch(r"[a-f0-9]{40}",revision) is not None,"release promotion revision")
+    tree=run("git","rev-parse",head+"^{tree}").decode().strip()
+    require(run("git","rev-parse",revision+"^{tree}").decode().strip()==tree,
+            "merged release tree differs from the validated dev tree")
+    found=api("actions/workflows/release-ready-main.yml/runs?head_sha="+revision+
+              "&event=pull_request&branch=dev&status=success&per_page=100")
+    require(found["total_count"]==len(found["workflow_runs"]),"incomplete release producer inventory")
+    candidates=[x for x in found["workflow_runs"]
+                if any(p["number"]==pr["number"] for p in x.get("pull_requests") or [])]
+    if not candidates:
+        raise FileNotFoundError("no successful Release-Ready run for the promotion")
+    selected=max(candidates,key=lambda x:x["id"])
+    producer=successful_run(selected["id"],revision)
+    require(producer["pull_requests"][0]["number"]==pr["number"],"release producer PR mismatch")
+    run_id=producer["id"]
+    require_release_ready({"producer_run":run_id,"revision":revision,
+                           "browser_producer_run":run_id,"source_relink_run":run_id,
+                           "final_smoke_run":run_id},producer)
+    attempt=producer["run_attempt"]
+    require(type(attempt) is int and attempt>0,"invalid release producer attempt")
+    pins={}
+    for name in ("request","delivery","binding","source","relink"):
+        pin=resolve_artifact_pin(run_id,f"quprs-release-{name}-{attempt}",allow_missing=True)
+        if pin is None:
+            raise FileNotFoundError("release candidate artifact absent or expired: "+name)
+        pins[name]=pin
+    for name,artifact in (("crate","quprs-native-crate-candidate"),("sdist","all-builds-dist-sdist")):
+        pin=resolve_artifact_pin(run_id,artifact,allow_missing=True)
+        if pin is None:
+            raise FileNotFoundError("release candidate artifact absent or expired: "+name)
+        pins[name]=pin
+    return {"version":version,"revision":revision,"engineering_tree":tree,
+            "producer_run":run_id,"run_attempt":attempt,"pins":pins,
+            "distribution_authorized":False,"publication_authorized":False}
+
+
 def resolve_crate_pin(a,r,producer,verified_run=None):
     """Locate the reviewed crate in its already admitted Release-Ready run."""
     crate=a["crate"]
@@ -154,7 +209,10 @@ def stage_sdist(a,r,pin,dist,root):
 
 def approval(path):
     require(path.is_file() and not path.is_symlink(),"RAWMOCS_NATIVE_DISTRIBUTION_HOLD: explicit owner request absent")
-    a=json.loads(path.read_text())
+    return validate_approval(json.loads(path.read_text()))
+
+
+def validate_approval(a):
     require(a.get("distribution_authorized") is True and a.get("publication_authorized") is True
             and a.get("license_review")=="PASS" and a.get("corresponding_source_review")=="PASS"
             and a.get("relink_review")=="PASS","RAWMOCS_NATIVE_DISTRIBUTION_HOLD: review not approved")
@@ -184,6 +242,77 @@ def source_delivery(url,expected):
             require(total<=1024**3,"source delivery exceeds bound")
             digest.update(chunk)
     require(digest.hexdigest()==expected,"public source delivery digest mismatch")
+
+
+def optional_api(path):
+    """Only a real HTTP 404 is absence; network or permission errors are fatal."""
+    result=subprocess.run(["gh","api",f"/repos/{REPO}/{path}"],capture_output=True,text=True,timeout=180)
+    if result.returncode:
+        if "(HTTP 404)" in result.stderr:
+            return None
+        result.check_returncode()
+    return json.loads(result.stdout)
+
+
+def ensure_public_source(a,r,source):
+    """Publish only the two explicitly reviewed source assets, never overwrite."""
+    require(a["distribution_authorized"] is True and a["publication_authorized"] is True
+            and all(a[k]=="PASS" for k in ("license_review","corresponding_source_review","relink_review")),
+            "explicit current source distribution approval required")
+    version=a["version"]; tag="source-v"+version
+    head=os.environ["GITHUB_SHA"]
+    require(os.environ.get("GITHUB_REPOSITORY")==REPO and os.environ.get("GITHUB_REF")=="refs/tags/v"+version
+            and re.fullmatch(r"[a-f0-9]{40}",head) is not None
+            and run("git","rev-parse","HEAD").decode().strip()==head,"not trusted source publication tag")
+    names={r["source_archive"]["name"]:(a["source_delivery_url"],r["source_archive"]["sha256"]),
+           f"quprs-v{version}-source-delivery.zip":(a["source_guide_url"],a["delivery"]["guide_sha256"])}
+    require(set(names)=={f"quprs-v{version}-source-only-candidate.tar.gz",f"quprs-v{version}-source-delivery.zip"},
+            "source delivery inventory")
+    missing=False
+    for name,(url,digest) in names.items():
+        with (source/name).open("rb") as f:
+            require(hashlib.file_digest(f,"sha256").hexdigest()==digest,"staged source digest "+name)
+        try:
+            source_delivery(url,digest)
+        except urllib.error.HTTPError as exc:
+            if exc.code!=404: raise
+            missing=True
+    if not missing:
+        return
+    prefix=f"https://github.com/{REPO}/releases/download/{tag}/"
+    require(all(url==prefix+name for name,(url,_) in names.items()),"noncanonical source publication destination")
+    release=optional_api("releases/tags/"+tag)
+    ref=optional_api("git/ref/tags/"+tag)
+    require(ref is None or (ref["object"]["type"]=="commit" and ref["object"]["sha"]==head),
+            "existing source tag targets another commit")
+    if release is None:
+        run("gh","release","create",tag,*(str(source/n) for n in names),"--repo",REPO,
+            "--target",head,"--title","Corresponding source for v"+version,
+            "--notes","Reviewed corresponding source and rebuild/relink guide only. Not a package release.",
+            "--prerelease","--latest=false")
+    else:
+        require(release["tag_name"]==tag and (ref is not None or
+                (release["draft"] is True and release["target_commitish"]==head)),"source release identity")
+        assets=release["assets"]; by_name={x["name"]:x for x in assets}
+        require(len(by_name)==len(assets) and set(by_name)<=set(names),"unexpected source release assets")
+        for name,row in by_name.items():
+            require(row.get("digest")=="sha256:"+names[name][1],"existing source asset digest "+name)
+        absent=[str(source/n) for n in names if n not in by_name]
+        if absent:
+            run("gh","release","upload",tag,*absent,"--repo",REPO)
+        if release["draft"]:
+            run("gh","release","edit",tag,"--repo",REPO,"--draft=false","--prerelease","--latest=false")
+    # Confirm the new source-only release identity before any registry publication.
+    published=api("releases/tags/"+tag); published_ref=api("git/ref/tags/"+tag)
+    require(published["tag_name"]==tag and published["draft"] is False
+            and published_ref["object"]["type"]=="commit" and published_ref["object"]["sha"]==head,
+            "published source release identity")
+    rows=published["assets"]
+    require(len(rows)==len(names) and {x["name"]:x.get("digest") for x in rows}
+            =={n:"sha256:"+h for n,(_,h) in names.items()},"published source asset inventory")
+    for url,digest in names.values():
+        source_delivery(url,digest)
+    print("PUBLIC_CORRESPONDING_SOURCE_READBACK_PASS",tag,flush=True)
 
 
 def check_tree(a,r):
@@ -216,7 +345,7 @@ def read_request(a,root):
     return r
 
 
-def collect_inputs(a,r,out,root):
+def collect_inputs(a,r,out,root,*,candidate_pins=None):
     """Verify and stage bytes only; this does not confer publication authority."""
     producer=successful_run(r["producer_run"],r["revision"])
     successful_run(r["final_smoke_run"])
@@ -231,7 +360,8 @@ def collect_inputs(a,r,out,root):
     if "sdist" in pins:
         require(pins["sdist"]["run_id"]==r["producer_run"],"sdist producer run mapping")
     else:
-        pins["sdist"]=resolve_artifact_pin(verified_run,"all-builds-dist-sdist")
+        pins["sdist"]=(candidate_pins["sdist"] if candidate_pins is not None
+                       else resolve_artifact_pin(verified_run,"all-builds-dist-sdist"))
     successful_run(pins["binding"]["run_id"])
     dist=out/"python";native=out/"native";source=out/"source"
     for p in (dist,native,source):
@@ -255,10 +385,17 @@ def collect_inputs(a,r,out,root):
     with archive(pins["relink"],root,"relink") as z:
         receipt=read_json(z,"relink-witness.json")
         require(receipt["tree"]==r["engineering_tree"] and receipt["status"]=="QUPRS_MODIFIED_MPFR_RELINK_WITNESS_PASS" and receipt["modified_wheel_distributed"] is False,"relink witness")
-    crate_pin=resolve_crate_pin(a,r,producer,verified_run)
+    crate_pin=(candidate_pins["crate"] if candidate_pins is not None
+               else resolve_crate_pin(a,r,producer,verified_run))
     with archive(crate_pin,root,"crate") as z:
         receipt=read_json(z,"crate-admission.json")
         name=f"quprs-{a['version']}.crate"
+        if candidate_pins is not None:
+            require(receipt.get("revision")==r["producer_revision"] and
+                    hex_digest(receipt.get("sha256")) and
+                    re.fullmatch(r"\d+\.\d+\.\d+",receipt.get("rust_toolchain","")) is not None,
+                    "current crate identity")
+            a["crate"]={"sha256":receipt["sha256"],"rust_toolchain":receipt["rust_toolchain"]}
         require(receipt["status"]=="CRATE_ADMISSION_PASS" and receipt["tree"]==r["engineering_tree"]
                 and receipt["version"]==a["version"] and receipt["rust_toolchain"]==a["crate"]["rust_toolchain"]
                 and receipt["sha256"]==a["crate"]["sha256"],"crate receipt")
@@ -275,7 +412,164 @@ def collect_inputs(a,r,out,root):
     (source/"release-request.json").write_text(json.dumps(r,sort_keys=True,indent=2)+"\n")
 
 
-def prepare(a,out,root):
+def replay_candidate(found,out,root):
+    """Use the existing admission replay without a hand-written request.
+
+    No distribution authority is inferred. Public source delivery and a
+    signed-tag publication decision remain outside this read-only operation.
+    """
+    require(found["distribution_authorized"] is False and found["publication_authorized"] is False,
+            "candidate discovery cannot authorize publication")
+    pins=found["pins"];version=found["version"];run_id=found["producer_run"]
+    require(set(pins)=={"request","delivery","binding","source","relink","crate","sdist"}
+            and all(p["run_id"]==run_id for p in pins.values()),"candidate pin inventory")
+    with archive(pins["request"],root,"request") as z:
+        raw=read(z,f"v{version}-release-request-candidate.json")
+    r=json.loads(raw)
+    require(r["status"]=="RELEASE_REQUEST_CANDIDATE_ONLY" and r["version"]==version
+            and r["revision"]==r["dev_revision"]==found["revision"]
+            and r["engineering_tree"]==found["engineering_tree"]
+            and r["producer_run"]==r["final_smoke_run"]==r["source_relink_run"]==r["native_relink_run"]==run_id
+            and r["distribution_authorized"] is False and r["publication_authorized"] is False,
+            "release candidate request identity")
+    require(set(r["inputs"])=={"binding","source","relink"}
+            and all(r["inputs"][name]=={k:pins[name][k] for k in ("artifact_id","zip_sha256")}
+                    for name in r["inputs"]),"request input pins differ from producer")
+    with archive(pins["delivery"],root,"final-delivery") as z:
+        delivery_raw=read(z,"final-delivery-candidate.json")
+        d=json.loads(delivery_raw);v=d["delivery"]
+        prefix=f"https://github.com/{REPO}/releases/download/source-v{version}/"
+        require(v["source_url"]==prefix+f"quprs-v{version}-source-only-candidate.tar.gz"
+                and v["guide_url"]==prefix+f"quprs-v{version}-source-delivery.zip",
+                "candidate source delivery destination")
+        require(hex_digest(v["external_relink_delta_sha256"]),"unchanged external relink scope required")
+        a={"version":version,"request":{**pins["request"],"sha256":sha(raw)},
+           "delivery":{**pins["delivery"],"sha256":sha(delivery_raw),
+                       "guide_sha256":v["guide_sha256"],"browser_sha256":d["browser"]["sha256"],
+                       "browser_source_revision":found["revision"],
+                       "external_relink_delta_sha256":v["external_relink_delta_sha256"]},
+           "input_runs":{name:run_id for name in r["inputs"]},"publisher_files":{},
+           "source_delivery_url":v["source_url"],"source_guide_url":v["guide_url"],
+           "license_review":"PENDING","corresponding_source_review":"PENDING","relink_review":"PENDING",
+           "distribution_authorized":False,"publication_authorized":False,"review_reference":""}
+        from release_delivery import check_receipt,stage_delivery
+        check_receipt(a,r,delivery_raw)
+        collect_inputs(a,r,out,root,candidate_pins=pins)
+        stage_delivery(a,r,z,out,review_only=True)
+    # A draft is convenient for review/recovery, never an approval.
+    print(json.dumps(a,sort_keys=True,indent=2),flush=True)
+    print("RELEASE_CANDIDATE_REPLAY_PASS_NO_PUBLICATION_AUTHORITY",r["engineering_tree"],flush=True)
+    return a
+
+
+def signed_tag(version,head):
+    """Bind the existing owner release intent to the exact verified main tag."""
+    tag="v"+version
+    require(os.environ.get("GITHUB_REPOSITORY")==REPO and os.environ.get("GITHUB_EVENT_NAME")=="push"
+            and os.environ.get("GITHUB_REF")=="refs/tags/"+tag and os.environ.get("GITHUB_SHA")==head,
+            "not trusted signed release event")
+    # A verified signature alone does not identify the repository owner.
+    # GitHub supplies the original push actor even when a job is rerun.
+    event=json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes())
+    repo=event["repository"];owner=repo["owner"];sender=event["sender"]
+    require(repo["full_name"]==REPO and event["ref"]=="refs/tags/"+tag
+            and type(owner["id"]) is int and owner["id"]>0
+            and sender["id"]==owner["id"] and str(owner["id"])==os.environ.get("GITHUB_ACTOR_ID"),
+            "signed tag must be pushed by the repository owner")
+    obj=run("git","rev-parse","refs/tags/"+tag).decode().strip()
+    ref=api("git/ref/tags/"+tag);meta=api("git/tags/"+obj)
+    require(ref["object"]["type"]=="tag" and ref["object"]["sha"]==obj==meta["sha"]
+            and meta["tag"]==tag and meta["object"]["type"]=="commit" and meta["object"]["sha"]==head
+            and meta["verification"]["verified"] is True and meta["verification"]["reason"]=="valid"
+            and api("git/ref/heads/main")["object"]["sha"]==head,"signed current main tag required")
+    return obj
+
+
+def scope_document(path,data,version):
+    """Normalize only the first-party workspace version in Cargo metadata."""
+    doc=tomllib.loads(data.decode())
+    if path=="rust/Cargo.toml":
+        require(doc["workspace"]["package"]["version"]==version,"workspace version")
+        doc["workspace"]["package"]["version"]="QUPRS_VERSION"
+    else:
+        local={"quprs","quprs-web","quprs_python","QuPRS_cli"}
+        for pkg in doc["package"]:
+            if "source" not in pkg and pkg["name"] in local:
+                require(pkg["version"]==version,"local lockfile version")
+                pkg["version"]="QUPRS_VERSION"
+    return doc
+
+
+def require_unchanged_distribution_scope(anchor,head,old_version,version):
+    """The signed-tag lane is limited to the existing reviewed dependency scope."""
+    changed=run("git","diff","--name-only","--no-renames","-z",anchor,head).decode().split("\0")
+    normalizable={"rust/Cargo.toml","rust/Cargo.lock","rust/quprs/Cargo.lock"}
+    for path in filter(None,changed):
+        name=Path(path).name.lower()
+        if path in normalizable:
+            require(scope_document(path,run("git","show",anchor+":"+path),old_version)
+                    ==scope_document(path,run("git","show",head+":"+path),version),
+                    "distribution dependency scope changed: "+path)
+        elif (name in {"cargo.toml","cargo.lock","pyproject.toml","uv.lock","package.json",
+                       "package-lock.json","pipfile","pipfile.lock","poetry.lock"}
+              or name.startswith(("license","notice","copying","copyright","requirements"))
+              or name.endswith("-release.txt") or name=="rawmocs-release.json"):
+            raise ValueError("distribution scope changed; explicit current review required: "+path)
+
+
+def admit_signed_candidate(previous,version,head,out,root):
+    """A signed owner tag authorizes only the already reviewed unchanged scope.
+
+    Keep the prior signed review as an anchor, not a new per-version request.
+    The candidate and its evidence remain unauthorized until byte replay passes.
+    """
+    from release_relink_delta import version_key
+    require(version_key(version)>version_key(previous["version"]),"new stable version required")
+    obj=signed_tag(version,head)
+    tag="v"+previous["version"]
+    ref=api("git/ref/tags/"+tag)
+    require(ref["object"]["type"]=="tag","signed review anchor required")
+    old=api("git/tags/"+ref["object"]["sha"])
+    anchor=old["object"]["sha"]
+    require(old["sha"]==ref["object"]["sha"] and old["tag"]==tag and old["object"]["type"]=="commit"
+            and old["verification"]["verified"] is True and old["verification"]["reason"]=="valid"
+            and json.loads(run("git","show",anchor+":"+str(REQUEST_PATH)))==previous,
+            "historical owner review anchor mismatch")
+    subprocess.run(["git","merge-base","--is-ancestor",anchor,head],check=True)
+    require_unchanged_distribution_scope(anchor,head,previous["version"],version)
+    found=discover_candidate(version,head)
+    a=replay_candidate(found,out,root)
+    r=json.loads((out/"source"/"release-request.json").read_bytes())
+    check_tree(a,r)
+    require(sha((out/"source"/"release-request.json").read_bytes())==a["request"]["sha256"],
+            "canonical admitted request bytes")
+    require(a["distribution_authorized"] is False and a["publication_authorized"] is False
+            and all(a[k]=="PENDING" for k in ("license_review","corresponding_source_review","relink_review")),
+            "candidate replay cannot grant authority")
+    # The unchanged external source/native witness and current native relink,
+    # compiler/registry notices and offline Browser receipts were replayed above.
+    # This is scoped owner authorization, not independent legal certification.
+    a.update(license_review="PASS",corresponding_source_review="PASS",relink_review="PASS",
+             distribution_authorized=True,publication_authorized=True,
+             review_reference=f"Signed tag {obj}; unchanged reviewed distribution scope from {tag} ({anchor}); exact candidate replay.")
+    return validate_approval(a),r
+
+
+def complete_admission(a,r,out,*,publish_source):
+    source=out/"source"
+    if publish_source:
+        ensure_public_source(a,r,source)
+    else:
+        source_delivery(a["source_delivery_url"],r["source_archive"]["sha256"])
+        source_delivery(a["source_guide_url"],a["delivery"]["guide_sha256"])
+    (source/"source-guide-url.txt").write_text(a["source_guide_url"]+"\n")
+    (source/"source-delivery-url.txt").write_text(a["source_delivery_url"]+"\n")
+    # Reuse the existing small crate artifact for downstream exact admission.
+    (out/"native"/"stable-request.json").write_text(json.dumps(a,sort_keys=True,indent=2)+"\n")
+    print("EXACT_RELEASE_ARTIFACT_ADMISSION_PASS",r["engineering_tree"],flush=True)
+
+
+def prepare(a,out,root,*,publish_source=False):
     r=read_request(a,root)
     check_tree(a,r)
     collect_inputs(a,r,out,root)
@@ -283,19 +577,35 @@ def prepare(a,out,root):
     successful_run(a["delivery"]["run_id"])
     with archive(a["delivery"],root,"final-delivery") as z:
         stage_delivery(a,r,z,out)
-    source=out/"source"
-    source_delivery(a["source_delivery_url"],r["source_archive"]["sha256"])
-    source_delivery(a["source_guide_url"],a["delivery"]["guide_sha256"])
-    (source/"source-guide-url.txt").write_text(a["source_guide_url"]+"\n")
-    (source/"source-delivery-url.txt").write_text(a["source_delivery_url"]+"\n")
-    print("EXACT_RELEASE_ARTIFACT_ADMISSION_PASS",r["engineering_tree"],flush=True)
+    complete_admission(a,r,out,publish_source=publish_source)
 
 
 def main():
-    require(len(sys.argv)==2,"usage: prepare_admitted_release.py OUTPUT")
+    if sys.argv[1:]==["--discover"] or (len(sys.argv)==3 and sys.argv[1]=="--replay-candidate"):
+        from release_version import verify_source
+        version,_=verify_source()
+        head=run("git","rev-parse","HEAD").decode().strip()
+        found=discover_candidate(version,head)
+        if sys.argv[1]=="--discover":
+            print(json.dumps(found,sort_keys=True,indent=2))
+        else:
+            with tempfile.TemporaryDirectory() as tmp:
+                replay_candidate(found,Path(sys.argv[2]).resolve(),Path(tmp))
+        return
+    publish_source=len(sys.argv)==3 and sys.argv[1]=="--publish-source"
+    require(len(sys.argv)==2 or publish_source,"usage: prepare_admitted_release.py [--publish-source] OUTPUT | --discover | --replay-candidate OUTPUT")
+    from release_version import verify_source
+    version,_=verify_source()
     a=approval(REQUEST_PATH)
+    out=Path(sys.argv[-1]).resolve()
     with tempfile.TemporaryDirectory() as tmp:
-        prepare(a,Path(sys.argv[1]).resolve(),Path(tmp))
+        if version==a["version"]:
+            prepare(a,out,Path(tmp),publish_source=publish_source)
+        else:
+            require(publish_source,"RAWMOCS_NATIVE_DISTRIBUTION_HOLD: signed tag required for automatic admission")
+            head=run("git","rev-parse","HEAD").decode().strip()
+            approved,r=admit_signed_candidate(a,version,head,out,Path(tmp))
+            complete_admission(approved,r,out,publish_source=True)
 
 
 if __name__=="__main__":

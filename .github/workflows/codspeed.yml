@@ -14,6 +14,9 @@ on:
       - 'test/conftest.py'
       - 'test/_benchmark_*.py'
       - 'rust/**'
+      - '!rust/quprs/src/wmc/count_parser_tests.rs'
+      - '!rust/quprs/src/wmc/repeated_precise_weight_tests.rs'
+      - '!rust/quprs/src/wmc/exact_unweighted_count_tests.rs'
       - 'GPMC'           # Solver submodule revision affects measured workloads.
       - 'benchmarks/**'  # Benchmark fixtures and inputs are performance-sensitive.
       - 'pyproject.toml'

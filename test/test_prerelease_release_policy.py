@@ -11,12 +11,16 @@ RECONCILE = ROOT / "scripts" / "reconcile_pypi_artifacts.py"
 
 class PrereleasePolicyTests(unittest.TestCase):
     def test_both_artifact_workflows_normalize_python_package_versions(self):
-        for path in (PUBLISH, ARTIFACT):
-            with self.subTest(path=path.name):
-                source = path.read_text()
-                self.assertIn("from release_version import python_from_cargo", source)
-                self.assertIn("python_from_cargo(workspace_version)", source)
-                self.assertIn("scripts/release_version.py --kind python", source)
+        publisher = PUBLISH.read_text()
+        artifact = ARTIFACT.read_text()
+        # The tag publisher retains its version check; the shared read-only
+        # builder invokes the same normalization through the verified CLI.
+        self.assertIn("from release_version import python_from_cargo", publisher)
+        self.assertIn("python_from_cargo(workspace_version)", publisher)
+        self.assertIn("scripts/release_version.py --kind python", publisher)
+        preflight = artifact.split("\n  verify_release_ref:\n", 1)[1].split("\n  platform_wheels:", 1)[0]
+        self.assertIn("run: python3 scripts/release_version.py --kind python", preflight)
+        self.assertRegex(publisher, r"(?ms)^  candidate_artifacts:\n(?:(?!^  \w+:).)*?^    uses: \./\.github/workflows/release-artifact-ci\.yml$")
 
     def test_github_prerelease_is_not_latest(self):
         source = PUBLISH.read_text()

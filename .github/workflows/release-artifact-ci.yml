@@ -24,6 +24,7 @@ jobs:
       - name: Verify Cargo/Python source version
         run: python3 scripts/release_version.py --kind python
 
+      # Sole owner of release policy/parity checks for both read-only callers.
       - name: Verify release publication safety policy
         run: |
           node scripts/test_release_ready_policy.js

@@ -335,6 +335,14 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
   }
   checkDualReleasePolicy(publishYaml);
   for (const [name, mutation] of [
+    ["unsigned lightweight tag allowed", x => x.replace(
+      'test "$(git cat-file -t "$tag_ref")" = tag', "true")],
+    ["signed tag object not pinned", x => x.replace(
+      'test "$(git rev-parse "$tag_ref")" = "$tag_object"', "true")],
+    ["tag signature unchecked", x => x.replace(
+      'test "$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_object" --jq .verification.verified)" = true', "true")],
+    ["stale approval version accepted", x => x.replace(
+      "require(actual == expected,", "require(True,")],
     ["preflight accidentally dispatched", x => x.replace(
       /(  rust_preflight:[\s\S]*?github\.event_name == )'push'/,
       "$1'workflow_dispatch'")],

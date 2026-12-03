@@ -9,7 +9,7 @@ from unittest.mock import patch
 import zipfile
 
 from prepare_admitted_release import resolve_crate_pin, resolve_artifact_pin, stage_sdist
-from release_delivery import sha
+from release_delivery import sha, seal_delivery_wheel, check_wheel, verify_record
 from release_relink_delta import (PROOF, RECIPE, ROUTE_FILES, REPLACED_SOURCE, FIRST_PARTY_NATIVE,
                                   source_inventory, source_delta, external_members, check_witness,
                                   recipe_delta, check_delta_pin, encode)
@@ -184,6 +184,52 @@ class SdistProducerTests(unittest.TestCase):
                     else:
                         with self.assertRaises(ValueError):
                             stage_sdist(a,r,pin,root,root)
+
+
+class WheelDeliveryTests(unittest.TestCase):
+    def test_notice_only_seal(self):
+        import base64
+        import csv
+        import hashlib
+
+        prefix="quprs-1.0.0.dist-info/"
+        record=prefix+"RECORD"
+        native="QuPRS/_pathsum_rust.abi3.so"
+        entries={prefix+"METADATA":b"Name: quprs\nVersion: 1.0.0\nLicense-File: NOTICE.md\n\nDescription\n",
+                 prefix+"licenses/NOTICE.md":b"Original notice\n",
+                 native:b"\x7fELFnative bytes"}
+        rows=io.StringIO(newline="")
+        writer=csv.writer(rows,lineterminator="\n")
+        for name,data in sorted(entries.items()):
+            writer.writerow([name,"sha256="+base64.urlsafe_b64encode(hashlib.sha256(data).digest()).decode().rstrip("="),len(data)])
+        writer.writerow([record,"",""])
+        entries[record]=rows.getvalue().encode()
+        raw=io.BytesIO()
+        with zipfile.ZipFile(raw,"w") as z:
+            for name,data in entries.items():
+                info=zipfile.ZipInfo(name)
+                info.create_system=3
+                info.external_attr=(0o100755 if name==native else 0o100644)<<16
+                z.writestr(info,data)
+        original=raw.getvalue()
+        name="quprs-1.0.0-cp311-abi3-manylinux_x86_64.whl"
+        row={"sha256":sha(original),"platform":"linux-x64"}
+        delivery={"source_url":"https://example.invalid/source","guide_url":"https://example.invalid/guide",
+                  "source_sha256":"a"*64}
+        notice=("\n## Corresponding source and relinking\n"+"\n".join(delivery.values())).encode()
+        modified,result=seal_delivery_wheel(original,name,row,delivery,notice)
+        self.assertEqual(result["native_members"],{native:sha(entries[native])})
+        self.assertEqual(set(result["changed_files"]),{record,prefix+"METADATA",prefix+"licenses/NOTICE.md"})
+        self.assertEqual(seal_delivery_wheel(original,name,row,delivery,notice),(modified,result))
+        check_wheel(original,modified,result,delivery)
+        with self.assertRaises(ValueError):
+            seal_delivery_wheel(original,name,{**row,"sha256":"0"*64},delivery,notice)
+        with self.assertRaises(ValueError):
+            seal_delivery_wheel(original,name,row,{**delivery,"source_url":"http://example.invalid/source"},notice)
+        with self.assertRaises(ValueError):
+            seal_delivery_wheel(original,name,row,delivery,b"missing pointers")
+        with self.assertRaises(ValueError):
+            seal_delivery_wheel(modified,name,{**row,"sha256":sha(modified)},delivery,notice)
 
 
 if __name__ == "__main__":

@@ -97,6 +97,178 @@ class RelinkDeltaTests(unittest.TestCase):
         with self.assertRaises(ValueError):check_delta_pin({**a,"publication_authorized":True},d,{PROOF:raw},review_only=True)
         with self.assertRaises(ValueError):check_delta_pin(a,d,{PROOF:raw+b" "},review_only=True)
 
+    def test_assemble_direct_witness_anchor(self):
+        from release_relink_delta import assemble_source_candidate, bind_external_wheels, PLATFORMS, WITNESS, ROUTE_FILES, RECIPE, PROOF, file_sha
+        from seal_native_wheel_notices import record_hash
+        import csv
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            native, crate, relink, dist = (root / n for n in ("native", "crate", "relink", "dist"))
+            for directory in (native, crate, relink):
+                directory.mkdir()
+            packages, anchor_dist = root / "packages", root / "anchor-wheels"
+            anchor_dist.mkdir()
+            version, tree = "0.18.3", "b" * 40
+            old_tree = "a" * 40
+            compiler = "1.100.0"
+            docs = {"COPYRIGHT.html": b"copyright", "COPYRIGHT-library.html": b"library copyright"}
+            retained = {"external/source.tar": b"original external source",
+                        **{"toolchain/rust-" + compiler + "/" + n: b for n, b in docs.items()}}
+            old_files = {**retained, **{n: b"old" for n in REPLACED_SOURCE}}
+            om = {"tree": old_tree, "status": "VERSIONED_SOURCE_ONLY_CANDIDATE_ONLY",
+                  "sources": {n: sha(b) for n, b in old_files.items()},
+                  "distribution_authorized": False, "toolchains": {compiler: "c" * 40}}
+            old_source = root / "anchor.tar.gz"
+            with tarfile.open(old_source, "w:gz") as tar:
+                for n, b in {**old_files, "source-only-manifest.json": encode(om)}.items():
+                    i = tarfile.TarInfo(n); i.size = len(b); tar.addfile(i, io.BytesIO(b))
+            old_sha = file_sha(old_source)
+            rust = native / "native.tar.gz"
+            rust.write_bytes(b"current native source")
+            rust_sha = file_sha(rust)
+            nr = {"status": "RUST_SOURCE_CANDIDATE_ONLY", "tree": tree,
+                  "distribution_authorized": False, "publication_authorized": False,
+                  "revision": "d" * 40, "sdist": {"name": "quprs-" + version + ".tar.gz", "sha256": sha(b"sdist")},
+                  "archive": {"name": rust.name, "sha256": rust_sha}}
+            (native / "source-candidate.json").write_bytes(encode(nr))
+            sdists = packages / "all-builds-dist-sdist"
+            sdists.mkdir(parents=True)
+            (sdists / nr["sdist"]["name"]).write_bytes(b"sdist")
+            crate_file = crate / ("quprs-" + version + ".crate")
+            crate_file.write_bytes(b"current crate")
+            (crate / "crate-admission.json").write_bytes(encode({
+                "status": "CRATE_ADMISSION_PASS", "tree": tree, "version": version,
+                "distribution_authorized": False, "publication_authorized": False, "sha256": file_sha(crate_file)}))
+            old_wheels, new_rows, old_request_wheels = {}, [], {}
+            external = {"QuPRS/utils/wmc_tools/" + n: b"\x7fELF" + n.encode() for n in ("ganak", "gpmc")}
+            external.update({"lib" + str(i): b"\x7fELF" + str(i).encode() for i in range(3)})
+            ext = {n: sha(b) for n, b in external.items()}
+            runners = {"linux-x64": "ubuntu-latest", "linux-arm64": "ubuntu-24.04-arm",
+                       "macos-intel": "macos-15-intel", "macos-arm64": "macos-15"}
+            prefix = "quprs.dist-info/"
+            def write_wheel(path, members):
+                record = prefix + "RECORD"
+                buf = io.StringIO(newline="")
+                writer = csv.writer(buf, lineterminator="\n")
+                for n, b in sorted(members.items()):
+                    writer.writerow((n, record_hash(b), len(b)))
+                writer.writerow((record, "", ""))
+                with zipfile.ZipFile(path, "w") as z:
+                    for n, b in members.items():
+                        z.writestr(n, b)
+                    z.writestr(record, buf.getvalue())
+            for platform in sorted(PLATFORMS):
+                name = "quprs-" + platform + ".whl"
+                old_name = "old-" + platform + ".whl"
+                notice_name = "third-party/external-candidates/NOTICE"
+                prior_notice = b"original external notice"
+                review = {"external_exact_identity": ext, "notice_files": {notice_name: sha(prior_notice)}}
+                old_native = {**external, FIRST_PARTY_NATIVE: b"\x7fELFold"}
+                write_wheel(anchor_dist / old_name, {**old_native,
+                    prefix + "METADATA": b"Metadata-Version: 2.4\nName: quprs\nVersion: 0.18.0\n\n",
+                    prefix + "quprs-external-source-review.json": encode(review),
+                    prefix + "licenses/" + notice_name: prior_notice})
+                old_hash = file_sha(anchor_dist / old_name)
+                old_request_wheels[old_name] = {"platform": platform, "sha256": old_hash}
+                old_wheels[old_name] = {"filename": old_name, "platform": platform, "sha256": old_hash,
+                                        "original_sha256": old_hash, "native_members": {n: sha(b) for n, b in old_native.items()}}
+                runner = runners[platform]
+                raw_dir = packages / ("all-builds-dist-wheels-" + runner)
+                link_dir = packages / ("quprs-wheel-linkage-" + runner)
+                raw_dir.mkdir()
+                link_dir.mkdir()
+                current_native = {**external, FIRST_PARTY_NATIVE: b"\x7fELFnew"}
+                write_wheel(raw_dir / name, {**current_native,
+                    prefix + "METADATA": ("Metadata-Version: 2.4\nName: quprs\nVersion: " + version + "\nLicense-File: NOTICE.md\n\n").encode(),
+                    prefix + "licenses/NOTICE.md": b"Original notice\n",
+                    prefix + "quprs-registry-source.json": encode({"tree": tree, "source_archive_sha256": rust_sha}),
+                    "QuPRS/utils/wmc_tools/quprs-rustc.txt": ("release: " + compiler + "\ncommit-hash: " + "c" * 40 + "\n").encode()})
+                raw_hash = file_sha(raw_dir / name)
+                (link_dir / "registry-notice-receipt.json").write_bytes(encode({
+                    "status": "REGISTRY_NOTICE_REPACK_PASS", "tree": tree, "wheel": name,
+                    "sha256": raw_hash, "source_archive_sha256": rust_sha,
+                    "native_members": {n: sha(b) for n, b in current_native.items()}, "distribution_authorized": False}))
+                new_rows.append({"platform": platform, "wheel": name, "versioned_wheel": raw_hash})
+            bp = dist / "versioned-binding.json"
+            rr = {"status": "QUPRS_MODIFIED_MPFR_RELINK_WITNESS_PASS", "tree": tree, "source_sha256": rust_sha,
+                  "distribution_authorized": False, "modified_wheel_distributed": False,
+                  "original_wheel_sha256": next(x["versioned_wheel"] for x in new_rows if x["platform"] == "linux-x64")}
+            (relink / "relink-witness.json").write_bytes(encode(rr))
+            (relink / "original.log").write_bytes(b"QUPRS_RELINK_API_PASS")
+            (relink / "modified.log").write_bytes(b"QUPRS_RELINK_API_PASS QUPRS_TEST_ONLY_MPFR_RELINK")
+            (relink / "SHA256SUMS").write_text("".join(file_sha(relink / n) + "  " + n + "\n"
+                for n in ("relink-witness.json", "original.log", "modified.log")))
+            witness = {"tree": old_tree, "source_sha256": old_sha,
+                       "status": "EXTERNAL_MODIFIED_MPFR_RELINK_WITNESS_PASS", "scope": "representative",
+                       "distribution_authorized": False, "official_wheel_modified": False,
+                       "rebuilt_executables_distributed": False,
+                       "solver_observations": {n: {"marker": True, "original_count": ["1"], "modified_count": ["1"],
+                           "original_sha256": ext["QuPRS/utils/wmc_tools/" + n]} for n in ("ganak", "gpmc")}}
+            guide = io.BytesIO()
+            with zipfile.ZipFile(guide, "w") as z:
+                z.writestr(WITNESS, encode(witness))
+                for n in ROUTE_FILES:
+                    if n != WITNESS:
+                        z.writestr(n, b"original route")
+                z.writestr(RECIPE, (old_sha+" "+old_tree+' len(m["sources"])=='+str(len(om["sources"]))).encode())
+            request = {"engineering_tree": old_tree, "source_archive": {"sha256": old_sha},
+                       "sdist": {}, "wheels": old_request_wheels, "dev_revision": "f" * 40}
+            delivery = {"status": "FINAL_DELIVERY_CANDIDATE_ONLY", "version": "0.18.0",
+                        "engineering_tree": old_tree, "request_sha256": sha(encode(request)),
+                        "distribution_authorized": False, "publication_authorized": False, "third_party_rebuilds": 0,
+                        "sdist": {}, "wheels": old_wheels, "browser": {"sha256": sha(b"browser"), "source_revision": "f" * 40},
+                        "delivery": {"source_url": "source", "source_sha256": old_sha, "guide_url": "guide",
+                                     "guide_sha256": sha(guide.getvalue()), "external_relink_witness_sha256": sha(encode(witness))}}
+            approval = {"version": "0.18.0", "request": {"sha256": sha(encode(request))},
+                        "source_delivery_url": "source", "source_guide_url": "guide",
+                        "delivery": {"sha256": sha(encode(delivery)), "guide_sha256": sha(guide.getvalue()),
+                                     "browser_sha256": sha(b"browser"), "browser_source_revision": "f" * 40}}
+            history = {"tag": "v0.18.0", "commit": "1"*40, "tag_object": "2"*40, "approval_raw": encode(approval), "request_raw": encode(request),
+                       "delivery_raw": encode(delivery), "source": old_source, "guide": guide.getvalue()}
+            binding = bind_external_wheels(history, version, tree, "e" * 40, packages, native, anchor_dist, dist)
+            self.assertEqual(len(binding["wheels"]), 4)
+            self.assertEqual({x["rust_toolchain"] for x in binding["wheels"]}, {compiler})
+            self.assertEqual({x["notice_count"] for x in binding["wheels"]}, {3})
+            self.assertFalse(binding["publication_authorized"])
+            self.assertEqual(json.loads(bp.read_bytes()), binding)
+            args = (history, version, tree, bp, dist, native, crate, relink)
+            one, two = root / "one", root / "two"
+            manifest = assemble_source_candidate(*args, one)
+            self.assertEqual(manifest, assemble_source_candidate(*args, two))
+            filename = "quprs-v" + version + "-source-only-candidate.tar.gz"
+            self.assertEqual(file_sha(one / filename), file_sha(two / filename))
+            self.assertEqual(manifest["external_exact_identity"], 20)
+            self.assertFalse(manifest["distribution_authorized"])
+            self.assertFalse(manifest["publication_authorized"])
+            self.assertEqual({n: manifest["sources"][n] for n in retained}, {n: sha(b) for n, b in retained.items()})
+            changed = copy.deepcopy(binding)
+            changed["wheels"][0]["staged_wheel_sha256"] = sha(b"changed")
+            bp.write_bytes(encode(changed))
+            rejected = root / "rejected"
+            with self.assertRaisesRegex(ValueError, "current admitted wheel digest"):
+                assemble_source_candidate(*args, rejected)
+            self.assertFalse(rejected.exists())
+            bp.write_bytes(encode(binding))
+            witness_path = relink / "modified.log"
+            witness_bytes = witness_path.read_bytes()
+            witness_path.write_bytes(b"tampered")
+            with self.assertRaisesRegex(ValueError, "native relink artifact digest"):
+                assemble_source_candidate(*args, rejected)
+            self.assertFalse(rejected.exists())
+            witness_path.write_bytes(witness_bytes)
+            wheel = dist / binding["wheels"][0]["wheel"]
+            with zipfile.ZipFile(wheel) as z:
+                payload = {n: z.read(n) for n in z.namelist()}
+            payload["lib0"] += b"changed external binary"
+            with zipfile.ZipFile(wheel, "w") as z:
+                for n, b in payload.items():
+                    z.writestr(n, b)
+            changed["wheels"][0]["staged_wheel_sha256"] = file_sha(wheel)
+            bp.write_bytes(encode(changed))
+            with self.assertRaisesRegex(ValueError, "external native member drift"):
+                assemble_source_candidate(*args, rejected)
+            self.assertFalse(rejected.exists())
+
     def test_explicit_delta_approval(self):
         p = {"status": "EXTERNAL_RELINK_DELTA_CANDIDATE_ONLY", "distribution_authorized": False,
              "publication_authorized": False}

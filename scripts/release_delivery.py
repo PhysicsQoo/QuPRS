@@ -202,8 +202,11 @@ def assemble_delivery(history, request_raw, dist, source, relink, offline, teste
 
     # Preserve all tested runtime bytes. Supplemental recipient material is
     # supplied by the offline Browser preparation, not invented by packaging.
-    with zipfile.ZipFile(tested_site) as z:original=entries(z)
-    with zipfile.ZipFile(prepared_site) as z:site=entries(z)
+    tested_bytes=tested_site.read_bytes();prepared_bytes=prepared_site.read_bytes()
+    require(sha(tested_bytes)==r["tested_browser_zip_sha256"] and sha(prepared_bytes)==r["prepared_browser_zip_sha256"],
+            "staged Browser artifact digest")
+    with zipfile.ZipFile(io.BytesIO(tested_bytes)) as z:original=entries(z)
+    with zipfile.ZipFile(io.BytesIO(prepared_bytes)) as z:site=entries(z)
     require(set(original)<=set(site),"tested Browser files missing")
     changed={n for n,b in original.items() if site[n]!=b}
     require(changed=={"NOTICE.md"} and site["NOTICE.md"].startswith(original["NOTICE.md"]),
@@ -217,9 +220,14 @@ def assemble_delivery(history, request_raw, dist, source, relink, offline, teste
             and sha(site["engines/sources/quprs-core/quprs-core-workspace.tar.gz"])==off["workspace_sha256"]
             and site["engines/sources/quprs-core/prepare_browser_core_vendor.py"]==(offline/"prepare_browser_core_vendor.py").read_bytes(),
             "Browser recipient source preparation")
-    require(site[PROOF]==rawproof,"Browser external relink proof")
-    # Both Browser and wheel point to the same source and guide.
-    site_bytes=prepared_site.read_bytes()
+    require(PROOF not in original and site.get(PROOF,rawproof)==rawproof,"Browser external relink proof")
+    site[PROOF]=rawproof
+    # Both Browser and wheel point to the same source and guide. Only the
+    # proof generated here is added to the previously prepared recipient site.
+    site_zip=io.BytesIO()
+    with zipfile.ZipFile(site_zip,"w") as z:
+        for n,b in sorted(site.items()):write_member(z,n,b)
+    site_bytes=site_zip.getvalue()
     browser={"name":site_name,"sha256":sha(site_bytes),"source_revision":dev,
              "file_count":len(site),"changed_files":sorted(changed),"added_files":sorted(set(site)-set(original)),
              "unchanged_files":len(original)-len(changed),"file_hashes":{n:sha(b) for n,b in site.items()},"wasm":wasm}
@@ -309,6 +317,40 @@ def stage_released_browser(release_dir,out):
         p=out/safe(n);p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(b)
     print("SIGNED_RELEASE_BROWSER_ARTIFACT_REPLAY_PASS",len(e),flush=True)
 
+def main():
+    # Keep the existing stable Pages invocation unchanged.
+    if len(sys.argv)==3:
+        stage_released_browser(*(Path(x).resolve() for x in sys.argv[1:]))
+        return
+    import argparse
+    import tempfile
+    from prepare_admitted_release import api
+    from release_relink_delta import load_history,PLATFORMS
+    p=argparse.ArgumentParser(description="Assemble a review-only final delivery from staged artifacts")
+    p.add_argument("mode",choices=["assemble"])
+    p.add_argument("--anchor-tag",required=True)
+    for flag in ("request","binding","source","relink","offline","tested-site","prepared-site","out"):
+        p.add_argument("--"+flag,type=Path,required=True)
+    a=p.parse_args()
+    require(re.fullmatch(r"v\d+\.\d+\.\d+",a.anchor_tag),"stable witness anchor tag required")
+    ref=api("git/ref/tags/"+a.anchor_tag)
+    require(ref["object"]["type"]=="tag","signed annotated witness anchor required")
+    obj=ref["object"]["sha"];commit=api("git/tags/"+obj)["object"]["sha"]
+    raw=a.request.read_bytes();r=json.loads(raw)
+    require(len(r["wheels"])==4 and {x["platform"] for x in r["wheels"].values()}==PLATFORMS,"wheel inventory")
+    with tempfile.TemporaryDirectory(prefix="quprs-delivery-anchor-") as tmp:
+        root=Path(tmp)
+        history=load_history(a.anchor_tag,commit,obj,root)
+        dist=root/"bound";dist.mkdir()
+        # The producer retains the existing platform/name layout; use
+        # read-only local references, without another wheel archive or copy.
+        for n,row in r["wheels"].items():
+            require(Path(n).name==n and n.endswith(".whl"),"wheel filename")
+            candidate=(a.binding/row["platform"]/n).resolve(strict=True)
+            (dist/n).symlink_to(candidate)
+        assemble_delivery(history,raw,dist,a.source,a.relink,a.offline,
+                          a.tested_site,a.prepared_site,a.out.resolve())
+
+
 if __name__=="__main__":
-    require(len(sys.argv)==3,"usage: release_delivery.py RELEASE_DIR OUTPUT_SITE")
-    stage_released_browser(*(Path(x).resolve() for x in sys.argv[1:]))
+    main()

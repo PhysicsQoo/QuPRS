@@ -599,16 +599,13 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
 {
   for (const name of [
     'fixed-host-solver-validation', 'wmc-interval-reference',
-    'solver-cross-backend-conformance', 'paper-python-fidelity'
+    'solver-cross-backend-conformance', 'paper-python-fidelity',
+    'wmc-conservative-policy'
   ]) {
     const source = fs.readFileSync('.github/workflows/'+name+'.yml', 'utf8');
     assert.match(source, /^  workflow_dispatch:/m, 'missing research replay '+name);
     assert.doesNotMatch(source, /^  push:/m, 'retired branch trigger returned '+name);
-    if (name === 'solver-cross-backend-conformance') {
-      assert.match(source, /^  pull_request:\n    branches: \[dev\]/m);
-    } else {
-      assert.doesNotMatch(source, /^  pull_request:/m);
-    }
+    assert.doesNotMatch(source, /^  pull_request:/m, 'retired PR trigger returned '+name);
   }
   const fixed = fs.readFileSync('.github/workflows/fixed-host-solver-validation.yml','utf8');
   assert.match(fixed, /if: inputs\.mode == 'hosted'/);

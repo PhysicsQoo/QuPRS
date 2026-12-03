@@ -56,6 +56,8 @@ async function simulate(scenario) {
 async function main() {
   const base = matrix();
   const reusedJobs = base.filter(j=>!j.name.startsWith("Source correctness / build ("));
+  const skippedParent = {...job("Source correctness / build"), conclusion:"skipped"};
+  const skippedMatrix = base.map(j=>j.name.startsWith("Source correctness / build (")?{...j,conclusion:"skipped"}:j);
   const cases = [
     ["valid dev-to-main promotion",{},false],
     ["valid feature-to-dev integration",{target:"dev",source:"feat/feature"},false],
@@ -64,6 +66,12 @@ async function main() {
     ["reject missing source shard",{jobs:base.filter(x=>x.name!=="Source correctness / build (3.12, ubuntu-latest)")},true],
     ["reject duplicate source shard",{jobs:base.map(x=>x.name==="Source correctness / build (3.12, ubuntu-latest)"?job("Source correctness / build (3.11, ubuntu-latest)"):x)},true],
     ["accept verified dev matrix",{jobs:reusedJobs,reused:"12345"},false],
+    ["accept verified reuse with skipped parent",{jobs:[...reusedJobs,skippedParent],reused:"12345"},false],
+    ["accept verified reuse with skipped matrix",{jobs:skippedMatrix,reused:"12345"},false],
+    ["reject skipped parent without proof",{jobs:[...reusedJobs,skippedParent]},true],
+    ["reject failed parent despite proof",{jobs:[...reusedJobs,{...skippedParent,conclusion:"failure"}],reused:"12345"},true],
+    ["reject partial skipped matrix",{jobs:[...reusedJobs,{...base[1],conclusion:"skipped"}],reused:"12345"},true],
+    ["reject duplicate skipped slots",{jobs:skippedMatrix.map(j=>j.name==="Source correctness / build (3.12, ubuntu-latest)"?{...j,name:"Source correctness / build (3.11, ubuntu-latest)"}:j),reused:"12345"},true],
     ["reject absent reuse proof",{jobs:reusedJobs},true],
     ["reject invalid reuse ID",{jobs:reusedJobs,reused:"invalid"},true],
     ["reject reuse with failed admission",{jobs:reusedJobs.map(x=>x.name.startsWith("Source correctness /")?{...x,conclusion:"failure"}:x),reused:"12345"},true],

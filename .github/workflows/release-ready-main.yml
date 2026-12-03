@@ -96,13 +96,24 @@ jobs:
               filter: 'latest',
               per_page: 100
             });
+            const platforms = ['ubuntu-latest', 'ubuntu-24.04-arm', 'macos-15-intel', 'macos-15'];
+            const pyVersions = ['3.11', '3.12', '3.13', '3.14'];
             const reused = process.env.SOURCE_REUSED_RUN || '';
             if (reused) {
               const admission = jobs.filter(j => j.name === 'Source correctness / Pytest push source admission');
+              // A skipped matrix can appear as a single parent job in Actions.
+              // Accept only absent jobs, that skipped parent, or all exact skipped slots.
+              const prefix = 'Source correctness / build';
+              const sourceJobs = jobs.filter(j => j.name === prefix || j.name.startsWith(prefix + ' ('));
+              const names = pyVersions.flatMap(py => platforms.map(os => `${prefix} (${py}, ${os})`));
+              const skipped = sourceJobs.every(j => j.status === 'completed' && j.conclusion === 'skipped');
+              const validSkipped = skipped && (sourceJobs.length === 0 ||
+                (sourceJobs.length === 1 && sourceJobs[0].name === prefix) ||
+                (sourceJobs.length === names.length && names.every(name => sourceJobs.filter(j => j.name === name).length === 1)));
               if (!/^[1-9][0-9]*$/.test(reused) || context.eventName !== 'pull_request' ||
                   context.payload.pull_request?.base?.ref !== 'main' ||
                   admission.length !== 1 || admission[0].status !== 'completed' || admission[0].conclusion !== 'success' ||
-                  jobs.some(j => j.name.startsWith('Source correctness / build ('))) {
+                  !validSkipped) {
                 failures.push('Invalid source matrix reuse result');
               } else core.info(`Source matrix verified by source admission: dev run ${reused}`);
             }
@@ -129,8 +140,6 @@ jobs:
               }
             }
             // Reject missing platform/version jobs masked by duplicates.
-            const platforms = ['ubuntu-latest', 'ubuntu-24.04-arm', 'macos-15-intel', 'macos-15'];
-            const pyVersions = ['3.11', '3.12', '3.13', '3.14'];
             const requireExactlyOne = suffix => {
               const found = jobs.filter(job => job.name.endsWith(suffix));
               if (found.length !== 1) {

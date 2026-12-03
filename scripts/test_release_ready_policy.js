@@ -640,3 +640,19 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
 
 // Historical relink delta is tested by the existing release policy owner.
 require("node:child_process").execFileSync("python3", ["scripts/test_release_relink_delta.py"], {stdio:"inherit"});
+
+
+// Release-only delivery is staged from existing matrix artifacts, not a new
+// daily PR lane or an implicit publisher.
+{
+  const release=fs.readFileSync(".github/workflows/release-ready-main.yml","utf8");
+  const producer=fs.readFileSync("scripts/prepare_release_candidate.py","utf8");
+  assert.match(release,/needs: \[release-ready, browser-fallback\]/);
+  assert.match(release,/needs\.release-ready\.outputs\.delivery == 'true'/);
+  assert.match(release,/needs\.release-ready\.outputs\.browser_run == ''/);
+  assert.match(release,/prepare_release_candidate\.py stage/);
+  assert.match(release,/prepare_release_candidate\.py finalize/);
+  assert.doesNotMatch(release,/contents: write|id-token: write|cargo publish|twine upload/);
+  assert.match(producer,/version_key\(version\)>version_key\(previous\["version"\]\)/);
+  assert.match(producer,/distribution_authorized":False,"publication_authorized":False/);
+}

@@ -130,6 +130,22 @@ jobs:
             fi
           fi
 
+      - name: Verify signed annotated release tag against the checked-out commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag_obj="$(git rev-parse "refs/tags/$GITHUB_REF_NAME")"
+          test "$(git cat-file -t "$tag_obj")" = tag
+          test "$(git rev-parse "$tag_obj^{commit}")" = "$(git rev-parse HEAD)"
+          gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" |
+            jq -e --arg object "$tag_obj" '.object.type == "tag" and .object.sha == $object' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_obj" |
+            jq -e --arg tag "$GITHUB_REF_NAME" --arg head "$(git rev-parse HEAD)" \
+              '.tag == $tag and .object.type == "commit" and .object.sha == $head and .verification.verified == true' >/dev/null
+
       - name: Require explicit immutable distribution approval before tag admission
         if: github.event_name == 'push' && github.ref_type == 'tag'
         run: |

@@ -216,6 +216,9 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     const tagVerify = getJob(yaml, "verify_release_ref");
     assert.match(tagVerify, /if: \$\{\{ github\.event_name == 'push' && github\.ref_type == 'tag' \}\}/);
     assert.match(tagVerify, /RAWMOCS_NATIVE_DISTRIBUTION_HOLD/);
+    assert.match(tagVerify, /git\/ref\/tags\/\$GITHUB_REF_NAME/);
+    assert.match(tagVerify, /git\/tags\/\$tag_obj/);
+    assert.match(tagVerify, /\.object\.sha == \$head and \.verification\.verified == true/);
     assert.doesNotMatch(tagVerify, /cargo package/);
     assert.match(preflight, /actions\/upload-artifact@v4/);
     const uploads = preflight.split(/(?=^      - uses: actions\/upload-artifact@v4$)/m)
@@ -652,4 +655,20 @@ require("node:child_process").execFileSync("python3", ["scripts/test_release_rel
   assert.doesNotMatch(release,/contents: write|id-token: write|cargo publish|twine upload/);
   assert.match(producer,/version_key\(version\)>version_key\(previous\["version"\]\)/);
   assert.match(producer,/distribution_authorized":False,"publication_authorized":False/);
+}
+
+
+// Docker uses the successful signed-tag package publisher as its sole
+// stable publication event; PR/manual routes retain read-only smoke.
+{
+  const docker = fs.readFileSync(".github/workflows/docker-build.yml", "utf8");
+  assert.match(docker, /workflow_run:\n    workflows: \["Build and Publish Python Package"\]\n    types: \[completed\]/);
+  assert.doesNotMatch(docker, /^  push:|run_build_push/m);
+  assert.match(docker, /github\.event\.workflow_run\.conclusion == 'success'/);
+  assert.match(docker, /github\.event\.workflow_run\.event == 'push'/);
+  assert.match(docker, /github\.event\.workflow_run\.head_repository\.full_name == github\.repository/);
+  assert.match(docker, /\.object\.sha == \$head and \.verification\.verified == true/);
+  assert.match(docker, /build-digest:\n    needs: \[test, ci-impact\]\n    if: github\.event_name == 'workflow_run' && needs\.ci-impact\.outputs\.release_tag != ''/);
+  assert.match(docker, /ref: \$\{\{ needs\.ci-impact\.outputs\.release_sha \}\}/);
+  assert.match(docker, /merge:\n    needs: \[build-digest, ci-impact\]/);
 }

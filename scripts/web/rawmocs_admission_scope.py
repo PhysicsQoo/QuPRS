@@ -33,7 +33,10 @@ def full_required(paths):
         if re.fullmatch(r"\.github/workflows/[A-Za-z0-9_-]+\.ya?ml", path):
             continue
         if path in {"scripts/test_release_ready_policy.js",
-                    "rust/quprs/src/wmc/count_parser_tests.rs", "test/test_solver_failure_matrix.py"}:
+                    "rust/quprs/src/wmc/count_parser_tests.rs",
+                    "rust/quprs/src/wmc/repeated_precise_weight_tests.rs",
+                    "rust/quprs/src/wmc/exact_unweighted_count_tests.rs",
+                    "test/test_solver_failure_matrix.py"}:
             continue
         return True
     return False

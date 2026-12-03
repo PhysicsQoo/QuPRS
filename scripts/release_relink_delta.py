@@ -490,7 +490,7 @@ def assemble_source_candidate(history, version, tree, binding_path, dist, native
         stage = Path(tmp) / "source"
         stage.mkdir()
         dest = stage / ("quprs-v" + version + "-source-only-candidate.tar.gz")
-        with dest.open("wb") as f, gzip.GzipFile(fileobj=f, filename="", mtime=0, compresslevel=1) as gz, tarfile.open(fileobj=gz, mode="w|") as tar:
+        with dest.open("wb") as f, gzip.GzipFile(fileobj=f, filename="", mode="wb", mtime=0, compresslevel=1) as gz, tarfile.open(fileobj=gz, mode="w|") as tar:
             def add(n, stream, size):
                 info = tarfile.TarInfo(n)
                 info.mode, info.size = 0o644, size

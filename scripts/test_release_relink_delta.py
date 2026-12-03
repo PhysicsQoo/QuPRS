@@ -208,6 +208,18 @@ class RelinkDeltaTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "current admitted wheel digest"):
                 assemble_source_candidate(*args, rejected)
             self.assertFalse(rejected.exists())
+            wheel = dist / binding["wheels"][0]["wheel"]
+            with zipfile.ZipFile(wheel) as z:
+                payload = {n: z.read(n) for n in z.namelist()}
+            payload["lib0"] += b"changed external binary"
+            with zipfile.ZipFile(wheel, "w") as z:
+                for n, b in payload.items():
+                    z.writestr(n, b)
+            changed["wheels"][0]["staged_wheel_sha256"] = file_sha(wheel)
+            bp.write_bytes(encode(changed))
+            with self.assertRaisesRegex(ValueError, "external native member drift"):
+                assemble_source_candidate(*args, rejected)
+            self.assertFalse(rejected.exists())
 
     def test_explicit_delta_approval(self):
         p = {"status": "EXTERNAL_RELINK_DELTA_CANDIDATE_ONLY", "distribution_authorized": False,

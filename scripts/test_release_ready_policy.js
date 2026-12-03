@@ -175,6 +175,52 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.throws(() => check(changed), undefined, name);
   }
 }
+// Rerun-only replacement of stable intermediate artifacts; first attempts fail on collisions.
+{
+  const expected = {
+  "release-artifact-ci.yml": [
+    "quprs-native-crate-candidate",
+    "quprs-native-rust-source-candidate",
+    "quprs-registry-notice-payload",
+    "all-builds-dist-sdist"
+  ],
+  "platform-wheel-ci.yml": [
+    "quprs-wheel-linkage-${{ inputs.os }}",
+    "all-builds-dist-wheels-${{ inputs.os }}"
+  ],
+  "browser-workbench.yml": [
+    "quprs-core",
+    "quprs-gpmc",
+    "browser-validation",
+    "tested-browser-site"
+  ],
+  "python-publish.yml": [
+    "pypi-release-admitted",
+    "release-native-${{ github.sha }}",
+    "release-source-admitted"
+  ]
+};
+  const check = (source, names) => {
+    const lines = source.split("\n");
+    for (const name of names) {
+      const hits = lines.map((line,i) => line === "          name: " + name &&
+        lines.slice(Math.max(i-5,0),i).some(x => x.includes("actions/upload-artifact@v4")) ? i : -1).filter(i=>i>=0);
+      assert.equal(hits.length, 1, "Missing unique stable-name upload: " + name);
+      const block = [];
+      for(let i=hits[0]+1; i<lines.length && /^ {10,}\S/.test(lines[i]); i++) block.push(lines[i]);
+      assert.equal(block.filter(line => line === "          overwrite: ${{ github.run_attempt > 1 }}").length, 1,
+        "Missing rerun-only overwrite: " + name);
+    }
+  };
+  for (const [file, names] of Object.entries(expected)) {
+    const source = fs.readFileSync(".github/workflows/" + file, "utf8");
+    check(source, names);
+    assert.throws(() => check(source.replace("          overwrite: ${{ github.run_attempt > 1 }}", "          overwrite: true"), names));
+  }
+  assert.doesNotMatch(fs.readFileSync(".github/workflows/platform-wheel-ci.yml","utf8"), /name: pypi-release-wheels-/);
+  console.log("Stable artifact rerun controls PASS");
+}
+
 // Dual-registry releases must fail closed before their first irreversible
 // upload. GitHub Release is public only after both registries publish, and
 // must carry the same Rust crate bytes as crates.io.

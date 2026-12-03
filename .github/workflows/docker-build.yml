@@ -166,7 +166,9 @@ jobs:
         with:
           context: .
           target: tester
-          load: true # Load to Runner only, do not push
+          # The tester executes pytest during the build; no later step uses its image.
+          # Export only the existing build cache, not a local Docker image.
+          load: false
           # Key optimization: Write cache, scope includes architecture name
           cache-from: type=gha,scope=${{ env.CACHE_SCOPE_PREFIX }}-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=${{ env.CACHE_SCOPE_PREFIX }}-${{ matrix.arch }}

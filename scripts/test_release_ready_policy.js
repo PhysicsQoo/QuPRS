@@ -47,8 +47,6 @@ async function simulate(scenario) {
     SOURCE_RESULT:scenario.sourceResult||"success",
     SOURCE_REUSED_RUN:scenario.reused||"",
     ARTIFACT_RESULT:scenario.artifactResult||"success",
-    PARITY_RESULT:scenario.parityResult||"success",
-    NEGATIVE_RESULT:scenario.negativeResult||"success",
   }};
   await evaluate(github,context,core,processMock);
   return failures;
@@ -84,8 +82,9 @@ async function main() {
     ["reject duplicated smoke masking a missing OS/Python pair",{jobs:base.map(x=>x.name===prefix("macos-15")+"Wheel smoke (macos-15, py3.13)"?{...x,name:prefix("ubuntu-latest")+"Wheel smoke (ubuntu-latest, py3.13)"}:x)},true],
     ["reject cancelled source matrix",{sourceResult:"cancelled"},true],
     ["reject missing installed matrix",{artifactResult:"skipped"},true],
-    ["reject builder/publisher drift",{parityResult:"failure"},true],
-    ["reject missing policy negative tests",{negativeResult:"skipped"},true],
+    ["reject failed shared package preflight",{jobs:base.map(x=>x.name==="Installed artifacts / Verify version and release ref"?{...x,conclusion:"failure"}:x)},true],
+    ["reject skipped shared package preflight",{jobs:base.map(x=>x.name==="Installed artifacts / Verify version and release ref"?{...x,conclusion:"skipped"}:x)},true],
+    ["reject missing shared package preflight",{jobs:base.filter(x=>x.name!=="Installed artifacts / Verify version and release ref")},true],
   ];
   for (const [name, scenario, shouldFail] of cases) {
     const errors = await simulate(scenario);
@@ -108,6 +107,11 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     "Tagged publishing trigger must be preserved");
   assert.match(release, /uses: \.\/\.github\/workflows\/release-artifact-ci\.yml/,
     "Main Release-Ready must retain full installed archive smoke matrix");
+  assert.match(release, /needs: \[source-correctness, installed-artifacts\]/);
+  assert.doesNotMatch(release, /^  (release-parity|policy-negative-tests):$/m);
+  const preflight = fs.readFileSync(".github/workflows/release-artifact-ci.yml", "utf8").split(/^  platform_wheels:/m)[0];
+  assert.match(preflight, /run: \|\n\s+node scripts\/test_release_ready_policy\.js\n\s+python3 scripts\/verify_release_artifact_workflow_parity\.py --self-test/,
+    "Shared package preflight must execute both policy checks");
   const source = release.split(/^  source-correctness:/m)[1]?.split(/^  installed-artifacts:/m)[0] || "";
   assert.match(source, /uses: \.\/\.github\/workflows\/pytest\.yml/,
     "Release-Ready must retain its complete source correctness matrix");

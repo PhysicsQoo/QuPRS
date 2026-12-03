@@ -405,6 +405,35 @@ class WheelDeliveryTests(unittest.TestCase):
 
 
 
+
+    def test_browser_producer_selection(self):
+        from prepare_release_candidate import browser_pins, BROWSER_PREFIX
+        revision="a"*40
+        run={"id":42,"path":".github/workflows/website-deploy.yml","event":"push","head_branch":"dev",
+             "head_sha":revision,"repository":{"full_name":"PhysicsQoo/QuPRS"},
+             "head_repository":{"full_name":"PhysicsQoo/QuPRS"}}
+        jobs={"total_count":2,"jobs":[{"name":BROWSER_PREFIX+n,"status":"completed","conclusion":"success","id":i}
+                                     for i,n in enumerate(("core","validate"),1)]}
+        pin={"artifact_id":17,"run_id":42,"zip_sha256":"b"*64}
+        with patch("prepare_release_candidate.api",return_value=jobs), \
+             patch("prepare_release_candidate.resolve_artifact_pin",return_value=pin):
+            self.assertEqual(browser_pins(run,revision),{"quprs-core":pin,"tested-browser-site":pin})
+            with self.assertRaisesRegex(ValueError,"Browser producer source"):
+                browser_pins(run,"c"*40)
+        failed=copy.deepcopy(jobs);failed["jobs"][1]["conclusion"]="failure"
+        with patch("prepare_release_candidate.api",return_value=failed):
+            self.assertIsNone(browser_pins(run,revision))
+        with patch("prepare_release_candidate.api",return_value=jobs), \
+             patch("prepare_release_candidate.resolve_artifact_pin",return_value=None):
+            self.assertIsNone(browser_pins(run,revision))
+        with patch("prepare_admitted_release.api",return_value={"total_count":0,"artifacts":[]}):
+            self.assertIsNone(resolve_artifact_pin(42,"quprs-core",allow_missing=True))
+            with self.assertRaises(ValueError):
+                resolve_artifact_pin(42,"quprs-core")
+        with patch("prepare_admitted_release.api",return_value={"total_count":2,"artifacts":[{},{}]}):
+            with self.assertRaises(ValueError):
+                resolve_artifact_pin(42,"quprs-core",allow_missing=True)
+
     def test_browser_build_inputs(self):
         from release_delivery import browser_build_inputs
         revision="a"*40

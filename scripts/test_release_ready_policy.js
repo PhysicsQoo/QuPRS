@@ -139,6 +139,10 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.doesNotMatch(text, /CIBW_TEST_(?:COMMAND|EXTRAS)/,
       "The source correctness matrix owns full pytest; the builder must not repeat it");
     assert.match(text, /QUPRS_SINGLE_ABI3_WHEEL_PASS/);
+    assert.match(text, /CIBW_ENVIRONMENT_LINUX: .*QUPRS_GPMC_WHEEL_SOURCE=1 QUPRS_RECORD_WHEEL_TOOLCHAIN=1/);
+    assert.match(text, /CIBW_ENVIRONMENT_MACOS=.*QUPRS_RECORD_WHEEL_TOOLCHAIN=1/);
+    assert.match(text, /QuPRS\/utils\/wmc_tools\/quprs-rustc\.txt/);
+    assert.match(text, /QUPRS_WHEEL_TOOLCHAIN/);
     assert.match(text, /name: quprs-registry-notice-payload/);
     assert.match(text, /seal_native_wheel_notices\.py repack[\s\S]*?Inventory exact candidate wheel native linkage[\s\S]*?Upload wheel artifacts/);
     assert.match(text, /--require-rawmocs-native/);

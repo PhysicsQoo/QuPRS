@@ -34,12 +34,13 @@ jobs:
           # Do not inject Homebrew GMP/MPFR headers or linker flags into
           # gmp-mpfr-sys's private vendored build. QuPRS's C bridge discovers
           # system headers via pkg-config; CMake has its own scoped prefix.
-          echo "CIBW_ENVIRONMENT_MACOS=MACOSX_DEPLOYMENT_TARGET=15.0 CFLAGS=\"\" CPPFLAGS=\"\" LDFLAGS=\"\" PKG_CONFIG_PATH=\"$GMP/lib/pkgconfig:$MPFR/lib/pkgconfig\" CMAKE_PREFIX_PATH=\"$GMP;$MPFR\" GMP_MPFR_SYS_CACHE=_" >> "$GITHUB_ENV"
+          echo "CIBW_ENVIRONMENT_MACOS=MACOSX_DEPLOYMENT_TARGET=15.0 CFLAGS=\"\" CPPFLAGS=\"\" LDFLAGS=\"\" PKG_CONFIG_PATH=\"$GMP/lib/pkgconfig:$MPFR/lib/pkgconfig\" CMAKE_PREFIX_PATH=\"$GMP;$MPFR\" GMP_MPFR_SYS_CACHE=_ QUPRS_RECORD_WHEEL_TOOLCHAIN=1" >> "$GITHUB_ENV"
 
       - name: Build wheels
         uses: pypa/cibuildwheel@v3.3.1
         env:
           CIBW_ARCHS: ${{ inputs.arch }}
+          CIBW_ENVIRONMENT_LINUX: 'QUPRS_GPMC_WHEEL_SOURCE=1 QUPRS_RECORD_WHEEL_TOOLCHAIN=1'
           # Release artifacts explicitly carry native RaWMoCS; routine source
           # builds and the standalone Rust crate retain opt-in features.
           CIBW_CONFIG_SETTINGS: 'build-args="--locked --features rawmocs-native"'
@@ -68,8 +69,17 @@ jobs:
           python scripts/inspect_native_wheel.py --wheel-dir wheelhouse --out "$RUNNER_TEMP/quprs-wheel-linkage"
           python - <<'PY'
           from pathlib import Path
+          import re, zipfile
           wheels = list(Path("wheelhouse").glob("*.whl"))
           assert len(wheels) == 1 and "-cp311-abi3-" in wheels[0].name, wheels
+          with zipfile.ZipFile(wheels[0]) as z:
+              marker = "QuPRS/utils/wmc_tools/quprs-rustc.txt"
+              assert z.namelist().count(marker) == 1, "missing or duplicate wheel compiler identity"
+              fields = z.read(marker).decode().splitlines()
+              for key, pattern in (("release", r"\d+\.\d+\.\d+"), ("commit-hash", r"[0-9a-f]{40}")):
+                  values = [line.removeprefix(key + ": ") for line in fields if line.startswith(key + ": ")]
+                  assert len(values) == 1 and re.fullmatch(pattern, values[0]), (key, values)
+                  print("QUPRS_WHEEL_TOOLCHAIN", key, values[0])
           print("QUPRS_SINGLE_ABI3_WHEEL_PASS", wheels[0].name)
           PY
 

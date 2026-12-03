@@ -31,15 +31,18 @@ PROCESS_SCENARIOS = [
     for failure in FAILURE_CASES
 ] + [("rust", "ganak", "missing")]
 # Only the observed intermittent nonzero case gets the second diagnostic budget.
-BUDGET_SCENARIOS = [(backend, solver, failure, 4) for backend, solver, failure in PROCESS_SCENARIOS]
-BUDGET_SCENARIOS.append(("rust", "gpmc", "nonzero", 30))
+BUDGET_SCENARIOS = [
+    pytest.param(backend, solver, failure, 4, id=f"{backend}-{solver}-{failure}")
+    for backend, solver, failure in PROCESS_SCENARIOS
+]
+BUDGET_SCENARIOS.append(pytest.param("rust", "gpmc", "nonzero", 30, id="rust-gpmc-nonzero-30s"))
 
 
 @pytest.mark.skipif(os.name != "posix", reason="Controlled POSIX solver executable")
 @pytest.mark.parametrize("backend,solver,failure,timeout", BUDGET_SCENARIOS)
 @pytest.mark.parametrize("distance_tolerance", [None, 2e-4])
 def test_public_wmc_solver_failure_is_never_inequivalence(
-    tmp_path, monkeypatch, record_property, backend, solver, failure, timeout, distance_tolerance
+    tmp_path, monkeypatch, request, backend, solver, failure, timeout, distance_tolerance
 ):
     """Exercise the public API, actual subprocess policy and Rust FFI path."""
     executable = tmp_path / ("controlled-" + solver)
@@ -135,7 +138,7 @@ def test_public_wmc_solver_failure_is_never_inequivalence(
                       f"elapsed={time.monotonic()-started:.6f}s; "
                       f"witness={witness.read_text() if witness.exists() else 'absent'!r}; "
                       f"outcome={observed}")
-            record_property("rust_gpmc_nonzero", detail)
+            request.getfixturevalue("record_property")("rust_gpmc_nonzero", detail)
             print(detail)
         return
     with pytest.raises(expected_error) as error:

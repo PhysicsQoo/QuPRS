@@ -26,8 +26,13 @@ class PrereleasePolicyTests(unittest.TestCase):
 
     def test_github_prerelease_is_not_latest(self):
         source = PUBLISH.read_text()
-        self.assertIn("prerelease: ${{ contains(github.ref_name, '-') }}", source)
-        self.assertIn("make_latest: ${{ contains(github.ref_name, '-') && 'false' || 'true' }}", source)
+        # The normal signed-tag lane accepts stable tags only. Historical
+        # recovery still classifies prereleases and never promotes them.
+        self.assertIn("scripts/prepare_admitted_release.py --publish-github-release", source)
+        self.assertIn("prerelease: ${{ contains(inputs.recover_tag, '-') }}", source)
+        self.assertIn("make_latest: ${{ contains(inputs.recover_tag, '-') && 'false' || 'true' }}", source)
+        admission = (ROOT / "scripts" / "prepare_admitted_release.py").read_text()
+        self.assertIn('re.fullmatch(r"v\\d+\\.\\d+\\.\\d+",tag)', admission)
         self.assertIn("needs: [verify_release_ref, rust_preflight, publish, publish_crates_io]", source)
 
     def test_docker_installs_exact_locally_built_wheel(self):

@@ -34,7 +34,8 @@ async function simulate(scenario) {
   const failures = [], infos = [];
   const items = scenario.jobs || matrix();
   const context = {
-    eventName: "pull_request", repo: {owner:"PhysicsQoo", repo:"QuPRS"}, runId:123,
+    eventName: scenario.eventName || "pull_request", ref: scenario.ref || "refs/tags/v0.18.3",
+    repo: {owner:"PhysicsQoo", repo:"QuPRS"}, runId:123,
     payload: {pull_request: {
       base: {ref:scenario.target||"main"},
       head: {ref:scenario.source||"dev",
@@ -47,6 +48,7 @@ async function simulate(scenario) {
     SOURCE_RESULT:scenario.sourceResult||"success",
     SOURCE_REUSED_RUN:scenario.reused||"",
     ARTIFACT_RESULT:scenario.artifactResult||"success",
+    TAG_REBUILD:scenario.tagRebuild ? "true" : "false",
   }};
   await evaluate(github,context,core,processMock);
   return failures;
@@ -56,7 +58,16 @@ async function main() {
   const reusedJobs = base.filter(j=>!j.name.startsWith("Source correctness / build ("));
   const skippedParent = {...job("Source correctness / build"), conclusion:"skipped"};
   const skippedMatrix = base.map(j=>j.name.startsWith("Source correctness / build (")?{...j,conclusion:"skipped"}:j);
+  const rebuildJobs = base.map(j=>({...j,name:"Rebuild missing release candidate / "+j.name}));
+  const rebuild = {eventName:"push",tagRebuild:true,jobs:rebuildJobs};
   const cases = [
+    ["valid signed-Tag rebuild gate",rebuild,false],
+    ["reject rebuild from branch",{...rebuild,ref:"refs/heads/main"},true],
+    ["reject rebuild from PR",{...rebuild,eventName:"pull_request"},true],
+    ["reject rebuild with unprefixed borrowed jobs",{...rebuild,jobs:base},true],
+    ["reject rebuild missing wheel smoke",{...rebuild,jobs:rebuildJobs.filter(j=>!j.name.endsWith("Wheel smoke (macos-15, py3.14)"))},true],
+    ["reject rebuild with failed source gate",{...rebuild,sourceResult:"failure"},true],
+    ["reject rebuild claiming PR source reuse",{...rebuild,reused:"42"},true],
     ["valid dev-to-main promotion",{},false],
     ["valid feature-to-dev integration",{target:"dev",source:"feat/feature"},false],
     ["reject feature-to-main",{source:"feat/unreviewed"},true],
@@ -247,7 +258,17 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     };
     for (const block of [preflight, python, rust, release]) tagOnly(block);
 
-    assert.match(preflight, /needs: verify_release_ref/);
+    assert.match(preflight, /needs: \[verify_release_ref, rebuild_candidate\]/);
+    assert.match(preflight, /needs\.verify_release_ref\.result == 'success'/);
+    assert.match(preflight, /needs\.verify_release_ref\.outputs\.rebuild == 'false' && needs\.rebuild_candidate\.result == 'skipped'/);
+    assert.match(preflight, /needs\.verify_release_ref\.outputs\.rebuild == 'true' && needs\.rebuild_candidate\.result == 'success'/);
+    assert.match(preflight, /QUPRS_REBUILT_CANDIDATE: \$\{\{ needs\.verify_release_ref\.outputs\.rebuild \}\}/);
+    const rebuild = getJob(yaml, "rebuild_candidate");
+    assert.match(rebuild, /needs: verify_release_ref/);
+    assert.match(rebuild, /if: needs\.verify_release_ref\.outputs\.rebuild == 'true'/);
+    assert.match(rebuild, /uses: \.\/\.github\/workflows\/release-ready-main\.yml/);
+    assert.match(rebuild, /tag_rebuild: true/);
+    assert.doesNotMatch(rebuild, /contents: write|id-token: write/);
     assert.match(preflight, /environment: crates-io/);
     assert.doesNotMatch(preflight, /id-token: write/, "Preflight must not request publishing credentials");
     assert.match(preflight, /CRATES_IO_PUBLISH_ENABLED: \$\{\{ vars\.QUPRS_CRATES_IO_PUBLISH_ENABLED \}\}/);
@@ -269,6 +290,7 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.match(tagVerify, /git\/tags\/\$tag_obj/);
     assert.match(tagVerify, /\.object\.sha == \$head and \.verification\.verified == true/);
     assert.doesNotMatch(tagVerify, /cargo package/);
+    assert.match(tagVerify, /scripts\/prepare_admitted_release\.py --plan-tag-rebuild/);
     assert.match(preflight, /actions\/upload-artifact@v4/);
     const uploads = preflight.split(/(?=^      - uses: actions\/upload-artifact@v4$)/m)
       .filter(block => block.startsWith("      - uses: actions/upload-artifact@v4"));
@@ -360,7 +382,8 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.match(release, /rust-dist\/stable-request\.json/);
     assert.match(release, /needs: \[verify_release_ref, rust_preflight, publish, publish_crates_io\]/,
       "GitHub Release must wait for successful publication to both registries");
-    assert.match(release, /softprops\/action-gh-release@v2/);
+    assert.match(release, /scripts\/prepare_admitted_release\.py --publish-github-release/);
+    assert.doesNotMatch(release, /softprops\/action-gh-release|--clobber/);
     assert.match(release, /pattern: pypi-release-\*/);
     assert.match(release, /release-native-/);
     assert.match(release, /sha256sum -c SHA256SUMS/,
@@ -369,7 +392,7 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.doesNotMatch(release, /static\.crates\.io/,
       "GitHub release must not depend on a second registry CDN request");
     assert.match(release, /SHA256SUMS.txt/);
-    assert.match(release, /release-assets\/\*/);
+    assert.match(release, /--publish-github-release "\$RUNNER_TEMP\/release-assets"/);
     assert.match(release, /https:\/\/pypi\.org\/project\/QuPRS\//);
     assert.match(release, /https:\/\/crates\.io\/crates\/quprs\//);
   }
@@ -389,7 +412,11 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     ["shorten admitted source retention", x => x.replace(
       /(name: release-source-admitted[\s\S]*?retention-days: )90/, (_match, prefix) => prefix + "7")],
     ["preflight skips exact artifact admission", x => x.replace(
-      "scripts/prepare_admitted_release.py", "scripts/unchecked.py")],
+      "scripts/prepare_admitted_release.py --publish-source", "scripts/unchecked.py --publish-source")],
+    ["rebuild always allocates runners", x => x.replace(
+      "if: needs.verify_release_ref.outputs.rebuild == 'true'", "if: true")],
+    ["failed rebuild authorizes publishing", x => x.replace(
+      "needs.rebuild_candidate.result == 'success'", "needs.rebuild_candidate.result == 'failure'")],
     ["preflight permits Tag wheel build", x => x.replace(
       "github.event_name == 'workflow_dispatch' && !inputs.recover_tag", "true")],
     ["Rust publish recompiles admitted crate", x => x.replace(
@@ -725,6 +752,9 @@ require("node:child_process").execFileSync("python3", ["scripts/test_release_rel
   assert.match(release,/needs: \[release-ready, browser-fallback\]/);
   assert.match(release,/needs\.release-ready\.outputs\.delivery == 'true'/);
   assert.match(release,/needs\.release-ready\.outputs\.browser_run == ''/);
+  assert.match(release,/workflow_call:\n    inputs:\n      tag_rebuild:/);
+  assert.match(release,/tag_rebuild: \$\{\{ inputs\.tag_rebuild \|\| false \}\}/);
+  assert.match(release,/allow_dev_reuse: \$\{\{ !inputs\.tag_rebuild \}\}/);
   assert.match(release,/prepare_release_candidate\.py stage/);
   assert.match(release,/prepare_release_candidate\.py finalize/);
   assert.doesNotMatch(release,/contents: write|id-token: write|cargo publish|twine upload/);

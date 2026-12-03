@@ -44,6 +44,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
+    outputs:
+      rebuild: ${{ steps.candidate.outputs.rebuild }}
     steps:
       - name: Check out source for verification
         uses: actions/checkout@v4
@@ -140,6 +143,25 @@ jobs:
           python scripts/verify_macos_wheel_support.py
           python -m unittest discover -s test -p 'test_macos_wheel_support.py'
 
+      - name: Select reuse or missing candidate rebuild
+        id: candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/prepare_admitted_release.py --plan-tag-rebuild
+
+  # Only a verified owner Tag with genuinely unavailable compatible bytes may
+  # call the existing release gate. No new build matrix or publication identity.
+  rebuild_candidate:
+    name: Rebuild missing release candidate
+    needs: verify_release_ref
+    if: needs.verify_release_ref.outputs.rebuild == 'true'
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/release-ready-main.yml
+    with:
+      tag_rebuild: true
+
   # Explicit manual dry-run only; PRs use the same read-only workflow directly.
   candidate_artifacts:
     name: Candidate artifacts
@@ -152,12 +174,16 @@ jobs:
   # The native preflight validates the locked crate and records its exact bytes.
   # Both registries publish independently only after all artifact smoke gates pass.
   rust_preflight:
-    name: Admit exact pre-Tag distributions (no compilation)
-    needs: verify_release_ref
+    name: Admit exact validated distributions (no compilation)
+    needs: [verify_release_ref, rebuild_candidate]
     if: >-
-      ${{ github.event_name == 'push' &&
+      ${{ always() && !cancelled() &&
+          github.event_name == 'push' &&
           github.ref_type == 'tag' &&
-          startsWith(github.ref, 'refs/tags/v') }}
+          startsWith(github.ref, 'refs/tags/v') &&
+          needs.verify_release_ref.result == 'success' &&
+          ((needs.verify_release_ref.outputs.rebuild == 'false' && needs.rebuild_candidate.result == 'skipped') ||
+           (needs.verify_release_ref.outputs.rebuild == 'true' && needs.rebuild_candidate.result == 'success')) }}
     runs-on: ubuntu-24.04
     environment: crates-io
     permissions:
@@ -177,6 +203,7 @@ jobs:
       - name: Download and admit exact reviewed artifact bytes
         env:
           GH_TOKEN: ${{ github.token }}
+          QUPRS_REBUILT_CANDIDATE: ${{ needs.verify_release_ref.outputs.rebuild }}
         run: python3 scripts/prepare_admitted_release.py --publish-source "$RUNNER_TEMP/admitted"
       - uses: actions/upload-artifact@v4
         with:
@@ -399,6 +426,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Download verified Python release distributions
         uses: actions/download-artifact@v4
         with:
@@ -441,25 +471,26 @@ jobs:
           compgen -G "$RUNNER_TEMP/release-assets/*.tar.gz" >/dev/null
           (cd "$RUNNER_TEMP/release-assets" && sha256sum -- *.whl *.tar.gz *.crate *.zip release-request.json final-delivery-candidate.json source-delivery-url.txt source-guide-url.txt stable-request.json > SHA256SUMS.txt)
 
-      - name: Create GitHub Release with Python and Rust artifacts
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ github.ref_name }}
-          name: Release ${{ github.ref_name }}
-          prerelease: ${{ contains(github.ref_name, '-') }}
-          make_latest: ${{ contains(github.ref_name, '-') && 'false' || 'true' }}
-          body: |
-            ## QuPRS ${{ github.ref_name }}
+      - name: Reconcile and publish only missing GitHub Release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PYTHON_VERSION: ${{ steps.prepare.outputs.python_version }}
+          CARGO_VERSION: ${{ steps.prepare.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/release-notes.md" <<EOF
+          ## QuPRS $GITHUB_REF_NAME
 
-            Python: [QuPRS on PyPI](https://pypi.org/project/QuPRS/${{ steps.prepare.outputs.python_version }}/) — install with `pip install QuPRS==${{ steps.prepare.outputs.python_version }}`.
+          Python: [QuPRS on PyPI](https://pypi.org/project/QuPRS/$PYTHON_VERSION/) — install with pip install QuPRS==$PYTHON_VERSION.
 
-            Rust: [quprs on crates.io](https://crates.io/crates/quprs/${{ steps.prepare.outputs.version }}) — install with `cargo add quprs@${{ steps.prepare.outputs.version }}`. Native Hybrid/WMC execution requires an external GPMC or Ganak solver.
+          Rust: [quprs on crates.io](https://crates.io/crates/quprs/$CARGO_VERSION) — install with cargo add quprs@$CARGO_VERSION. Native Hybrid/WMC execution requires an external GPMC or Ganak solver.
 
-            [Changelog](https://github.com/PhysicsQoo/QuPRS/blob/${{ github.ref_name }}/CHANGELOG.md).
+          [Changelog](https://github.com/PhysicsQoo/QuPRS/blob/$GITHUB_REF_NAME/CHANGELOG.md).
 
-            This release includes the exact reviewed Python wheels, Python source distribution, corresponding-source archive, matching Rust .crate and SHA-256 checksums.
-          files: ${{ runner.temp }}/release-assets/*
-          fail_on_unmatched_files: true
+          This release includes the exact reviewed Python wheels, Python source distribution, corresponding-source archive, matching Rust .crate and SHA-256 checksums.
+          EOF
+          python3 scripts/prepare_admitted_release.py --publish-github-release "$RUNNER_TEMP/release-assets" "$RUNNER_TEMP/release-notes.md"
 
 
   # Exceptional recovery uses the same crates.io Trusted Publishing identity.

@@ -11,7 +11,7 @@ import time
 import zipfile
 
 from prepare_admitted_release import (REPO, REQUEST_PATH, api, approval, archive,
-    resolve_artifact_pin, require, sha)
+    resolve_artifact_pin, require, sha, current_rebuild_run, REBUILD_PREFIX)
 from release_delivery import entries, check_site, prepare_browser_recipient, assemble_delivery, safe
 from release_relink_delta import (PROOF, PLATFORMS, encode, file_sha, version_key,
     load_history, check_delta_pin, public_asset, bind_external_wheels, assemble_source_candidate)
@@ -36,10 +36,14 @@ def browser_pins(run, revision, *, fallback=False):
             and run["head_sha"]==revision,"Browser producer source")
     run_id=run["id"]
     if fallback:
-        require(run_id==int(os.environ["GITHUB_RUN_ID"]) and
-                run["path"]==".github/workflows/release-ready-main.yml" and
-                run["event"]=="pull_request" and run["head_branch"]=="dev","fallback producer")
-        prefix="Release Browser / "
+        if os.environ.get("QUPRS_TAG_REBUILD")=="true":
+            current_rebuild_run(run,revision)
+            prefix=REBUILD_PREFIX+"Release Browser / "
+        else:
+            require(run_id==int(os.environ["GITHUB_RUN_ID"]) and
+                    run["path"]==".github/workflows/release-ready-main.yml" and
+                    run["event"]=="pull_request" and run["head_branch"]=="dev","fallback producer")
+            prefix="Release Browser / "
     else:
         require(run["path"]==".github/workflows/website-deploy.yml" and
                 run["event"]=="push" and run["head_branch"]=="dev","Browser producer workflow")
@@ -80,6 +84,13 @@ def plan():
     version,revision,tree=identity()
     previous=approval(REQUEST_PATH)
     require(version_key(version)>=version_key(previous["version"]),"release version went backwards")
+    if os.environ.get("QUPRS_TAG_REBUILD")=="true":
+        from prepare_admitted_release import signed_review_scope
+        signed_review_scope(previous,version,revision)
+        with Path(os.environ["GITHUB_OUTPUT"]).open("a") as f:
+            f.write("delivery=true\nbrowser_run=\n")
+        print("RELEASE_DELIVERY_PLAN",version,revision,tree,"Tag rebuild",flush=True)
+        return
     # The committed request remains a historical review anchor. A normal
     # dev-to-main PR at the already published version must not rebuild delivery.
     import tomllib

@@ -815,13 +815,14 @@ mod count_parser_tests {
     fn nonzero_solver_exit_cannot_become_a_weighted_count() {
         use crate::solver_result::{SolverFailure, SolverFailureKind};
         use SolverFailureKind::{NonzeroExit, MissingCount, MalformedCount};
-        for (args, kind, message) in [
-            (&["-c", "echo 'c s exact quadruple float 999'; exit 7"][..], NonzeroExit, "status="),
-            (&["-c", "echo 'c s exact quadruple float 999'; kill -TERM $$"][..], NonzeroExit, "status="),
-            (&["-c", "echo 'no count'"][..], MissingCount, "Error!"),
-            (&["-c", "echo 'c s exact quadruple float nan'"][..], MalformedCount, "Non-finite"),
-            (&["-c", "echo 'c s exact quadruple float malformed'"][..], MalformedCount, "Invalid decimal"),
-        ] {
+        let scenarios: [(&'static [&'static str], SolverFailureKind, &str); 5] = [
+            (&["-c", "echo 'c s exact quadruple float 999'; exit 7"], NonzeroExit, "status="),
+            (&["-c", "echo 'c s exact quadruple float 999'; kill -TERM $$"], NonzeroExit, "status="),
+            (&["-c", "echo 'no count'"], MissingCount, "Error!"),
+            (&["-c", "echo 'c s exact quadruple float nan'"], MalformedCount, "Non-finite"),
+            (&["-c", "echo 'c s exact quadruple float malformed'"], MalformedCount, "Invalid decimal"),
+        ];
+        for (args, kind, message) in scenarios {
             let result = WmcManager::new(&PathSum::new(0)).solve_with_adapter(
                 &FaultGpmc(args), None,
             );

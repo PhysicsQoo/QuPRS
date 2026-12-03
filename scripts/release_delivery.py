@@ -135,6 +135,128 @@ def check_site(data,d):
     require(d["delivery"]["guide_url"].encode() in e[prefix+"NOTICE.md"],"Browser guide pointer")
     return {n.removeprefix(prefix):v for n,v in e.items()}
 
+def assemble_delivery(history, request_raw, dist, source, relink, offline, tested_site, prepared_site, out):
+    """Package a review-only delivery from staged, verified engineering inputs.
+
+    Browser recipient preparation and offline replay must have already run.
+    Do not infer their success, or grant publication authority, here.
+    """
+    import tempfile
+    from release_relink_delta import (PROOF, RECIPE, ROUTE_FILES, WITNESS, PLATFORMS,
+                                      derive_delta, encode, file_sha, source_inventory)
+    from seal_native_wheel_notices import write_member
+    r=json.loads(request_raw)
+    version=r["version"];tree=r["engineering_tree"];dev=r["dev_revision"]
+    require(re.fullmatch(r"\d+\.\d+\.\d+",version) and r["status"]=="RELEASE_REQUEST_CANDIDATE_ONLY"
+            and r["distribution_authorized"] is False and r["publication_authorized"] is False,
+            "review-only release request")
+    require(len(r["wheels"])==4 and {v["platform"] for v in r["wheels"].values()}==PLATFORMS,
+            "four-platform wheel inventory")
+    source_name="quprs-v"+version+"-source-only-candidate.tar.gz"
+    require(source.name==source_name==r["source_archive"]["name"],"source archive name")
+    srcsha=file_sha(source)
+    require(srcsha==r["source_archive"]["sha256"],"source archive digest")
+    manifest,_=source_inventory(source,srcsha,tree)
+    require(manifest["revision"]==r["revision"],"current source revision")
+    guide_name="quprs-v"+version+"-source-delivery.zip"
+    site_name="quprs-v"+version+"-browser-delivery-candidate.zip"
+    url="https://github.com/PhysicsQoo/QuPRS/releases/download/source-v"+version+"/"
+    delivery={"source_url":url+source_name,"source_sha256":srcsha,"guide_url":url+guide_name,
+              "public_source_verified":False}
+    offraw=(offline/"offline-source-browser-replay.json").read_bytes()
+    off=json.loads(offraw)
+    require(sha(offraw)==r["offline_source_browser_receipt_sha256"]
+            and off["status"]=="V"+version.replace(".","")+"_OFFLINE_SOURCE_AND_BROWSER_TARGET_PASS"
+            and off["engineering_tree"]==tree and off["source_revision"]==dev
+            and off["source_archive_sha256"]==srcsha and off["native_source_sha256"]==manifest["rust_source_sha256"]
+            and off["distribution_authorized"] is False and off["publication_authorized"] is False,
+            "current offline source and Browser replay")
+    rr=relink.read_bytes();w=json.loads(rr)
+    require(w["status"]=="QUPRS_MODIFIED_MPFR_RELINK_WITNESS_PASS" and w["tree"]==tree
+            and w["source_sha256"]==manifest["rust_source_sha256"]
+            and w["distribution_authorized"] is False and w["modified_wheel_distributed"] is False,
+            "current native relink receipt")
+    require(manifest["sources"]["provenance/v"+version.replace(".","")+"-relink-witness.json"]==sha(rr),
+            "source-bound relink receipt")
+    with zipfile.ZipFile(io.BytesIO(history["guide"])) as z:
+        previous=entries(z)
+    require(PROOF not in previous,"use original witness anchor")
+    guide={n:previous[n] for n in ROUTE_FILES}
+    guide[RECIPE]=(offline/RECIPE).read_bytes()
+    proof=derive_delta(history,r,guide,source,dist)
+    rawproof=encode(proof)
+    guide[PROOF]=rawproof
+    guide["relink-witness.json"]=rr
+    guide["offline-source-browser-replay.json"]=offraw
+    delivery["external_relink_witness_sha256"]=proof["historical_witness_sha256"]
+    delivery["external_relink_delta_sha256"]=sha(rawproof)
+    notice=("\n\n## Corresponding source and relinking\n\n"
+            "Corresponding source: "+delivery["source_url"]+"\n\nSHA256: "+srcsha+
+            "\n\nRebuild and relink guide: "+delivery["guide_url"]+
+            "\n\nThe original external modified-library witness belongs to "+history["tag"]+
+            ". The current delta checks unchanged external binary and source identities; "
+            "it is not a new external runtime relink test. Current representative native relink "
+            "and offline source reconstruction evidence are recorded separately in the guide.\n").encode()
+    guide["RELINK.md"]=b"# QuPRS source delivery and relinking\n"+notice
+    guide["SOURCE_DELIVERY.md"]=guide["RELINK.md"]
+
+    # Preserve all tested runtime bytes. Supplemental recipient material is
+    # supplied by the offline Browser preparation, not invented by packaging.
+    with zipfile.ZipFile(tested_site) as z:original=entries(z)
+    with zipfile.ZipFile(prepared_site) as z:site=entries(z)
+    require(set(original)<=set(site),"tested Browser files missing")
+    changed={n for n,b in original.items() if site[n]!=b}
+    require(changed=={"NOTICE.md"} and site["NOTICE.md"].startswith(original["NOTICE.md"]),
+            "tested Browser payload changed")
+    wasm={n:sha(b) for n,b in original.items() if n.endswith(".wasm")}
+    require(len(wasm)==4 and {n:sha(b) for n,b in site.items() if n.endswith(".wasm")}==wasm
+            and wasm["pkg/quprs_web_bg.wasm"]==off["core_wasm_sha256"],"tested WASM identity")
+    require(off["notice_payload"] and all(sha(site[n])==h for n,h in off["notice_payload"].items()),
+            "Browser recipient notice payload")
+    require(site["core-target-notice-review.json"]==offraw
+            and sha(site["engines/sources/quprs-core/quprs-core-workspace.tar.gz"])==off["workspace_sha256"]
+            and site["engines/sources/quprs-core/prepare_browser_core_vendor.py"]==(offline/"prepare_browser_core_vendor.py").read_bytes(),
+            "Browser recipient source preparation")
+    require(site[PROOF]==rawproof,"Browser external relink proof")
+    # Both Browser and wheel point to the same source and guide.
+    site_bytes=prepared_site.read_bytes()
+    browser={"name":site_name,"sha256":sha(site_bytes),"source_revision":dev,
+             "file_count":len(site),"changed_files":sorted(changed),"added_files":sorted(set(site)-set(original)),
+             "unchanged_files":len(original)-len(changed),"file_hashes":{n:sha(b) for n,b in site.items()},"wasm":wasm}
+    check_site(site_bytes,{"browser":browser,"delivery":delivery})
+    require(not out.exists(),"delivery candidate output already exists")
+    out.parent.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".final-delivery-",dir=out.parent) as tmp:
+        stage=Path(tmp)/"delivery";stage.mkdir()
+        with zipfile.ZipFile(stage/guide_name,"w") as z:
+            for n,b in sorted(guide.items()):write_member(z,n,b)
+        delivery["guide_sha256"]=file_sha(stage/guide_name)
+        rows={}
+        for name,row in sorted(r["wheels"].items()):
+            require(Path(name).name==name and name.endswith(".whl"),"wheel filename")
+            modified,result=seal_delivery_wheel((dist/name).read_bytes(),name,row,delivery,notice)
+            dest=stage/"wheels"/row["platform"]/name
+            dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes(modified)
+            rows[name]=result
+        (stage/site_name).write_bytes(site_bytes)
+        d={"schema":1,"status":"FINAL_DELIVERY_CANDIDATE_ONLY","version":version,"engineering_tree":tree,
+           "request_sha256":sha(request_raw),"delivery":delivery,"wheels":rows,"sdist":r["sdist"],"browser":browser,
+           "scope":"metadata-only delivery; current recipient evidence and historical external relink delta",
+           "third_party_rebuilds":0,"distribution_authorized":False,"publication_authorized":False}
+        raw=encode(d)
+        pins={"version":version,"request":{"sha256":sha(request_raw)},"source_delivery_url":delivery["source_url"],
+              "source_guide_url":delivery["guide_url"],"delivery":{"sha256":sha(raw),
+              "guide_sha256":delivery["guide_sha256"],"browser_sha256":browser["sha256"],"browser_source_revision":dev}}
+        require(check_receipt(pins,r,raw)==d,"delivery receipt replay")
+        (stage/"final-delivery-candidate.json").write_bytes(raw)
+        (stage/PROOF).write_bytes(rawproof)
+        (stage/"SHA256SUMS").write_text("".join(file_sha(p)+"  "+p.relative_to(stage).as_posix()+"\n"
+            for p in sorted(stage.rglob("*")) if p.is_file()))
+        stage.rename(out)
+    print("FINAL_DELIVERY_CANDIDATE_ONLY",sha(raw),"wheels",len(rows),flush=True)
+    return d
+
+
 def stage_delivery(a,r,z,out):
     raw=read(z,"final-delivery-candidate.json");d=check_receipt(a,r,raw)
     source=out/"source";dist=out/"python"

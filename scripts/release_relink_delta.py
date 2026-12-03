@@ -185,7 +185,7 @@ def public_asset(release, tag, name, expected, root):
     return path
 
 
-def load_history(tag, commit, tag_object, root, *, publishing=False):
+def load_history(tag, commit, tag_object, root, *, publishing=False, include_source=True):
     """Use trusted GitHub API and commit-addressed approval, then public assets.
     The explicit historical identity must be pinned in the current review proof.
     """
@@ -227,7 +227,7 @@ def load_history(tag, commit, tag_object, root, *, publishing=False):
                 "historical released wheel binding")
     guide = public_asset(release, tag, "quprs-" + tag + "-source-delivery.zip",
                          a["delivery"]["guide_sha256"], root).read_bytes()
-    source = public_asset(release, tag, r["source_archive"]["name"], r["source_archive"]["sha256"], root)
+    source = public_asset(release, tag, r["source_archive"]["name"], r["source_archive"]["sha256"], root) if include_source else None
     return {"tag": tag, "commit": commit, "tag_object": tag_object, "approval_raw": approval_raw,
             "request_raw": request_raw, "delivery_raw": delivery_raw, "guide": guide, "source": source}
 

@@ -639,7 +639,9 @@ class AutoCandidateProducerTests(unittest.TestCase):
                   "head_branch":"dev","head_sha":revision,"repository":{"id":7},
                   "pull_requests":[pr],"run_attempt":2}
         found={"total_count":1,"workflow_runs":[producer]}
-        jobs={"total_count":2,"jobs":[{"name":name,"status":"completed","conclusion":"success","run_id":42}
+        # The latest workflow attempt may reuse an earlier successful delivery.
+        producer["run_attempt"]=3
+        jobs={"total_count":2,"jobs":[{"name":name,"status":"completed","conclusion":"success","run_id":42,"run_attempt":2}
               for name in ("Release-Ready / Required","Release-Ready / Delivery candidate")]}
         expected=["quprs-release-"+name+"-2" for name in ("request","delivery","binding","source","relink")]
         expected+=["quprs-native-crate-candidate","all-builds-dist-sdist"]
@@ -654,7 +656,7 @@ class AutoCandidateProducerTests(unittest.TestCase):
             self.assertEqual([c.args[1] for c in pin.call_args_list],expected)
         for prs,trees,exception in (([],[tree,tree],FileNotFoundError),
                                      ([pr,pr],[tree,tree],ValueError),
-                                     ([pr],[tree,"d"*40],ValueError)):
+                                     ([pr],[tree,"d"*40],FileNotFoundError)):
             with patch("prepare_admitted_release.api",return_value=prs), \
                  patch("prepare_admitted_release.run",side_effect=[x.encode() for x in trees]), \
                  self.assertRaises(exception):
@@ -669,6 +671,80 @@ class AutoCandidateProducerTests(unittest.TestCase):
                 discover_candidate("0.18.3",head)
 
 
+
+    def test_tag_is_authority_not_historical_artifact_availability(self):
+        from prepare_admitted_release import plan_tag_rebuild, CandidateUnavailable
+        previous={"version":"0.18.2"}; version="0.18.3"; head="a"*40
+        with patch("prepare_admitted_release.signed_review_scope") as signed, \
+             patch("prepare_admitted_release.discover_candidate",return_value={"version":version}), \
+             patch("prepare_admitted_release.optional_api") as public:
+            self.assertFalse(plan_tag_rebuild(previous,version,head))
+            signed.assert_called_once_with(previous,version,head)
+            public.assert_not_called()
+        for reason in ("no promotion","different tree","missing","expired"):
+            with self.subTest(reason=reason), \
+                 patch("prepare_admitted_release.signed_review_scope"), \
+                 patch("prepare_admitted_release.discover_candidate",side_effect=CandidateUnavailable(reason)), \
+                 patch("prepare_admitted_release.optional_api",return_value={"tag_name":"source-v0.18.3"}) as public:
+                self.assertTrue(plan_tag_rebuild(previous,version,head))
+                public.assert_not_called()
+        # API errors and ambiguous/invalid metadata are not proof of absence.
+        for error in (ValueError("contradictory metadata"),OSError("network"),FileNotFoundError("gh executable")):
+            with patch("prepare_admitted_release.signed_review_scope"), \
+                 patch("prepare_admitted_release.discover_candidate",side_effect=error), \
+                 self.assertRaises(type(error)):
+                plan_tag_rebuild(previous,version,head)
+        with patch("prepare_admitted_release.signed_review_scope",side_effect=ValueError("invalid signed Tag")), \
+             patch("prepare_admitted_release.discover_candidate") as discover, self.assertRaises(ValueError):
+            plan_tag_rebuild(previous,version,head)
+        discover.assert_not_called()
+
+
+    def test_current_tag_rebuild_requires_exact_run_and_both_successful_gates(self):
+        import os
+        from prepare_admitted_release import current_rebuild_run, require_release_ready, REBUILD_PREFIX
+        head="a"*40
+        repo={"full_name":"PhysicsQoo/QuPRS"}
+        producer={"id":42,"path":".github/workflows/python-publish.yml","event":"push",
+                  "status":"in_progress","head_sha":head,"head_branch":"v0.18.3",
+                  "repository":repo,"head_repository":repo}
+        request={"producer_run":42,"revision":head,"browser_producer_run":42,
+                 "source_relink_run":42,"final_smoke_run":42}
+        jobs=[{"name":REBUILD_PREFIX+name,"status":"completed","conclusion":"success","run_id":42}
+              for name in ("Release-Ready / Required","Release-Ready / Delivery candidate")]
+        inventory={"total_count":2,"jobs":jobs}
+        with patch.dict(os.environ,{"GITHUB_RUN_ID":"42","GITHUB_SHA":head,
+                       "GITHUB_EVENT_NAME":"push","GITHUB_REF":"refs/tags/v0.18.3"}):
+            self.assertEqual(current_rebuild_run(producer,head),42)
+            self.assertEqual(require_release_ready(request,producer,rebuilt=True,jobs=inventory),42)
+            for bad in ({**producer,"id":41},{**producer,"head_sha":"b"*40},
+                        {**producer,"event":"workflow_dispatch"},{**producer,"head_branch":"dev"},
+                        {**producer,"path":".github/workflows/release-ready-main.yml"}):
+                with self.assertRaises(ValueError):
+                    current_rebuild_run(bad,head)
+            for bad in ({"total_count":1,"jobs":jobs[:1]},
+                        {"total_count":2,"jobs":[jobs[0],{**jobs[1],"conclusion":"failure"}]},
+                        {"total_count":2,"jobs":[jobs[0],{**jobs[1],"run_id":41}]}):
+                with self.assertRaises(ValueError):
+                    require_release_ready(request,producer,rebuilt=True,jobs=bad)
+
+    def test_github_release_only_missing_assets_and_rejects_conflicts(self):
+        from prepare_admitted_release import reconcile_github_release_assets
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            (root/"one.whl").write_bytes(b"one")
+            (root/"two.crate").write_bytes(b"two")
+            row={"name":"one.whl","digest":"sha256:"+sha(b"one")}
+            release={"tag_name":"v0.18.3","assets":[row]}
+            self.assertEqual(reconcile_github_release_assets(release,"v0.18.3",root),["two.crate"])
+            complete={**release,"assets":[row,{"name":"two.crate","digest":"sha256:"+sha(b"two")}]}
+            self.assertEqual(reconcile_github_release_assets(complete,"v0.18.3",root),[])
+            for bad in ({**release,"tag_name":"v0.18.2"},
+                        {**release,"assets":[{**row,"digest":"sha256:"+sha(b"wrong")}]},
+                        {**release,"assets":[row,row]},
+                        {**release,"assets":[{**row,"name":"unknown"}]}):
+                with self.assertRaises(ValueError):
+                    reconcile_github_release_assets(bad,"v0.18.3",root)
 
     def test_candidate_replay_uses_exact_pins_and_remains_unauthorized(self):
         from prepare_admitted_release import replay_candidate

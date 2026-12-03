@@ -3,6 +3,11 @@
 name: Release-Ready Main
 
 on:
+  workflow_call:
+    inputs:
+      tag_rebuild:
+        type: boolean
+        required: true
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -17,13 +22,15 @@ jobs:
     name: Source correctness
     uses: ./.github/workflows/pytest.yml
     with:
-      allow_dev_reuse: true
+      allow_dev_reuse: ${{ !inputs.tag_rebuild }}
 
   installed-artifacts:
     name: Installed artifacts
     # Independent source and built-artifact suites start together; the final
     # fail-closed aggregator still requires both full matrices to pass.
     uses: ./.github/workflows/release-artifact-ci.yml
+    with:
+      tag_rebuild: ${{ inputs.tag_rebuild || false }}
 
   release-ready:
     name: Release-Ready / Required
@@ -43,6 +50,7 @@ jobs:
           SOURCE_RESULT: ${{ needs.source-correctness.result }}
           SOURCE_REUSED_RUN: ${{ needs.source-correctness.outputs.reused_dev_run }}
           ARTIFACT_RESULT: ${{ needs.installed-artifacts.result }}
+          TAG_REBUILD: ${{ inputs.tag_rebuild }}
         with:
           script: |
             const failures = [];
@@ -68,13 +76,21 @@ jobs:
             // Important: success of a reusable workflow alone does NOT prove its
             // internal jobs ran. In particular, packaging jobs used to be skipped
             // on pull_request, while the reusable workflow still appeared green.
-            const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
+            let jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
               owner: context.repo.owner,
               repo: context.repo.repo,
               run_id: context.runId,
               filter: 'latest',
               per_page: 100
             });
+            if (process.env.TAG_REBUILD === 'true') {
+              if (context.eventName !== 'push' || !/^refs\/tags\/v\d+\.\d+\.\d+$/.test(context.ref)) {
+                failures.push('Rebuild must belong to the signed Tag publisher');
+              }
+              const prefix = 'Rebuild missing release candidate / ';
+              jobs = jobs.filter(j => j.name.startsWith(prefix))
+                .map(j => ({...j, name:j.name.slice(prefix.length)}));
+            }
             const platforms = ['ubuntu-latest', 'ubuntu-24.04-arm', 'macos-15-intel', 'macos-15'];
             const pyVersions = ['3.11', '3.12', '3.13', '3.14'];
             const reused = process.env.SOURCE_REUSED_RUN || '';
@@ -141,16 +157,17 @@ jobs:
 
       # Only versioned dev-to-main release PRs prepare delivery. No daily PR work.
       - uses: actions/checkout@v4
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || inputs.tag_rebuild
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Select exact existing Browser producer for new release
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || inputs.tag_rebuild
         id: delivery-plan
         env:
           GH_TOKEN: ${{ github.token }}
+          QUPRS_TAG_REBUILD: ${{ inputs.tag_rebuild }}
         run: python3 scripts/prepare_release_candidate.py plan
 
   browser-fallback:
@@ -159,7 +176,7 @@ jobs:
     if: needs.release-ready.outputs.delivery == 'true' && needs.release-ready.outputs.browser_run == ''
     uses: ./.github/workflows/browser-workbench.yml
     with:
-      source_sha: ${{ github.event.pull_request.head.sha }}
+      source_sha: ${{ github.event.pull_request.head.sha || github.sha }}
     permissions:
       contents: read
 
@@ -176,10 +193,11 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       BROWSER_RUN: ${{ needs.release-ready.outputs.browser_run }}
       FALLBACK_RESULT: ${{ needs.browser-fallback.result }}
+      QUPRS_TAG_REBUILD: ${{ inputs.tag_rebuild }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@v5

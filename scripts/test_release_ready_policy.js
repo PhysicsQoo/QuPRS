@@ -305,6 +305,7 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.match(rust, /cmp "quprs-\$version\.crate"/);
     assert.match(rust, /static\.crates\.io/);
     assert.match(release, /release-source-admitted/);
+    assert.match(release, /rust-dist\/stable-request\.json/);
     assert.match(release, /needs: \[verify_release_ref, rust_preflight, publish, publish_crates_io\]/,
       "GitHub Release must wait for successful publication to both registries");
     assert.match(release, /softprops\/action-gh-release@v2/);

@@ -797,5 +797,97 @@ class PublicSourceDeliveryTests(unittest.TestCase):
                 ensure_public_source(a,r,root)
             self.assertEqual(run.call_count,1)
 
+
+class SignedScopeAdmissionTests(unittest.TestCase):
+    def test_only_local_version_changes_are_allowed(self):
+        from prepare_admitted_release import require_unchanged_distribution_scope
+        old=b'[[package]]\nname="quprs"\nversion="0.18.2"\n[[package]]\nname="dep"\nversion="1.0.0"\nsource="registry+test"\n'
+        new=old.replace(b"0.18.2",b"0.18.3")
+        changed=b"rust/Cargo.lock\0"
+        with patch("prepare_admitted_release.run",side_effect=[changed,old,new]):
+            require_unchanged_distribution_scope("old","new","0.18.2","0.18.3")
+        with patch("prepare_admitted_release.run",side_effect=[changed,old,new.replace(b"1.0.0",b"2.0.0")]),self.assertRaises(ValueError):
+            require_unchanged_distribution_scope("old","new","0.18.2","0.18.3")
+        for path in (b"NOTICE.md\0",b"rust/web/Cargo.toml\0",b"src/QuPRS/utils/gpmc-release.txt\0",b"scripts/web/rawmocs-release.json\0"):
+            with patch("prepare_admitted_release.run",return_value=path),self.assertRaises(ValueError):
+                require_unchanged_distribution_scope("old","new","0.18.2","0.18.3")
+        with patch("prepare_admitted_release.run",return_value=b"rust/quprs/src/wmc.rs\0"):
+            require_unchanged_distribution_scope("old","new","0.18.2","0.18.3")
+
+    def test_signed_tag_rejects_wrong_source_and_signature(self):
+        import os
+        from prepare_admitted_release import signed_tag
+        head="a"*40;obj="b"*40;tag="v0.18.3"
+        ref={"object":{"type":"tag","sha":obj}}
+        meta={"sha":obj,"tag":tag,"object":{"type":"commit","sha":head},
+              "verification":{"verified":True,"reason":"valid"}}
+        main={"object":{"sha":head}}
+        env={"GITHUB_REPOSITORY":"PhysicsQoo/QuPRS","GITHUB_EVENT_NAME":"push",
+             "GITHUB_REF":"refs/tags/"+tag,"GITHUB_SHA":head}
+        with patch.dict(os.environ,env),patch("prepare_admitted_release.run",return_value=obj.encode()):
+            with patch("prepare_admitted_release.api",side_effect=[ref,meta,main]):
+                self.assertEqual(signed_tag("0.18.3",head),obj)
+            for changed in ({**meta,"verification":{"verified":False,"reason":"invalid"}},
+                            {**meta,"object":{"type":"commit","sha":"c"*40}}):
+                with patch("prepare_admitted_release.api",side_effect=[ref,changed,main]),self.assertRaises(ValueError):
+                    signed_tag("0.18.3",head)
+            with patch.dict(os.environ,{"GITHUB_EVENT_NAME":"workflow_dispatch"}),self.assertRaises(ValueError):
+                signed_tag("0.18.3",head)
+
+
+    def test_automatic_authority_only_after_scope_and_replay(self):
+        from prepare_admitted_release import admit_signed_candidate
+        head="a"*40;anchor="b"*40;obj="c"*40;old_obj="d"*40
+        previous={"version":"0.18.2"}
+        ref={"object":{"type":"tag","sha":old_obj}}
+        old={"sha":old_obj,"tag":"v0.18.2","object":{"type":"commit","sha":anchor},
+             "verification":{"verified":True,"reason":"valid"}}
+        r={"version":"0.18.3"}
+        draft={"version":"0.18.3","request":{"sha256":sha(encode(r))},
+               "crate":{"sha256":"e"*64,"rust_toolchain":"1.100.0"},
+               "delivery":{"sha256":"e"*64,"guide_sha256":"e"*64,"browser_sha256":"e"*64,
+                           "browser_source_revision":anchor,"external_relink_delta_sha256":"e"*64},
+               "input_runs":{"binding":42,"source":42,"relink":42},"publisher_files":{},
+               "source_delivery_url":"https://example.invalid/source","source_guide_url":"https://example.invalid/guide",
+               "license_review":"PENDING","corresponding_source_review":"PENDING","relink_review":"PENDING",
+               "distribution_authorized":False,"publication_authorized":False,"review_reference":""}
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);out=root/"out";(out/"source").mkdir(parents=True)
+            (out/"source"/"release-request.json").write_bytes(encode(r))
+            with patch("prepare_admitted_release.signed_tag",return_value=obj), \
+                 patch("prepare_admitted_release.api",side_effect=[ref,old]), \
+                 patch("prepare_admitted_release.run",return_value=encode(previous)), \
+                 patch("prepare_admitted_release.subprocess.run"), \
+                 patch("prepare_admitted_release.require_unchanged_distribution_scope") as scope, \
+                 patch("prepare_admitted_release.discover_candidate",return_value={"version":"0.18.3"}) as discover, \
+                 patch("prepare_admitted_release.replay_candidate",return_value=dict(draft)) as replay, \
+                 patch("prepare_admitted_release.check_tree") as check:
+                approved,request=admit_signed_candidate(previous,"0.18.3",head,out,root)
+                scope.assert_called_once_with(anchor,head,"0.18.2","0.18.3")
+                discover.assert_called_once_with("0.18.3",head)
+                replay.assert_called_once()
+                check.assert_called_once()
+                self.assertEqual(request,r)
+                self.assertTrue(approved["publication_authorized"])
+                self.assertIn(obj,approved["review_reference"])
+            with patch("prepare_admitted_release.signed_tag",return_value=obj), \
+                 patch("prepare_admitted_release.api",side_effect=[ref,old]), \
+                 patch("prepare_admitted_release.run",return_value=encode(previous)), \
+                 patch("prepare_admitted_release.subprocess.run"), \
+                 patch("prepare_admitted_release.require_unchanged_distribution_scope",side_effect=ValueError("scope changed")), \
+                 patch("prepare_admitted_release.replay_candidate") as replay,self.assertRaisesRegex(ValueError,"scope changed"):
+                admit_signed_candidate(previous,"0.18.3",head,out,root)
+            replay.assert_not_called()
+            with patch("prepare_admitted_release.signed_tag",return_value=obj), \
+                 patch("prepare_admitted_release.api",side_effect=[ref,old]), \
+                 patch("prepare_admitted_release.run",return_value=encode(previous)), \
+                 patch("prepare_admitted_release.subprocess.run"), \
+                 patch("prepare_admitted_release.require_unchanged_distribution_scope"), \
+                 patch("prepare_admitted_release.discover_candidate"), \
+                 patch("prepare_admitted_release.replay_candidate",side_effect=ValueError("replay failed")), \
+                 patch("prepare_admitted_release.validate_approval") as approve,self.assertRaisesRegex(ValueError,"replay failed"):
+                admit_signed_candidate(previous,"0.18.3",head,out,root)
+            approve.assert_not_called()
+
 if __name__ == "__main__":
     unittest.main()

@@ -146,10 +146,10 @@ jobs:
             jq -e --arg tag "$GITHUB_REF_NAME" --arg head "$(git rev-parse HEAD)" \
               '.tag == $tag and .object.type == "commit" and .object.sha == $head and .verification.verified == true' >/dev/null
 
-      - name: Require explicit immutable distribution approval before tag admission
+      - name: Require existing signed distribution review anchor
         if: github.event_name == 'push' && github.ref_type == 'tag'
         run: |
-          test -s releases/stable-request.json || { echo "::error::RAWMOCS_NATIVE_DISTRIBUTION_HOLD: no approved immutable release request"; exit 1; }
+          test -s releases/stable-request.json || { echo "::error::RAWMOCS_NATIVE_DISTRIBUTION_HOLD: no historical approved review anchor"; exit 1; }
 
       - name: Verify release publication safety policy
         run: |
@@ -449,10 +449,11 @@ jobs:
           (cd "$RUNNER_TEMP/rust-dist" && sha256sum -c SHA256SUMS)
           cp "$RUNNER_TEMP/python-dist"/* "$RUNNER_TEMP/release-assets/"
           cp "$RUNNER_TEMP/rust-dist/$crate" "$RUNNER_TEMP/release-assets/$crate"
+          cp "$RUNNER_TEMP/rust-dist/stable-request.json" "$RUNNER_TEMP/release-assets/stable-request.json"
           cp "$RUNNER_TEMP/source-dist/"* "$RUNNER_TEMP/release-assets/"
           compgen -G "$RUNNER_TEMP/release-assets/*.whl" >/dev/null
           compgen -G "$RUNNER_TEMP/release-assets/*.tar.gz" >/dev/null
-          (cd "$RUNNER_TEMP/release-assets" && sha256sum -- *.whl *.tar.gz *.crate *.zip release-request.json final-delivery-candidate.json source-delivery-url.txt source-guide-url.txt > SHA256SUMS.txt)
+          (cd "$RUNNER_TEMP/release-assets" && sha256sum -- *.whl *.tar.gz *.crate *.zip release-request.json final-delivery-candidate.json source-delivery-url.txt source-guide-url.txt stable-request.json > SHA256SUMS.txt)
 
       - name: Create GitHub Release with Python and Rust artifacts
         uses: softprops/action-gh-release@v2

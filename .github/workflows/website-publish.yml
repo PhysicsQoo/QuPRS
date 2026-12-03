@@ -70,21 +70,34 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: read
     env:
       GH_TOKEN: ${{ github.token }}
       RELEASE_TAG: ${{ inputs.release_tag }}
+      AUTO_ADMISSION: ${{ needs.policy.outputs.auto_admission }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.policy.outputs.source_sha }}
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/download-artifact@v4
+        if: needs.policy.outputs.auto_admission == 'true'
+        with:
+          name: release-native-${{ needs.policy.outputs.source_sha }}
+          run-id: ${{ needs.policy.outputs.publisher_run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/release-admission
       - name: Verify and stage exact released Browser artifact (no build)
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/release-delivery"
           gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/release-delivery" --pattern 'release-request.json' --pattern 'final-delivery-candidate.json' --pattern 'quprs-*-browser-delivery-candidate.zip'
-          python3 scripts/release_delivery.py "$RUNNER_TEMP/release-delivery" "$RUNNER_TEMP/browser-site"
+          if [[ "$AUTO_ADMISSION" == true ]]; then
+            python3 scripts/release_delivery.py "$RUNNER_TEMP/release-delivery" "$RUNNER_TEMP/browser-site" "$RUNNER_TEMP/release-admission/stable-request.json"
+          else
+            python3 scripts/release_delivery.py "$RUNNER_TEMP/release-delivery" "$RUNNER_TEMP/browser-site"
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: tested-browser-site
@@ -121,6 +134,8 @@ jobs:
       source_sha: ${{ steps.gate.outputs.source_sha }}
       artifact_mode: ${{ steps.gate.outputs.artifact_mode }}
       browser_source_sha: ${{ steps.gate.outputs.browser_source_sha }}
+      auto_admission: ${{ steps.gate.outputs.auto_admission }}
+      publisher_run: ${{ steps.gate.outputs.publisher_run }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -157,18 +172,33 @@ jobs:
             test "$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_object" --jq .verification.verified)" = true
             release_state="$(gh release view "$RELEASE_TAG" --json isDraft,isPrerelease --jq '[.isDraft,.isPrerelease] | tostring')"
             test "$release_state" = '[false,false]'
-            gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$source_sha&per_page=100" |
-              jq -e --arg tag "$RELEASE_TAG" --arg sha "$source_sha" '
+            publisher_run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$source_sha&per_page=100" |
+              jq -er --arg tag "$RELEASE_TAG" --arg sha "$source_sha" '
                 [.workflow_runs[] | select(
                   .name == "Build and Publish Python Package" and .event == "push"
                   and .path == ".github/workflows/python-publish.yml"
                   and .head_branch == $tag and .head_sha == $sha
-                  and .conclusion == "success"
-                )] | length >= 1
-              ' >/dev/null
+                  and .repository.full_name == env.GITHUB_REPOSITORY
+                  and .head_repository.full_name == env.GITHUB_REPOSITORY
+                  and .status == "completed" and .conclusion == "success"
+                )] | max_by(.id) | .id
+              ')"
+            [[ "$publisher_run" =~ ^[0-9]+$ ]]
+            echo "publisher_run=$publisher_run" >> "$GITHUB_OUTPUT"
             echo "source_sha=$source_sha" >> "$GITHUB_OUTPUT"
             if git cat-file -e "$source_sha:releases/stable-request.json"; then
-              browser_sha="$(git show "$source_sha:releases/stable-request.json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["delivery"]["browser_source_revision"])')"
+              request_version="$(git show "$source_sha:releases/stable-request.json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')"
+              if [[ "v$request_version" == "$RELEASE_TAG" ]]; then
+                browser_sha="$(git show "$source_sha:releases/stable-request.json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["delivery"]["browser_source_revision"])')"
+                echo "auto_admission=false" >> "$GITHUB_OUTPUT"
+              else
+                # The exact successful Tag publisher's admitted request is
+                # consumed by browser-stable-artifact before any Pages write.
+                browser_sha="$(gh release download "$RELEASE_TAG" --pattern 'release-request.json' --output - | python3 -c 'import json,sys; print(json.load(sys.stdin)["dev_revision"])')"
+                [[ "$browser_sha" =~ ^[a-f0-9]{40}$ ]]
+                test "$(git rev-parse "$browser_sha^{tree}")" = "$(git rev-parse "$source_sha^{tree}")"
+                echo "auto_admission=true" >> "$GITHUB_OUTPUT"
+              fi
               [[ "$browser_sha" =~ ^[a-f0-9]{40}$ ]]
               git merge-base --is-ancestor "$browser_sha" "$source_sha"
               echo "artifact_mode=true" >> "$GITHUB_OUTPUT"

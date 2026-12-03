@@ -701,6 +701,7 @@ class AutoCandidateProducerTests(unittest.TestCase):
 
 
     def test_current_tag_rebuild_requires_exact_run_and_both_successful_gates(self):
+        import os
         from prepare_admitted_release import current_rebuild_run, require_release_ready, REBUILD_PREFIX
         head="a"*40
         repo={"full_name":"PhysicsQoo/QuPRS"}

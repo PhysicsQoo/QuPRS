@@ -604,7 +604,8 @@ impl WmcManager {
 mod count_parser_tests {
     use super::{parse_real_count, solver_arguments, WmcManager, Complex};
     use crate::pathsum::PathSum;
-    static GPMC_OVERRIDE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    #[cfg(unix)]
+    use crate::solver_adapter::SolverAdapter;
 
     #[test]
     fn solvers_use_independent_floating_modes() {
@@ -744,9 +745,6 @@ mod count_parser_tests {
     #[test]
     fn floating_solvers_match_complex_and_cancellation_fixtures() {
         use super::*;
-        // Preserve failure isolation: a preceding assertion may poison this
-        // lock, but does not change the solver override in that fixture.
-        let _guard = GPMC_OVERRIDE_LOCK.lock().unwrap_or_else(|err| err.into_inner());
         for positive in [
             Complex::new(1.23456789123, -2.34567891234),
             Complex::new(1e-12, -2.5e-11),
@@ -778,34 +776,34 @@ mod count_parser_tests {
         }
     }
 
+    // Use an immutable system executable and per-call adapter. Writing a
+    // temporary executable can race with fork/exec in another test thread
+    // (ETXTBSY); changing the process environment can affect unrelated tests.
+    #[cfg(unix)]
+    struct FaultGpmc(&'static [&'static str]);
+
+    #[cfg(unix)]
+    impl crate::solver_adapter::SolverAdapter for FaultGpmc {
+        fn id(&self) -> &'static str { "gpmc" }
+        fn arguments(&self) -> &'static [&'static str] { self.0 }
+        fn executable_path(&self) -> String { "/bin/sh".into() }
+        fn capabilities(&self) -> crate::solver_adapter::SolverCapabilities {
+            crate::solver_adapter::GpmcAdapter.capabilities()
+        }
+        fn weight_lines(&self, var: i32, weight: Complex<f64>) -> (String, String) {
+            crate::solver_adapter::GpmcAdapter.weight_lines(var, weight)
+        }
+    }
+
     #[test]
     #[cfg(unix)]
     fn timed_out_gpmc_solver_is_not_a_weighted_count() {
-        use super::*;
-        use std::os::unix::fs::PermissionsExt;
         use crate::clock::{Duration, Instant};
-
-        let _guard = GPMC_OVERRIDE_LOCK.lock().unwrap_or_else(|err| err.into_inner());
-        let path = std::env::temp_dir().join(format!(
-            "quprs-timeout-gpmc-{}",
-            std::process::id(),
-        ));
-        std::fs::write(&path, "#!/bin/sh\nsleep 30\n").unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let previous = std::env::var_os("QUPRS_GPMC_PATH");
-        std::env::set_var("QUPRS_GPMC_PATH", &path);
-
         let started = Instant::now();
-        let result = WmcManager::new(&PathSum::new(0)).solve_with_deadline(
-            "gpmc",
+        let result = WmcManager::new(&PathSum::new(0)).solve_with_adapter(
+            &FaultGpmc(&["-c", "exec sleep 30"]),
             Some(started + Duration::from_millis(250)),
         );
-        match previous {
-            Some(old) => std::env::set_var("QUPRS_GPMC_PATH", old),
-            None => std::env::remove_var("QUPRS_GPMC_PATH"),
-        }
-        std::fs::remove_file(&path).unwrap();
-
         let error = result.expect_err("hanging solver must not yield a count");
         assert!(error.downcast_ref::<crate::solver_process::SolverTimeout>().is_some(),
             "{error:#}");
@@ -815,31 +813,24 @@ mod count_parser_tests {
     #[test]
     #[cfg(unix)]
     fn nonzero_solver_exit_cannot_become_a_weighted_count() {
-        use super::*;
-        use std::os::unix::fs::PermissionsExt;
-        let path = std::env::temp_dir().join(format!("quprs-failed-gpmc-{}", std::process::id()));
-        // Preserve failure isolation: a preceding assertion may poison this
-        // lock, but does not change the solver override in that fixture.
-        let _guard = GPMC_OVERRIDE_LOCK.lock().unwrap_or_else(|err| err.into_inner());
-        let previous = std::env::var_os("QUPRS_GPMC_PATH");
-        for (body, message) in [
-            ("echo 'c s exact quadruple float 999'; exit 7", "status="),
-            ("echo 'c s exact quadruple float 999'; kill -TERM $$", "status="),
-            ("echo 'no count'", "Error!"),
-            ("echo 'c s exact quadruple float nan'", "Non-finite"),
-            ("echo 'c s exact quadruple float malformed'", "Invalid decimal"),
+        use crate::solver_result::{SolverFailure, SolverFailureKind};
+        use SolverFailureKind::{NonzeroExit, MissingCount, MalformedCount};
+        for (args, kind, message) in [
+            (&["-c", "echo 'c s exact quadruple float 999'; exit 7"][..], NonzeroExit, "status="),
+            (&["-c", "echo 'c s exact quadruple float 999'; kill -TERM $$"][..], NonzeroExit, "status="),
+            (&["-c", "echo 'no count'"][..], MissingCount, "Error!"),
+            (&["-c", "echo 'c s exact quadruple float nan'"][..], MalformedCount, "Non-finite"),
+            (&["-c", "echo 'c s exact quadruple float malformed'"][..], MalformedCount, "Invalid decimal"),
         ] {
-            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-            std::env::set_var("QUPRS_GPMC_PATH", &path);
-            let result = WmcManager::new(&PathSum::new(0)).solve("gpmc");
-            match &previous {
-                Some(value) => std::env::set_var("QUPRS_GPMC_PATH", value),
-                None => std::env::remove_var("QUPRS_GPMC_PATH"),
-            }
-            assert!(result.unwrap_err().to_string().contains(message));
+            let result = WmcManager::new(&PathSum::new(0)).solve_with_adapter(
+                &FaultGpmc(args), None,
+            );
+            let error = result.expect_err("failed solver must not yield a count");
+            let typed = error.downcast_ref::<SolverFailure>().expect("typed solver failure");
+            assert_eq!(typed.kind, kind, "{error:#}");
+            assert_eq!(typed.solver_id, "gpmc");
+            assert!(error.to_string().contains(message), "{error:#}");
         }
-        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

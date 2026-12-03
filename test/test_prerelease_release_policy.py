@@ -21,6 +21,8 @@ class PrereleasePolicyTests(unittest.TestCase):
         preflight = artifact.split("\n  verify_release_ref:\n", 1)[1].split("\n  platform_wheels:", 1)[0]
         self.assertIn("run: python3 scripts/release_version.py --kind python", preflight)
         self.assertRegex(publisher, r"(?ms)^  candidate_artifacts:\n(?:(?!^  \w+:).)*?^    uses: \./\.github/workflows/release-artifact-ci\.yml$")
+        self.assertNotRegex(publisher, r"(?m)^  pull_request:$")
+        self.assertRegex(artifact, r"(?m)^  pull_request:\n    branches: \[dev\]$")
 
     def test_github_prerelease_is_not_latest(self):
         source = PUBLISH.read_text()

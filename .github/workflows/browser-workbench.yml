@@ -54,6 +54,10 @@ jobs:
           cp rust/Cargo.lock build-evidence/Cargo.lock
       - name: Build actual QuPRS core as WebAssembly
         run: |
+          set -euo pipefail
+          rustc -vV > build-evidence/rustc-vV.txt
+          sysroot=$(rustc --print sysroot)
+          cp "$sysroot/share/doc/rust/COPYRIGHT.html" "$sysroot/share/doc/rust/COPYRIGHT-library.html" build-evidence/
           if ! command -v wasm-bindgen || [[ "$(wasm-bindgen --version)" != 'wasm-bindgen 0.2.100' ]]; then
             cargo install wasm-bindgen-cli --locked --version 0.2.100 --force
           fi

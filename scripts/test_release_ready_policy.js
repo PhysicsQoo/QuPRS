@@ -321,6 +321,10 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
   }
   checkDualReleasePolicy(publishYaml);
   for (const [name, mutation] of [
+    ["ordinary publisher skips signed tag verification", x => x.replace(
+      "git/tags/$tag_obj", "missing-tag-verification")],
+    ["ordinary publisher accepts unverified signature", x => x.replace(
+      ".verification.verified == true", ".verification.verified == false")],
     ["preflight accidentally dispatched", x => x.replace(
       /(  rust_preflight:[\s\S]*?github\.event_name == )'push'/,
       "$1'workflow_dispatch'")],
@@ -414,13 +418,18 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
   }
   checkRecoveryPolicy(publishYaml);
   for (const [name, replacement] of [
-    ["missing signed tag verification", ["git/tags/$tag_obj", "missing-tag-verification"]],
+    ["missing recovery signed tag verification", ["git/tags/$tag_obj", "missing-tag-verification"]],
     ["missing crate identity comparison", ['cmp "$RUNNER_TEMP/original-crate/', 'true # "$RUNNER_TEMP/original-crate/']],
     ["missing explicit publish opt-in", ["if: inputs.perform_publish == true", "if: true"]],
     ["recovery release notes omit exact Python version", ['echo "python_version=$(cd release-source && python3 scripts/release_version.py --kind python)" >> "$GITHUB_OUTPUT"', "echo missing-version"]],
   ]) {
     const [needle, substitute] = replacement;
-    const changed = publishYaml.replace(needle, substitute);
+    // Mutate only the recovery lane. The ordinary publisher independently
+    // verifies its signed tag and may contain the same command.
+    const recovery = getJob(publishYaml, "recover_crates_io");
+    const recoveredRelease = getJob(publishYaml, "recover_github_release");
+    const owner = recovery.includes(needle) ? recovery : recoveredRelease;
+    const changed = publishYaml.replace(owner, () => owner.replace(needle, substitute));
     assert.notEqual(changed, publishYaml, name + " did not mutate policy");
     assert.throws(() => checkRecoveryPolicy(changed), undefined, name);
   }

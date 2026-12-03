@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-from prepare_admitted_release import resolve_crate_pin
+from prepare_admitted_release import resolve_crate_pin, resolve_artifact_pin, stage_sdist
 from release_delivery import sha
 from release_relink_delta import (PROOF, RECIPE, ROUTE_FILES, REPLACED_SOURCE, FIRST_PARTY_NATIVE,
                                   source_inventory, source_delta, external_members, check_witness,
@@ -151,6 +151,39 @@ class CrateProducerTests(unittest.TestCase):
             self.assertEqual(resolve_crate_pin({"crate":legacy},request,producer),legacy)
             verified.assert_called_once_with(43)
 
+
+class SdistProducerTests(unittest.TestCase):
+    def test_unique_sdist_location_and_exact_bytes(self):
+        name="all-builds-dist-sdist"
+        item={"name":name,"expired":False,"id":18,"digest":"sha256:"+"d"*64}
+        result={"total_count":1,"artifacts":[item]}
+        with patch("prepare_admitted_release.api",return_value=result) as api:
+            pin=resolve_artifact_pin(42,name)
+            self.assertEqual(pin,{"artifact_id":18,"run_id":42,"zip_sha256":"d"*64})
+            api.assert_called_once_with("actions/runs/42/artifacts?name=all-builds-dist-sdist&per_page=100")
+        for bad in ({**item,"name":"quprs-native-crate-candidate"},{**item,"expired":True}):
+            with patch("prepare_admitted_release.api",return_value={"total_count":1,"artifacts":[bad]}),self.assertRaises(ValueError):
+                resolve_artifact_pin(42,name)
+        filename="quprs-1.0.0.tar.gz"
+        payload=b"reviewed sdist"
+        a={"version":"1.0.0"}
+        r={"sdist":{"name":filename,"sha256":sha(payload)}}
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            for entries,valid in (([(filename,payload)],True),
+                                  ([(filename,b"changed")],False),
+                                  ([(filename,payload),("extra",b"x")],False)):
+                raw=io.BytesIO()
+                with zipfile.ZipFile(raw,"w") as z:
+                    for key,value in entries:
+                        z.writestr(key,value)
+                with patch("prepare_admitted_release.archive",return_value=zipfile.ZipFile(raw)):
+                    if valid:
+                        stage_sdist(a,r,pin,root,root)
+                        self.assertEqual((root/filename).read_bytes(),payload)
+                    else:
+                        with self.assertRaises(ValueError):
+                            stage_sdist(a,r,pin,root,root)
 
 
 if __name__ == "__main__":

@@ -99,6 +99,9 @@ def classify(paths: list[str]) -> dict[str, bool]:
         if (not path or path.startswith("/") or "\\" in path or
                 any(segment in {".", ".."} for segment in path.split("/"))):
             raise ValueError(f"Unsafe changed path: {path!r}")
+        # Independently compiled native unit tests cannot change site products.
+        if path == "rust/quprs/src/wmc/count_parser_tests.rs":
+            continue
         if path in ALL_GATE:
             return {key: True for key in ROUTES}
         if path == HOMEPAGE_WORKFLOW or path.startswith(("website/", "scripts/site/")):

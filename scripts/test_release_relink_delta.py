@@ -5,8 +5,10 @@ from pathlib import Path
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
+from prepare_admitted_release import resolve_crate_pin
 from release_delivery import sha
 from release_relink_delta import (PROOF, RECIPE, ROUTE_FILES, REPLACED_SOURCE, FIRST_PARTY_NATIVE,
                                   source_inventory, source_delta, external_members, check_witness,
@@ -110,6 +112,45 @@ class RelinkDeltaTests(unittest.TestCase):
             check_delta_pin(a, d, {PROOF: raw + b" "})
         with self.assertRaises(ValueError):
             check_delta_pin(a, {"delivery": {"external_relink_delta_sha256": sha(b"wrong")}}, {PROOF: raw})
+
+
+
+class CrateProducerTests(unittest.TestCase):
+    def test_exact_release_ready_crate_location(self):
+        revision="a"*40
+        request={"producer_run":42,"revision":revision}
+        approval={"crate":{"sha256":"b"*64,"rust_toolchain":"1.100.0"}}
+        branch={"ref":"dev","sha":revision,"repo":{"id":7}}
+        producer={"id":42,"path":".github/workflows/release-ready-main.yml",
+                  "event":"pull_request","head_branch":"dev","head_sha":revision,
+                  "repository":{"id":7},"pull_requests":[{"head":branch,
+                  "base":{"ref":"main","repo":{"id":7}}}]}
+        jobs={"total_count":1,"jobs":[{"name":"Release-Ready / Required",
+              "status":"completed","conclusion":"success","run_id":42}]}
+        artifacts={"total_count":1,"artifacts":[{"name":"quprs-native-crate-candidate",
+                   "expired":False,"id":17,"digest":"sha256:"+"c"*64}]}
+        with patch("prepare_admitted_release.api",side_effect=[jobs,artifacts]):
+            self.assertEqual(resolve_crate_pin(approval,request,producer),
+                             {**approval["crate"],"artifact_id":17,"run_id":42,"zip_sha256":"c"*64})
+        for bad in ({**producer,"path":".github/workflows/python-publish.yml"},
+                    {**producer,"head_sha":"d"*40},{**producer,"pull_requests":[]}):
+            with self.assertRaises(ValueError):
+                resolve_crate_pin(approval,request,bad)
+        for j,a in (({"total_count":2,"jobs":jobs["jobs"]},artifacts),
+                    ({"total_count":1,"jobs":[{**jobs["jobs"][0],"conclusion":"failure"}]},artifacts),
+                    (jobs,{"total_count":0,"artifacts":[]}),
+                    (jobs,{"total_count":2,"artifacts":artifacts["artifacts"]*2}),
+                    (jobs,{"total_count":1,"artifacts":[{**artifacts["artifacts"][0],"expired":True}]}),
+                    (jobs,{"total_count":1,"artifacts":[{**artifacts["artifacts"][0],"digest":"invalid"}]})):
+            with patch("prepare_admitted_release.api",side_effect=[j,a]), self.assertRaises(ValueError):
+                resolve_crate_pin(approval,request,producer)
+        with self.assertRaises(ValueError):
+            resolve_crate_pin({"crate":{**approval["crate"],"artifact_id":17}},request,producer)
+        legacy={**approval["crate"],"artifact_id":17,"run_id":43,"zip_sha256":"c"*64}
+        with patch("prepare_admitted_release.successful_run") as verified:
+            self.assertEqual(resolve_crate_pin({"crate":legacy},request,producer),legacy)
+            verified.assert_called_once_with(43)
+
 
 
 if __name__ == "__main__":

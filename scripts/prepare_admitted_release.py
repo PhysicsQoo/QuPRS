@@ -85,6 +85,43 @@ def successful_run(run_id,expected_head=None):
     return r
 
 
+
+def resolve_crate_pin(a,r,producer):
+    """Locate the reviewed crate in its already admitted Release-Ready run."""
+    crate=a["crate"]
+    location={"artifact_id","run_id","zip_sha256"}
+    if location<=crate.keys():
+        successful_run(crate["run_id"])
+        return crate
+    require(not location.intersection(crate),"partial crate artifact pin")
+    run_id=r["producer_run"]
+    require(type(run_id) is int and run_id>0 and producer["id"]==run_id
+            and producer["path"]==".github/workflows/release-ready-main.yml"
+            and producer["event"]=="pull_request" and producer["head_branch"]=="dev"
+            and producer["head_sha"]==r["revision"],"untrusted crate producer")
+    repo_id=producer["repository"]["id"]
+    pulls=producer.get("pull_requests") or []
+    require(len(pulls)==1 and pulls[0]["base"]["ref"]=="main"
+            and pulls[0]["head"]["ref"]=="dev"
+            and pulls[0]["head"]["sha"]==r["revision"]
+            and pulls[0]["head"]["repo"]["id"]==repo_id
+            and pulls[0]["base"]["repo"]["id"]==repo_id,"crate producer PR provenance")
+    jobs=api(f"actions/runs/{run_id}/jobs?filter=latest&per_page=100")
+    required=[j for j in jobs["jobs"] if j["name"]=="Release-Ready / Required"]
+    require(jobs["total_count"]==len(jobs["jobs"]) and len(required)==1
+            and required[0]["status"]=="completed" and required[0]["conclusion"]=="success"
+            and required[0]["run_id"]==run_id,"crate producer required check")
+    found=api(f"actions/runs/{run_id}/artifacts?name=quprs-native-crate-candidate&per_page=100")
+    require(found["total_count"]==len(found["artifacts"])==1,"missing or ambiguous crate artifact")
+    item=found["artifacts"][0]
+    digest=item.get("digest","")
+    require(item["name"]=="quprs-native-crate-candidate" and item["expired"] is False
+            and type(item["id"]) is int and item["id"]>0
+            and isinstance(digest,str) and digest.startswith("sha256:")
+            and hex_digest(digest.removeprefix("sha256:")),"invalid crate artifact metadata")
+    return {**crate,"artifact_id":item["id"],"run_id":run_id,"zip_sha256":digest.removeprefix("sha256:")}
+
+
 def approval(path):
     require(path.is_file() and not path.is_symlink(),"RAWMOCS_NATIVE_DISTRIBUTION_HOLD: explicit owner request absent")
     a=json.loads(path.read_text())
@@ -151,7 +188,7 @@ def read_request(a,root):
 
 def collect_inputs(a,r,out,root):
     """Verify and stage bytes only; this does not confer publication authority."""
-    successful_run(r["producer_run"],r["revision"])
+    producer=successful_run(r["producer_run"],r["revision"])
     successful_run(r["final_smoke_run"])
     successful_run(r["source_relink_run"])
     # Request pins input ZIP bytes. Their producer run IDs are also checked.
@@ -187,13 +224,18 @@ def collect_inputs(a,r,out,root):
     with archive(pins["relink"],root,"relink") as z:
         receipt=read_json(z,"relink-witness.json")
         require(receipt["tree"]==r["engineering_tree"] and receipt["status"]=="QUPRS_MODIFIED_MPFR_RELINK_WITNESS_PASS" and receipt["modified_wheel_distributed"] is False,"relink witness")
-    successful_run(a["crate"]["run_id"])
-    with archive(a["crate"],root,"crate") as z:
+    crate_pin=resolve_crate_pin(a,r,producer)
+    with archive(crate_pin,root,"crate") as z:
         receipt=read_json(z,"crate-admission.json")
         name=f"quprs-{a['version']}.crate"
         require(receipt["status"]=="CRATE_ADMISSION_PASS" and receipt["tree"]==r["engineering_tree"]
                 and receipt["version"]==a["version"] and receipt["rust_toolchain"]==a["crate"]["rust_toolchain"]
                 and receipt["sha256"]==a["crate"]["sha256"],"crate receipt")
+        if "artifact_id" not in a["crate"]:
+            require(receipt.get("distribution_authorized") is False
+                    and receipt.get("publication_authorized") is False
+                    and re.fullmatch(r"[a-f0-9]{40}",receipt.get("revision","")) is not None,
+                    "unexpected crate candidate authority or identity")
         data=read(z,name)
         require(sha(data)==a["crate"]["sha256"],"crate digest")
         (native/name).write_bytes(data)

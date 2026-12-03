@@ -58,6 +58,54 @@ jobs:
           cmp "$RUNNER_TEMP/quprs-package-first/target/package/quprs-$version.crate" \
               "$RUNNER_TEMP/quprs-package-second/target/package/quprs-$version.crate"
 
+          # Preserve the exact verified standalone crate, not a third rebuild.
+          # This is engineering evidence only, not distribution approval.
+          export CRATE_VERSION="$version"
+          export CRATE_TOOLCHAIN="$(rustc --version | awk '{print $2}')"
+          export CRATE_REVISION="$(git rev-parse HEAD)"
+          export CRATE_TREE="$(git rev-parse 'HEAD^{tree}')"
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import shutil
+
+          temp = Path(os.environ["RUNNER_TEMP"])
+          version = os.environ["CRATE_VERSION"]
+          toolchain = os.environ["CRATE_TOOLCHAIN"]
+          revision = os.environ["CRATE_REVISION"]
+          tree = os.environ["CRATE_TREE"]
+          if (not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", toolchain)
+                  or revision != os.environ["GITHUB_SHA"]
+                  or not re.fullmatch(r"[a-f0-9]{40}", tree)):
+              raise SystemExit("Invalid crate candidate identity")
+          name = f"quprs-{version}.crate"
+          archive = temp / "quprs-package-first" / "target" / "package" / name
+          out = temp / "quprs-native-crate-candidate"
+          out.mkdir()
+          shutil.copyfile(archive, out / name)
+          with (out / name).open("rb") as handle:
+              digest = hashlib.file_digest(handle, "sha256").hexdigest()
+          (out / "crate-admission.json").write_text(
+              json.dumps({"status": "CRATE_ADMISSION_PASS", "revision": revision,
+                          "tree": tree, "version": version,
+                          "rust_toolchain": toolchain, "sha256": digest,
+                          "distribution_authorized": False,
+                          "publication_authorized": False},
+                         sort_keys=True, indent=2) + "\n"
+          )
+          PY
+
+      - name: Retain verified native crate candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: quprs-native-crate-candidate
+          path: ${{ runner.temp }}/quprs-native-crate-candidate/
+          if-no-files-found: error
+          retention-days: 90
+
       - name: Check platform support statements against deployment policy
         run: |
           python scripts/verify_macos_wheel_support.py

@@ -144,6 +144,25 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
   check(common);
   assert.match(publisher, /uses: \.\/\.github\/workflows\/release-artifact-ci\.yml/);
   assert.match(candidate, /Verify reproducible locked native crate archives without uploading/);
+  const checkCrateCandidate = text => {
+    assert.match(text, /cmp "\$RUNNER_TEMP\/quprs-package-first\/target\/package\/quprs-\$version\.crate"[\s\S]*?shutil\.copyfile\(archive, out \/ name\)[\s\S]*?hashlib\.file_digest[\s\S]*?"distribution_authorized": False[\s\S]*?"publication_authorized": False[\s\S]*?name: Retain verified native crate candidate/);
+    assert.match(text, /revision != os\.environ\["GITHUB_SHA"\]/);
+    assert.match(text, /"tree": tree, "version": version/);
+    assert.match(text, /"rust_toolchain": toolchain, "sha256": digest/);
+    assert.match(text, /name: quprs-native-crate-candidate\n          path: \$\{\{ runner\.temp \}\}\/quprs-native-crate-candidate\/\n          if-no-files-found: error/);
+    assert.doesNotMatch(text, /cargo publish|id-token: write/);
+  };
+  checkCrateCandidate(candidate);
+  for (const [from, to] of [
+    ['cmp "$RUNNER_TEMP/quprs-package-first', 'echo "$RUNNER_TEMP/quprs-package-first'],
+    ['revision != os.environ["GITHUB_SHA"]', 'False'],
+    ['"publication_authorized": False', '"publication_authorized": True'],
+    ['name: quprs-native-crate-candidate', 'name: wrong-crate'],
+  ]) {
+    const changed = candidate.replace(from, to);
+    assert.notEqual(changed, candidate);
+    assert.throws(() => checkCrateCandidate(changed));
+  }
   for (const text of [candidate]) {
     assert.match(text, /uses: \.\/\.github\/workflows\/platform-wheel-ci\.yml/);
     assert.match(text, /platform_wheels:\n[\s\S]*?needs: \[verify_release_ref, build_sdist\]/);

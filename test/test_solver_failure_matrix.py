@@ -5,6 +5,8 @@ A process failure must never become a proof of circuit inequivalence.
 """
 from contextlib import contextmanager
 import os
+import shlex
+import time
 
 import pytest
 from qiskit import QuantumCircuit
@@ -28,13 +30,16 @@ PROCESS_SCENARIOS = [
     )
     for failure in FAILURE_CASES
 ] + [("rust", "ganak", "missing")]
+# Only the observed intermittent nonzero case gets the second diagnostic budget.
+BUDGET_SCENARIOS = [(backend, solver, failure, 4) for backend, solver, failure in PROCESS_SCENARIOS]
+BUDGET_SCENARIOS.append(("rust", "gpmc", "nonzero", 30))
 
 
 @pytest.mark.skipif(os.name != "posix", reason="Controlled POSIX solver executable")
-@pytest.mark.parametrize("backend,solver,failure", PROCESS_SCENARIOS)
+@pytest.mark.parametrize("backend,solver,failure,timeout", BUDGET_SCENARIOS)
 @pytest.mark.parametrize("distance_tolerance", [None, 2e-4])
 def test_public_wmc_solver_failure_is_never_inequivalence(
-    tmp_path, monkeypatch, backend, solver, failure, distance_tolerance
+    tmp_path, monkeypatch, record_property, backend, solver, failure, timeout, distance_tolerance
 ):
     """Exercise the public API, actual subprocess policy and Rust FFI path."""
     executable = tmp_path / ("controlled-" + solver)
@@ -44,6 +49,15 @@ def test_public_wmc_solver_failure_is_never_inequivalence(
         "malformed": "#!/bin/sh\nprintf '%s\\n' 'not a count'\n",
         "nonfinite": "#!/bin/sh\nprintf '%s\\n' 'c s exact quadruple float nan'\n",
     }
+    diagnostic = (backend, solver, failure) == ("rust", "gpmc", "nonzero")
+    witness = tmp_path / "nonzero-witness"
+    if diagnostic:
+        quoted = shlex.quote(str(witness))
+        scripts["nonzero"] = (
+            f"#!/bin/sh\nprintf 'spawned\\n' > {quoted}\n"
+            "printf '%s\\n' 'c s exact quadruple float 4'\n"
+            f"printf 'exit7-ready\\n' >> {quoted}\nexit 7\n"
+        )
     if failure != "missing":
         executable.write_text(scripts[failure])
         executable.chmod(0o700)
@@ -74,10 +88,21 @@ def test_public_wmc_solver_failure_is_never_inequivalence(
     hh.h(0)
     hh.h(0)
 
+    ffi_budgets = []
+    if diagnostic:
+        from QuPRS import _pathsum_rust
+        actual = _pathsum_rust.check_equivalence
+
+        def observe_ffi(*args, **kwargs):
+            ffi_budgets.append(kwargs["timeout"])
+            return actual(*args, **kwargs)
+
+        monkeypatch.setattr(_pathsum_rust, "check_equivalence", observe_ffi)
+
     def invoke():
         return check_equivalence(
             identity, hh, backend=backend, method="wmc_only",
-            tool_name=solver, timeout=4,
+            tool_name=solver, timeout=timeout,
             approximate_distance_tolerance=distance_tolerance,
         )
 
@@ -93,6 +118,26 @@ def test_public_wmc_solver_failure_is_never_inequivalence(
         else RuntimeError if failure == "nonzero"
         else ValueError
     )
+    if diagnostic:
+        started = time.monotonic()
+        observed = "not started"
+        try:
+            result = invoke()
+            observed = f"returned {result.equivalent!r}"
+            pytest.fail("nonzero solver must raise ValueError: " + observed)
+        except ValueError as error:
+            observed = f"ValueError: {error}"
+            assert "not_equivalent" not in str(error).lower()
+            assert "status=" in str(error), observed
+            assert witness.read_text().splitlines() == ["spawned", "exit7-ready"]
+        finally:
+            detail = (f"requested={timeout}s; ffi={ffi_budgets}; "
+                      f"elapsed={time.monotonic()-started:.6f}s; "
+                      f"witness={witness.read_text() if witness.exists() else 'absent'!r}; "
+                      f"outcome={observed}")
+            record_property("rust_gpmc_nonzero", detail)
+            print(detail)
+        return
     with pytest.raises(expected_error) as error:
         invoke()
     assert "not_equivalent" not in str(error.value).lower()

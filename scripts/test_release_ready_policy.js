@@ -306,14 +306,16 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.match(tagVerify, /scripts\/prepare_admitted_release\.py --plan-tag-rebuild "\$RUNNER_TEMP\/admitted"/);
     assert.doesNotMatch(tagVerify, /contents: write|id-token: write|--publish-staged-source/);
     assert.match(preflight, /actions\/upload-artifact@v4/);
-    const uploads = preflight.split(/(?=^      - uses: actions\/upload-artifact@v4$)/m)
-      .filter(block => block.startsWith("      - uses: actions/upload-artifact@v4"));
-    assert.equal(uploads.length, 3, "Exactly three admitted artifact handoffs");
-    for (const name of ["pypi-release-admitted", "release-native-${{ github.sha }}", "release-source-admitted"]) {
-      const blocks = uploads.filter(block => block.includes("          name: " + name + "\n"));
-      assert.equal(blocks.length, 1, "Missing or duplicate admitted artifact " + name);
-      assert.match(blocks[0], /^          retention-days: 90$/m, "Retention must independently cover " + name);
-      assert.match(blocks[0], /^          if-no-files-found: error$/m);
+    for (const owner of [tagVerify, preflight]) {
+      const uploads = owner.split(/(?=^      - uses: actions\/upload-artifact@v4$)/m)
+        .filter(block => block.startsWith("      - uses: actions/upload-artifact@v4"));
+      assert.equal(uploads.length, 3, "Exactly three admitted artifact handoffs per exclusive route");
+      for (const name of ["pypi-release-admitted", "release-native-${{ github.sha }}", "release-source-admitted"]) {
+        const blocks = uploads.filter(block => block.includes("          name: " + name + "\n"));
+        assert.equal(blocks.length, 1, "Missing or duplicate admitted artifact " + name);
+        assert.match(blocks[0], /^          retention-days: 90$/m, "Retention must independently cover " + name);
+        assert.match(blocks[0], /^          if-no-files-found: error$/m);
+      }
     }
     assert.doesNotMatch(preflight, /crates-io-auth-action/, "OIDC token is obtained only for actual publish");
     assert.doesNotMatch(preflight, /cargo publish --manifest-path .* --registry crates-io/,

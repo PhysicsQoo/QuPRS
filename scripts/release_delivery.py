@@ -324,12 +324,14 @@ def prepare_browser_recipient(history,oldsite,source,tested_site,core_zip,projec
         newbase=git("show",revision+":NOTICE.md")
         require(oldsite["NOTICE.md"].startswith(oldbase) and original["NOTICE.md"]==newbase,
                 "Browser notice base identity")
+        historical_heading=("\n\n## Historical notice material ("+history["tag"]+")\n\n"
+                            "The following retained text describes the signed historical release.\n\n").encode()
         additions={**payload,core+"browser-lock-source-supplement.zip":supplement,
                    core+"prepare_browser_core_vendor.py":vendor_recipe,core+"quprs-core-workspace.tar.gz":workspace,
                    core+"REBUILD.md":current_links(oldsite[core+"REBUILD.md"])+scope,
                    "core-target-notice-review.json":offraw,"SOURCE_DELIVERY.md":scope,
                    "source-relink-index.json":previous["source-relink-index.json"],
-                   "THIRD_PARTY_NOTICES.md":current_links(oldsite["THIRD_PARTY_NOTICES.md"])+scope,
+                   "THIRD_PARTY_NOTICES.md":scope+historical_heading+oldsite["THIRD_PARTY_NOTICES.md"],
                    "historical-third-party-manifest.json":oldsite["third-party-manifest.json"]}
         em=oldsite["emscripten-runtime-notices.json"]
         for n,h in json.loads(em)["files"].items():
@@ -338,7 +340,7 @@ def prepare_browser_recipient(history,oldsite,source,tested_site,core_zip,projec
         additions["emscripten-runtime-notices.json"]=em
         require(not set(additions)&set(original),"Browser supplemental collision")
         site={**original,**additions}
-        site["NOTICE.md"]+=current_links(oldsite["NOTICE.md"][len(oldbase):])+scope
+        site["NOTICE.md"]+=scope+historical_heading+oldsite["NOTICE.md"][len(oldbase):]
         site["third-party-manifest.json"]=encode({"status":"BROWSER_RECIPIENT_CANDIDATE_ONLY",
             "engineering_tree":tree,"source_revision":revision,"source_url":source_url,
             "historical_inventory_sha256":sha(additions["historical-third-party-manifest.json"]),

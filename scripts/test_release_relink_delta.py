@@ -675,30 +675,81 @@ class AutoCandidateProducerTests(unittest.TestCase):
     def test_tag_is_authority_not_historical_artifact_availability(self):
         from prepare_admitted_release import plan_tag_rebuild, CandidateUnavailable
         previous={"version":"0.18.2"}; version="0.18.3"; head="a"*40
-        with patch("prepare_admitted_release.signed_review_scope") as signed, \
-             patch("prepare_admitted_release.discover_candidate",return_value={"version":version}), \
-             patch("prepare_admitted_release.optional_api") as public:
-            self.assertFalse(plan_tag_rebuild(previous,version,head))
-            signed.assert_called_once_with(previous,version,head)
-            public.assert_not_called()
-        for reason in ("no promotion","different tree","missing","expired"):
-            with self.subTest(reason=reason), \
-                 patch("prepare_admitted_release.signed_review_scope"), \
-                 patch("prepare_admitted_release.discover_candidate",side_effect=CandidateUnavailable(reason)), \
-                 patch("prepare_admitted_release.optional_api",return_value={"tag_name":"source-v0.18.3"}) as public:
-                self.assertTrue(plan_tag_rebuild(previous,version,head))
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); out=root/"out"
+            with patch("prepare_admitted_release.admit_signed_candidate",return_value=({},{})) as admit, \
+                 patch("prepare_admitted_release.write_admitted_metadata",return_value="a"*64), \
+                 patch("prepare_admitted_release.ensure_public_source") as public:
+                self.assertEqual(plan_tag_rebuild(previous,version,head,out,root),("reuse","a"*64))
+                admit.assert_called_once_with(previous,version,head,out,root)
                 public.assert_not_called()
-        # API errors and ambiguous/invalid metadata are not proof of absence.
-        for error in (ValueError("contradictory metadata"),OSError("network"),FileNotFoundError("gh executable")):
-            with patch("prepare_admitted_release.signed_review_scope"), \
-                 patch("prepare_admitted_release.discover_candidate",side_effect=error), \
-                 self.assertRaises(type(error)):
-                plan_tag_rebuild(previous,version,head)
-        with patch("prepare_admitted_release.signed_review_scope",side_effect=ValueError("invalid signed Tag")), \
-             patch("prepare_admitted_release.discover_candidate") as discover, self.assertRaises(ValueError):
-            plan_tag_rebuild(previous,version,head)
-        discover.assert_not_called()
+            for reason in ("no promotion","different tree","missing","expired","download digest mismatch"):
+                def missing(*args):
+                    out.mkdir()
+                    (out/"partial").write_bytes(b"partial")
+                    raise CandidateUnavailable(reason)
+                with self.subTest(reason=reason), \
+                     patch("prepare_admitted_release.admit_signed_candidate",side_effect=missing), \
+                     patch("prepare_admitted_release.ensure_public_source") as public:
+                    self.assertEqual(plan_tag_rebuild(previous,version,head,out,root),("rebuild",""))
+                    self.assertFalse(out.exists())
+                    public.assert_not_called()
+            for error in (ValueError("contradictory metadata"),OSError("network"),FileNotFoundError("gh executable")):
+                with patch("prepare_admitted_release.admit_signed_candidate",side_effect=error), \
+                     self.assertRaises(type(error)):
+                    plan_tag_rebuild(previous,version,head,out,root)
+            with patch("prepare_admitted_release.admit_signed_candidate",side_effect=ValueError("invalid signed Tag")), \
+                 self.assertRaises(ValueError):
+                plan_tag_rebuild(previous,version,head,out,root)
+            self.assertEqual(plan_tag_rebuild(previous,previous["version"],head,out,root),("legacy",""))
 
+    def test_archive_retries_and_classifies_real_cache_misses(self):
+        from prepare_admitted_release import archive, CandidateUnavailable
+        from subprocess import CompletedProcess, CalledProcessError, TimeoutExpired
+        buf=io.BytesIO()
+        with zipfile.ZipFile(buf,"w") as z:
+            z.writestr("fixture","verified")
+        data=buf.getvalue()
+        pin={"artifact_id":7,"run_id":42,"zip_sha256":sha(data)}
+        meta={"id":7,"workflow_run":{"id":42},"expired":False,"digest":"sha256:"+sha(data)}
+        def response(code=0,error=b"",body=data):
+            def call(args,**kwargs):
+                kwargs["stdout"].write(body)
+                return CompletedProcess(args,code,stderr=error)
+            return call
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            for error in (None,{**meta,"expired":True}):
+                with patch("prepare_admitted_release.optional_api",return_value=error), \
+                     patch("prepare_admitted_release.subprocess.run") as download,self.assertRaises(CandidateUnavailable):
+                    archive(pin,root,"fixture")
+                download.assert_not_called()
+            with patch("prepare_admitted_release.optional_api",return_value=meta), \
+                 patch("prepare_admitted_release.subprocess.run",side_effect=response(body=b"corrupt")) as download, \
+                 patch("prepare_admitted_release.time.sleep"),self.assertRaises(CandidateUnavailable):
+                archive(pin,root,"fixture")
+            self.assertEqual(download.call_count,3)
+            self.assertFalse((root/"fixture.zip").exists())
+            with patch("prepare_admitted_release.optional_api",return_value=meta), \
+                 patch("prepare_admitted_release.subprocess.run",side_effect=response(1,b"gh: gone (HTTP 410)")) as download, \
+                 patch("prepare_admitted_release.time.sleep"),self.assertRaises(CandidateUnavailable):
+                archive(pin,root,"fixture")
+            self.assertEqual(download.call_count,3)
+            for code,error in ((403,b"gh: denied (HTTP 403)"),(503,b"gh: unavailable (HTTP 503)")):
+                with patch("prepare_admitted_release.optional_api",return_value=meta), \
+                     patch("prepare_admitted_release.subprocess.run",side_effect=response(1,error)) as download, \
+                     patch("prepare_admitted_release.time.sleep"),self.assertRaises(CalledProcessError):
+                    archive(pin,root,"fixture")
+                self.assertEqual(download.call_count,1 if code==403 else 3)
+            calls=[response(0,body=b"corrupt"),response()]
+            def recover(*args,**kwargs):
+                return calls.pop(0)(*args,**kwargs)
+            with patch("prepare_admitted_release.optional_api",return_value=meta), \
+                 patch("prepare_admitted_release.subprocess.run",side_effect=recover) as download, \
+                 patch("prepare_admitted_release.time.sleep"):
+                with archive(pin,root,"fixture") as z:
+                    self.assertEqual(z.read("fixture"),b"verified")
+            self.assertEqual(download.call_count,2)
 
     def test_current_tag_rebuild_requires_exact_run_and_both_successful_gates(self):
         import os

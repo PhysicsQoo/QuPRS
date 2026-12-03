@@ -21,7 +21,8 @@ jobs:
         uses: actions/checkout@v4
         with:
           submodules: false
-          fetch-depth: 0
+          # Wheel builds need the exact checkout, not QuPRS ancestry or tags.
+          fetch-depth: 1
 
       - name: Export Compiler Paths (macOS)
         if: runner.os == 'macOS'

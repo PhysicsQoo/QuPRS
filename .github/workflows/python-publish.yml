@@ -47,6 +47,8 @@ jobs:
       actions: read
     outputs:
       rebuild: ${{ steps.candidate.outputs.rebuild }}
+      reuse: ${{ steps.candidate.outputs.reuse }}
+      approval_sha256: ${{ steps.candidate.outputs.approval_sha256 }}
     steps:
       - name: Check out source for verification
         uses: actions/checkout@v4
@@ -147,7 +149,31 @@ jobs:
         id: candidate
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/prepare_admitted_release.py --plan-tag-rebuild
+        run: python3 scripts/prepare_admitted_release.py --plan-tag-rebuild "$RUNNER_TEMP/admitted"
+      - uses: actions/upload-artifact@v4
+        if: steps.candidate.outputs.reuse == 'true'
+        with:
+          name: pypi-release-admitted
+          path: ${{ runner.temp }}/admitted/python/
+          if-no-files-found: error
+          retention-days: 90
+          overwrite: ${{ github.run_attempt > 1 }}
+      - uses: actions/upload-artifact@v4
+        if: steps.candidate.outputs.reuse == 'true'
+        with:
+          name: release-native-${{ github.sha }}
+          path: ${{ runner.temp }}/admitted/native/
+          if-no-files-found: error
+          retention-days: 90
+          overwrite: ${{ github.run_attempt > 1 }}
+      - uses: actions/upload-artifact@v4
+        if: steps.candidate.outputs.reuse == 'true'
+        with:
+          name: release-source-admitted
+          path: ${{ runner.temp }}/admitted/source/
+          if-no-files-found: error
+          retention-days: 90
+          overwrite: ${{ github.run_attempt > 1 }}
 
   # Only a verified owner Tag with genuinely unavailable compatible bytes may
   # call the existing release gate. No new build matrix or publication identity.
@@ -182,8 +208,9 @@ jobs:
           github.ref_type == 'tag' &&
           startsWith(github.ref, 'refs/tags/v') &&
           needs.verify_release_ref.result == 'success' &&
+          (needs.verify_release_ref.outputs.reuse == 'true' || needs.verify_release_ref.outputs.reuse == 'false') &&
           ((needs.verify_release_ref.outputs.rebuild == 'false' && needs.rebuild_candidate.result == 'skipped') ||
-           (needs.verify_release_ref.outputs.rebuild == 'true' && needs.rebuild_candidate.result == 'success')) }}
+           (needs.verify_release_ref.outputs.rebuild == 'true' && needs.verify_release_ref.outputs.reuse == 'false' && needs.rebuild_candidate.result == 'success')) }}
     runs-on: ubuntu-24.04
     environment: crates-io
     permissions:
@@ -200,12 +227,27 @@ jobs:
           CRATES_IO_PUBLISH_ENABLED: ${{ vars.QUPRS_CRATES_IO_PUBLISH_ENABLED }}
         run: |
           if [[ "$CRATES_IO_PUBLISH_ENABLED" != "true" ]]; then exit 1; fi
-      - name: Download and admit exact reviewed artifact bytes
+      - name: Download already admitted corresponding source
+        if: needs.verify_release_ref.outputs.reuse == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: release-source-admitted
+          path: ${{ runner.temp }}/admitted/source
+      - name: Download already admitted native request
+        if: needs.verify_release_ref.outputs.reuse == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: release-native-${{ github.sha }}
+          path: ${{ runner.temp }}/admitted/native
+      - name: Admit rebuilt or historical exact bytes
+        id: admit
+        if: needs.verify_release_ref.outputs.reuse != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           QUPRS_REBUILT_CANDIDATE: ${{ needs.verify_release_ref.outputs.rebuild }}
-        run: python3 scripts/prepare_admitted_release.py --publish-source "$RUNNER_TEMP/admitted"
+        run: python3 scripts/prepare_admitted_release.py --stage-tag "$RUNNER_TEMP/admitted"
       - uses: actions/upload-artifact@v4
+        if: needs.verify_release_ref.outputs.reuse != 'true'
         with:
           name: pypi-release-admitted
           path: ${{ runner.temp }}/admitted/python/
@@ -213,6 +255,7 @@ jobs:
           retention-days: 90
           overwrite: ${{ github.run_attempt > 1 }}
       - uses: actions/upload-artifact@v4
+        if: needs.verify_release_ref.outputs.reuse != 'true'
         with:
           name: release-native-${{ github.sha }}
           path: ${{ runner.temp }}/admitted/native/
@@ -220,12 +263,20 @@ jobs:
           retention-days: 90
           overwrite: ${{ github.run_attempt > 1 }}
       - uses: actions/upload-artifact@v4
+        if: needs.verify_release_ref.outputs.reuse != 'true'
         with:
           name: release-source-admitted
           path: ${{ runner.temp }}/admitted/source/
           if-no-files-found: error
           retention-days: 90
           overwrite: ${{ github.run_attempt > 1 }}
+
+      - name: Publish exact staged corresponding source and verify public readback
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPROVAL_SHA256: ${{ needs.verify_release_ref.outputs.approval_sha256 || steps.admit.outputs.approval_sha256 }}
+        run: python3 scripts/prepare_admitted_release.py --publish-staged-source "$RUNNER_TEMP/admitted" "$APPROVAL_SHA256"
+
 
   publish:
     name: Publish verified Python artifacts to PyPI

@@ -107,9 +107,12 @@ def require_release_ready(r,producer):
     return run_id
 
 
-def resolve_artifact_pin(run_id,name):
+def resolve_artifact_pin(run_id,name,*,allow_missing=False):
     found=api(f"actions/runs/{run_id}/artifacts?name={name}&per_page=100")
-    require(found["total_count"]==len(found["artifacts"])==1,"missing or ambiguous package artifact")
+    require(found["total_count"]==len(found["artifacts"]),"incomplete package artifact inventory")
+    if allow_missing and (not found["artifacts"] or (len(found["artifacts"])==1 and found["artifacts"][0]["expired"] is True)):
+        return None
+    require(len(found["artifacts"])==1,"missing or ambiguous package artifact")
     item=found["artifacts"][0]
     digest=item.get("digest","")
     require(item["name"]==name and item["expired"] is False

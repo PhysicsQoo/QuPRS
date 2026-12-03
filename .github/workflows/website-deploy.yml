@@ -29,6 +29,8 @@ on:
       - 'rust/quprs/src/**'
       - 'rust/quprs/tests/**'
       - '!rust/quprs/src/wmc/count_parser_tests.rs'
+      - '!rust/quprs/src/wmc/repeated_precise_weight_tests.rs'
+      - '!rust/quprs/src/wmc/exact_unweighted_count_tests.rs'
       - 'rust/web/**'
       - 'scripts/build-rustdoc.sh'
       - 'scripts/check_docs_gate_stubs.py'

@@ -1,5 +1,8 @@
 """Focused tests for automatic location of reviewed crate bytes."""
 import copy
+import hashlib
+import tempfile
+import zipfile
 from pathlib import Path
 import sys
 import unittest
@@ -93,6 +96,52 @@ class CratePinTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.resolve()
                 self.artifacts=original
+
+
+class DirectPackageTests(unittest.TestCase):
+    def setUp(self):
+        self.a={"version":"0.18.3"}
+        self.r={"wheels":{},"sdist":{"name":"quprs-0.18.3.tar.gz","sha256":hashlib.sha256(b"sdist").hexdigest()}}
+        self.files={"all-builds-dist-sdist":(self.r["sdist"]["name"],b"sdist")}
+        for platform,os in admission.WHEEL_OS.items():
+            name=f"quprs-0.18.3-cp311-abi3-{platform}.whl"
+            data=platform.encode()
+            self.r["wheels"][name]={"platform":platform,"sha256":hashlib.sha256(data).hexdigest()}
+            self.files["all-builds-dist-wheels-"+os]=(name,data)
+
+    def stage(self,mutate=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            out=root/"out"
+            out.mkdir()
+            for label,(name,data) in self.files.items():
+                with zipfile.ZipFile(root/(label+".zip"),"w") as z:
+                    z.writestr(name,data)
+                    if mutate=="extra":
+                        z.writestr("unexpected",b"extra")
+            with patch.object(admission,"resolve_artifact_pin",side_effect=lambda run,label: {"label":label}) as resolve, patch.object(
+                    admission,"archive",side_effect=lambda pin,root,label: zipfile.ZipFile(root/(label+".zip"))):
+                admission.stage_direct_python(self.a,self.r,10,out,root)
+                self.assertEqual(resolve.call_count,5)
+                return {p.name:p.read_bytes() for p in out.iterdir()}
+
+    def test_direct_five_exact_packages(self):
+        self.assertEqual(self.stage(),dict(self.files.values()))
+
+    def test_wrong_wheel_bytes(self):
+        name=next(iter(self.r["wheels"]))
+        self.r["wheels"][name]["sha256"]="0"*64
+        with self.assertRaisesRegex(ValueError,"reviewed package SHA256"):
+            self.stage()
+
+    def test_missing_platform(self):
+        self.r["wheels"].pop(next(iter(self.r["wheels"])))
+        with self.assertRaisesRegex(ValueError,"wheel inventory"):
+            self.stage()
+
+    def test_extra_archive_member(self):
+        with self.assertRaisesRegex(ValueError,"package archive inventory"):
+            self.stage("extra")
 
 
 if __name__=="__main__":

@@ -27,7 +27,9 @@ PUBLISHER_PATHS={
     "scripts/web/publish-stable-pages.sh",
     "scripts/web/verify_public_browser_assets.py",
 }
-PLATFORMS={"linux-x64","linux-arm64","macos-intel","macos-arm64"}
+WHEEL_OS={"linux-x64":"ubuntu-latest","linux-arm64":"ubuntu-24.04-arm",
+          "macos-intel":"macos-15-intel","macos-arm64":"macos-15"}
+PLATFORMS=set(WHEEL_OS)
 
 
 def require(ok,msg):
@@ -85,15 +87,8 @@ def successful_run(run_id,expected_head=None):
     return r
 
 
-def resolve_crate_pin(a,r,producer):
-    """Resolve native artifact location without changing reviewed crate identity."""
-    crate=a["crate"]
-    location={"artifact_id","run_id","zip_sha256"}
-    if location<=crate.keys():
-        # Historical, explicitly reviewed publications keep their original pins.
-        successful_run(crate["run_id"])
-        return crate
-    require(not location.intersection(crate),"partial crate artifact pin")
+def require_release_ready(r,producer):
+    """The existing successful Release-Ready run owns package validation."""
     run_id=r["producer_run"]
     require(type(run_id) is int and run_id>0 and producer["id"]==run_id
             and producer["head_sha"]==r["revision"]
@@ -113,17 +108,54 @@ def resolve_crate_pin(a,r,producer):
     require(len(required)==1 and required[0]["status"]=="completed"
             and required[0]["conclusion"]=="success"
             and required[0]["run_id"]==run_id,"crate producer required check")
-    name="quprs-native-crate-candidate"
+    return run_id
+
+
+def resolve_artifact_pin(run_id,name):
     result=api(f"actions/runs/{run_id}/artifacts?name={name}&per_page=100")
-    require(result["total_count"]==1 and len(result["artifacts"])==1,"missing or ambiguous crate candidate")
+    require(result["total_count"]==1 and len(result["artifacts"])==1,"missing or ambiguous package artifact")
     item=result["artifacts"][0]
     digest=item.get("digest","")
     require(item["name"]==name and item["expired"] is False
             and type(item["id"]) is int and item["id"]>0
             and isinstance(digest,str) and digest.startswith("sha256:")
             and hex_digest(digest.removeprefix("sha256:")),"invalid crate candidate metadata")
-    return {**crate,"artifact_id":item["id"],"run_id":run_id,
+    return {"artifact_id":item["id"],"run_id":run_id,
             "zip_sha256":digest.removeprefix("sha256:")}
+
+
+def resolve_crate_pin(a,r,producer,verified_run=None):
+    """Resolve native artifact location without changing reviewed crate identity."""
+    crate=a["crate"]
+    location={"artifact_id","run_id","zip_sha256"}
+    if location<=crate.keys():
+        # Historical, explicitly reviewed publications keep their original pins.
+        successful_run(crate["run_id"])
+        return crate
+    require(not location.intersection(crate),"partial crate artifact pin")
+    run_id=verified_run if verified_run is not None else require_release_ready(r,producer)
+    return {**crate,**resolve_artifact_pin(run_id,"quprs-native-crate-candidate")}
+
+
+def stage_direct_python(a,r,run_id,dist,root):
+    """Read the validated packages directly, without a second binding ZIP."""
+    require(len(r["wheels"])==len(WHEEL_OS) and
+            {row["platform"] for row in r["wheels"].values()}==PLATFORMS,"wheel inventory")
+    packages=[]
+    for name,row in r["wheels"].items():
+        require(Path(name).name==name and name.endswith(".whl"),"wheel filename")
+        packages.append(("all-builds-dist-wheels-"+WHEEL_OS[row["platform"]],name,row["sha256"]))
+    name=r["sdist"]["name"]
+    require(name==f"quprs-{a['version']}.tar.gz","sdist filename")
+    packages.append(("all-builds-dist-sdist",name,r["sdist"]["sha256"]))
+    for artifact,name,digest in packages:
+        require(hex_digest(digest),"reviewed package digest")
+        pin=resolve_artifact_pin(run_id,artifact)
+        with archive(pin,root,artifact) as z:
+            require(z.namelist()==[name],"package archive inventory "+artifact)
+            data=read(z,name)
+            require(sha(data)==digest,"reviewed package SHA256 "+name)
+            (dist/name).write_bytes(data)
 
 
 def approval(path):
@@ -137,7 +169,7 @@ def approval(path):
     require(hex_digest(a["request"]["sha256"]) and hex_digest(a["crate"]["sha256"]),"request/crate digest")
     require(re.fullmatch(r"\d+\.\d+\.\d+",a["crate"]["rust_toolchain"]) is not None,"exact Rust toolchain required")
     require(a["source_delivery_url"].startswith("https://"),"public HTTPS source delivery required")
-    require(set(a["input_runs"])=={"binding","source","relink","sdist"},"input run inventory")
+    require(set(a["input_runs"]) in ({"binding","source","relink","sdist"},{"source","relink"}),"input run inventory")
     d=a["delivery"]
     require(all(hex_digest(d[k]) for k in ("sha256","browser_sha256","guide_sha256")),"delivery digest")
     require(re.fullmatch(r"[a-f0-9]{40}",d["browser_source_revision"]) is not None,"browser source revision")
@@ -197,28 +229,36 @@ def collect_inputs(a,r,out,root):
     successful_run(r["source_relink_run"])
     # Request pins input ZIP bytes. Their producer run IDs are also checked.
     pins=r["inputs"]
-    require(set(pins)=={"binding","source","relink","sdist"},"request input set")
+    require(set(pins)==set(a["input_runs"]) and
+            set(pins) in ({"binding","source","relink","sdist"},{"source","relink"}),"request input set")
+    direct=set(pins)=={"source","relink"}
     pins={k:{**v,"run_id":a["input_runs"][k]} for k,v in pins.items()}
-    require(pins["sdist"]["run_id"]==r["producer_run"] and pins["source"]["run_id"]==pins["relink"]["run_id"]==r["source_relink_run"],"producer run mapping")
-    successful_run(pins["binding"]["run_id"])
+    require(pins["source"]["run_id"]==pins["relink"]["run_id"]==r["source_relink_run"],"producer run mapping")
+    verified_run=require_release_ready(r,producer) if direct else None
+    if not direct:
+        require(pins["sdist"]["run_id"]==r["producer_run"],"sdist producer run mapping")
+        successful_run(pins["binding"]["run_id"])
     dist=out/"python";native=out/"native";source=out/"source"
     for p in (dist,native,source):
         p.mkdir(parents=True)
-    with archive(pins["binding"],root,"binding") as z:
-        b=read_json(z,"versioned-binding.json")
-        require(b["tree"]==r["engineering_tree"] and not b["errors"],"binding tree")
-        require({x["platform"] for x in r["wheels"].values()}==PLATFORMS and len(r["wheels"])==4,"wheel inventory")
-        for name,row in r["wheels"].items():
-            require(Path(name).name==name and name.endswith(".whl"),"wheel filename")
-            data=read(z,row["platform"]+"/"+name)
-            require(sha(data)==row["sha256"],"wheel SHA256 "+name)
+    if direct:
+        stage_direct_python(a,r,verified_run,dist,root)
+    else:
+        with archive(pins["binding"],root,"binding") as z:
+            b=read_json(z,"versioned-binding.json")
+            require(b["tree"]==r["engineering_tree"] and not b["errors"],"binding tree")
+            require({x["platform"] for x in r["wheels"].values()}==PLATFORMS and len(r["wheels"])==4,"wheel inventory")
+            for name,row in r["wheels"].items():
+                require(Path(name).name==name and name.endswith(".whl"),"wheel filename")
+                data=read(z,row["platform"]+"/"+name)
+                require(sha(data)==row["sha256"],"wheel SHA256 "+name)
+                (dist/name).write_bytes(data)
+        with archive(pins["sdist"],root,"sdist") as z:
+            name=r["sdist"]["name"]
+            require(name==f"quprs-{a['version']}.tar.gz","sdist filename")
+            data=read(z,name)
+            require(sha(data)==r["sdist"]["sha256"],"sdist digest")
             (dist/name).write_bytes(data)
-    with archive(pins["sdist"],root,"sdist") as z:
-        name=r["sdist"]["name"]
-        require(name==f"quprs-{a['version']}.tar.gz","sdist filename")
-        data=read(z,name)
-        require(sha(data)==r["sdist"]["sha256"],"sdist digest")
-        (dist/name).write_bytes(data)
     with archive(pins["source"],root,"source") as z:
         name=r["source_archive"]["name"]
         require(name==f"quprs-v{a['version']}-source-only-candidate.tar.gz","source name")
@@ -228,7 +268,7 @@ def collect_inputs(a,r,out,root):
     with archive(pins["relink"],root,"relink") as z:
         receipt=read_json(z,"relink-witness.json")
         require(receipt["tree"]==r["engineering_tree"] and receipt["status"]=="QUPRS_MODIFIED_MPFR_RELINK_WITNESS_PASS" and receipt["modified_wheel_distributed"] is False,"relink witness")
-    crate_pin=resolve_crate_pin(a,r,producer)
+    crate_pin=resolve_crate_pin(a,r,producer,verified_run)
     with archive(crate_pin,root,"crate") as z:
         receipt=read_json(z,"crate-admission.json")
         name=f"quprs-{a['version']}.crate"

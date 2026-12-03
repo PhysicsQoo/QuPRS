@@ -7,6 +7,7 @@ const {VERSION_PATHS, canonicalVersion, isVersionOnlyChange} =
 
 for (const path of [
   'src/QuPRS/interface/load_qiskit.py', 'rust/quprs/src/ir.rs',
+  'rust/quprs/src/wmc.rs', 'rust/quprs/src/wmc/unknown.rs',
   'GPMC', '.gitmodules', 'pyproject.toml',
   'benchmarks/codspeed/test_pr_solver_walltime.py',
   'test/test_MQT.py', 'test/test_Feynman.py', 'test/conftest.py',
@@ -30,7 +31,8 @@ for (const path of [
   '.github/scripts/test-ci-impact-reuse.cjs',
   '.github/scripts/test-codspeed-pr-impact.cjs',
   'scripts/test_release_ready_policy.js',
-  'test/test_qiskit_library_constructor_compat.py'
+  'test/test_qiskit_library_constructor_compat.py',
+  'rust/quprs/src/wmc/count_parser_tests.rs', 'test/test_solver_failure_matrix.py'
 ]) assert.equal(isMeasured(path), false, `CI/docs-only must not measure: ${path}`);
 assert.equal(isMeasured(undefined), false);
 

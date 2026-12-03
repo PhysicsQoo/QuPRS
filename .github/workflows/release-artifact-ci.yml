@@ -59,6 +59,38 @@ jobs:
           cmp "$RUNNER_TEMP/quprs-package-first/target/package/quprs-$version.crate" \
               "$RUNNER_TEMP/quprs-package-second/target/package/quprs-$version.crate"
 
+      # Retain the already verified bytes for release admission, not a new build.
+      - name: Retain verified native crate candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(python3 scripts/release_version.py --kind cargo)"
+          out="$RUNNER_TEMP/quprs-native-crate-candidate"
+          mkdir "$out"
+          cp "$RUNNER_TEMP/quprs-package-first/target/package/quprs-$version.crate" "$out/"
+          python3 - "$out" "$version" "$(rustc --version | awk '{print $2}')" "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{tree}')" <<'PY'
+          import hashlib, json, os, re, sys
+          from pathlib import Path
+
+          out, version, toolchain, revision, tree = sys.argv[1:]
+          if revision != os.environ["GITHUB_SHA"] or not re.fullmatch(r"\d+\.\d+\.\d+", toolchain):
+              raise SystemExit("Unverifiable crate revision or toolchain")
+          out = Path(out)
+          digest = hashlib.sha256((out / f"quprs-{version}.crate").read_bytes()).hexdigest()
+          (out / "crate-admission.json").write_text(json.dumps({
+              "status": "CRATE_ADMISSION_PASS", "revision": revision, "tree": tree,
+              "version": version, "rust_toolchain": toolchain, "sha256": digest,
+              "distribution_authorized": False, "publication_authorized": False,
+          }, sort_keys=True, indent=2) + "\n")
+          PY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quprs-native-crate-candidate
+          path: ${{ runner.temp }}/quprs-native-crate-candidate/
+          if-no-files-found: error
+          retention-days: 90
+
       - name: Check platform support statements against deployment policy
         run: |
           python scripts/verify_macos_wheel_support.py

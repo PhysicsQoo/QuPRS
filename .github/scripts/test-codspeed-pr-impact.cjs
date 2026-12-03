@@ -266,8 +266,21 @@ pushContracts().catch(err => {console.error(err);process.exitCode = 1;});
 
 // Every measurement must use the same preflighted official CLI; preserve the
 // selected instrument and actual run-id, not an independently timed surrogate.
-assert.equal((workflow.match(/uses: \.\/\.github\/actions\/prepare-codspeed/g)||[]).length,12);
-assert.equal((workflow.match(/uses: \.\/\.github\/actions\/run-codspeed/g)||[]).length,13);
+const measurementJobs = ['codspeed', 'pr-solver-inclusive-walltime', 'native-core',
+  'native-memory', 'solver-inclusive-cpu', 'cross-method', 'candidate-pilot', 'python-core'];
+const jobBlocks = workflow.split('\njobs:\n')[1].split(/(?=^  [\w-]+:$)/m).filter(block => block.trim());
+const measured = [];
+for (const block of jobBlocks) {
+  const name = block.trim().split(':')[0];
+  const prepare = 'uses: ./.github/actions/prepare-codspeed';
+  const run = 'uses: ./.github/actions/run-codspeed';
+  if (!block.includes(run)) continue;
+  measured.push(name);
+  assert.ok(block.includes(prepare) && block.indexOf(prepare) < block.indexOf(run),
+    name + ' must prepare the official CLI before measurement');
+}
+assert.deepEqual(measured.sort(), measurementJobs.sort());
+assert.doesNotMatch(workflow, /github\.event\.action\s*[!=]=\s*'edited'/);
 assert.doesNotMatch(workflow,/uses: CodSpeedHQ\/action|CURL_HOME/);
 assert.match(workflow,/Acquire official pinned CodSpeed CLI once/);
 assert.match(workflow,/simulation-track-subprocess: 'true'/);

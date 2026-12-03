@@ -34,12 +34,13 @@ jobs:
           # Do not inject Homebrew GMP/MPFR headers or linker flags into
           # gmp-mpfr-sys's private vendored build. QuPRS's C bridge discovers
           # system headers via pkg-config; CMake has its own scoped prefix.
-          echo "CIBW_ENVIRONMENT_MACOS=MACOSX_DEPLOYMENT_TARGET=15.0 CFLAGS=\"\" CPPFLAGS=\"\" LDFLAGS=\"\" PKG_CONFIG_PATH=\"$GMP/lib/pkgconfig:$MPFR/lib/pkgconfig\" CMAKE_PREFIX_PATH=\"$GMP;$MPFR\" GMP_MPFR_SYS_CACHE=_" >> "$GITHUB_ENV"
+          echo "CIBW_ENVIRONMENT_MACOS=MACOSX_DEPLOYMENT_TARGET=15.0 CFLAGS=\"\" CPPFLAGS=\"\" LDFLAGS=\"\" PKG_CONFIG_PATH=\"$GMP/lib/pkgconfig:$MPFR/lib/pkgconfig\" CMAKE_PREFIX_PATH=\"$GMP;$MPFR\" GMP_MPFR_SYS_CACHE=_ QUPRS_RECORD_WHEEL_TOOLCHAIN=1" >> "$GITHUB_ENV"
 
       - name: Build wheels
         uses: pypa/cibuildwheel@v3.3.1
         env:
           CIBW_ARCHS: ${{ inputs.arch }}
+          CIBW_ENVIRONMENT_LINUX: 'QUPRS_GPMC_WHEEL_SOURCE=1 QUPRS_RECORD_WHEEL_TOOLCHAIN=1'
           # Release artifacts explicitly carry native RaWMoCS; routine source
           # builds and the standalone Rust crate retain opt-in features.
           CIBW_CONFIG_SETTINGS: 'build-args="--locked --features rawmocs-native"'

@@ -88,6 +88,18 @@ fn main() {
 
     fs::create_dir_all(&dest_tools_dir).expect("Failed to create wmc_tools directory");
 
+    // Record the compiler Cargo actually selected inside the wheel build
+    // environment, not the outer CI host. Ordinary source/crate builds opt out.
+    println!("cargo:rerun-if-env-changed=QUPRS_RECORD_WHEEL_TOOLCHAIN");
+    if env::var("QUPRS_RECORD_WHEEL_TOOLCHAIN").as_deref() == Ok("1") {
+        let rustc = env::var_os("RUSTC").expect("Cargo compiler unavailable");
+        let output = std::process::Command::new(rustc).arg("-vV").output()
+            .expect("Cannot identify wheel build compiler");
+        assert!(output.status.success(), "Cannot identify wheel build compiler");
+        fs::write(dest_tools_dir.join("quprs-rustc.txt"), output.stdout)
+            .expect("Cannot retain wheel build compiler identity");
+    }
+
     // ==========================================
     // 1. Download and install Ganak
     // ==========================================

@@ -30,6 +30,7 @@ on:
       - 'rust/Cargo.toml'
       - 'rust/python_ffi/**'
       - 'rust/quprs/src/**'
+      - '!rust/quprs/src/wmc/count_parser_tests.rs'
       - 'rust/quprs/build.rs'
       - 'rust/quprs/tests/**'
       - 'src/QuPRS/**'

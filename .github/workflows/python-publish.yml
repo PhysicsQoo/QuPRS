@@ -181,24 +181,24 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: pypi-release-admitted
-          overwrite: ${{ github.run_attempt > 1 }}
           path: ${{ runner.temp }}/admitted/python/
           if-no-files-found: error
           retention-days: 90
+          overwrite: ${{ github.run_attempt > 1 }}
       - uses: actions/upload-artifact@v4
         with:
           name: release-native-${{ github.sha }}
-          overwrite: ${{ github.run_attempt > 1 }}
           path: ${{ runner.temp }}/admitted/native/
           if-no-files-found: error
           retention-days: 90
+          overwrite: ${{ github.run_attempt > 1 }}
       - uses: actions/upload-artifact@v4
         with:
           name: release-source-admitted
-          overwrite: ${{ github.run_attempt > 1 }}
           path: ${{ runner.temp }}/admitted/source/
           if-no-files-found: error
           retention-days: 90
+          overwrite: ${{ github.run_attempt > 1 }}
 
   publish:
     name: Publish verified Python artifacts to PyPI

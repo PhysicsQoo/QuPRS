@@ -68,10 +68,10 @@ jobs:
         if: always()
         with:
           name: quprs-core
-          overwrite: ${{ github.run_attempt > 1 }}
           path: |
             web/pkg
             build-evidence
+          overwrite: ${{ github.run_attempt > 1 }}
       - name: Summarize exact-source browser core build
         if: always()
         env:
@@ -118,8 +118,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: quprs-gpmc
-          overwrite: ${{ github.run_attempt > 1 }}
           path: web/engines
+          overwrite: ${{ github.run_attempt > 1 }}
   validate:
     needs: [core, counter]
     runs-on: ubuntu-latest
@@ -233,11 +233,11 @@ jobs:
         if: always()
         with:
           name: browser-validation
-          overwrite: ${{ github.run_attempt > 1 }}
           path: ${{ runner.temp }}/qa-results
+          overwrite: ${{ github.run_attempt > 1 }}
       - uses: actions/upload-artifact@v4
         if: success()
         with:
           name: tested-browser-site
-          overwrite: ${{ github.run_attempt > 1 }}
           path: ${{ runner.temp }}/site
+          overwrite: ${{ github.run_attempt > 1 }}

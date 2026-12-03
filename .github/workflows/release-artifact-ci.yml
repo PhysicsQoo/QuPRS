@@ -115,10 +115,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: quprs-native-crate-candidate
-          overwrite: ${{ github.run_attempt > 1 }}
           path: ${{ runner.temp }}/quprs-native-crate-candidate/
           if-no-files-found: error
           retention-days: 90
+          overwrite: ${{ github.run_attempt > 1 }}
 
       - name: Check platform support statements against deployment policy
         run: |
@@ -180,10 +180,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: quprs-native-rust-source-candidate
-          overwrite: ${{ github.run_attempt > 1 }}
           path: ${{ runner.temp }}/quprs-native-source/
           if-no-files-found: error
           retention-days: 90
+          overwrite: ${{ github.run_attempt > 1 }}
 
       - name: Prepare one shared registry notice payload
         run: python scripts/seal_native_wheel_notices.py prepare --source "$RUNNER_TEMP/quprs-native-source" --payload "$RUNNER_TEMP/quprs-registry-notices/notices.zip"
@@ -191,17 +191,17 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: quprs-registry-notice-payload
-          overwrite: ${{ github.run_attempt > 1 }}
           path: ${{ runner.temp }}/quprs-registry-notices/notices.zip
           if-no-files-found: error
+          overwrite: ${{ github.run_attempt > 1 }}
 
       - name: Upload sdist artifact (for all builds - general purpose)
         uses: actions/upload-artifact@v4
         with:
           name: all-builds-dist-sdist
-          overwrite: ${{ github.run_attempt > 1 }}
           path: dist/*.tar.gz
           if-no-files-found: error
+          overwrite: ${{ github.run_attempt > 1 }}
 
   # Wheel smoke is platform-local in platform-wheel-ci.yml.
   sdist_install:

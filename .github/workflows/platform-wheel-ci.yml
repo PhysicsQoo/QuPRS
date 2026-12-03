@@ -86,17 +86,17 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: quprs-wheel-linkage-${{ inputs.os }}
-          overwrite: ${{ github.run_attempt > 1 }}
           path: ${{ runner.temp }}/quprs-wheel-linkage/
           if-no-files-found: error
+          overwrite: ${{ github.run_attempt > 1 }}
 
       - name: Upload wheel artifacts (for all builds - general purpose)
         uses: actions/upload-artifact@v4
         with:
           name: all-builds-dist-wheels-${{ inputs.os }}
-          overwrite: ${{ github.run_attempt > 1 }}
           path: ./wheelhouse/*.whl
           if-no-files-found: error
+          overwrite: ${{ github.run_attempt > 1 }}
 
   artifact_install:
     name: Wheel smoke (${{ inputs.os }}, py${{ matrix.python-version }})

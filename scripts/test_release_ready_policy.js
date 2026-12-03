@@ -142,7 +142,9 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.match(text, /python-version: \["3\.11", "3\.12", "3\.13", "3\.14"\]/);
   };
   check(common);
-  for (const text of [candidate, publisher]) {
+  assert.match(publisher, /uses: \.\/\.github\/workflows\/release-artifact-ci\.yml/);
+  assert.match(candidate, /Verify reproducible locked native crate archives without uploading/);
+  for (const text of [candidate]) {
     assert.match(text, /uses: \.\/\.github\/workflows\/platform-wheel-ci\.yml/);
     assert.match(text, /platform_wheels:\n[\s\S]*?needs: \[verify_release_ref, build_sdist\]/);
     assert.match(text, /seal_native_wheel_notices\.py prepare/);
@@ -192,11 +194,17 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.match(preflight, /CRATES_IO_PUBLISH_ENABLED" != "true"/);
     assert.match(preflight, /scripts\/prepare_admitted_release\.py/);
     assert.doesNotMatch(preflight, /cargo (?:package|publish)|maturin|cibuildwheel/);
+    const candidate = getJob(yaml, "candidate_artifacts");
+    assert.match(candidate, /!\(github\.event_name == 'push' && github\.ref_type == 'tag'\)/);
+    assert.match(candidate, /!inputs\.recover_tag/);
+    assert.match(candidate, /uses: \.\/\.github\/workflows\/release-artifact-ci\.yml/);
     for (const name of ["platform_wheels", "build_sdist", "sdist_install"]) {
-      assert.match(getJob(yaml, name), /!\(github\.event_name == 'push' && github\.ref_type == 'tag'\)/);
+      assert.doesNotMatch(yaml, new RegExp("^  " + name + ":$", "m"));
     }
-    assert.match(getJob(yaml, "verify_release_ref"), /RAWMOCS_NATIVE_DISTRIBUTION_HOLD/);
-    assert.match(getJob(yaml, "verify_release_ref"), /Verify reproducible locked native crate archives without uploading\n        if: github\.event_name != 'push' \|\| github\.ref_type != 'tag'/);
+    const tagVerify = getJob(yaml, "verify_release_ref");
+    assert.match(tagVerify, /if: \$\{\{ github\.event_name == 'push' && github\.ref_type == 'tag' \}\}/);
+    assert.match(tagVerify, /RAWMOCS_NATIVE_DISTRIBUTION_HOLD/);
+    assert.doesNotMatch(tagVerify, /cargo package/);
     assert.match(preflight, /actions\/upload-artifact@v4/);
     const uploads = preflight.split(/(?=^      - uses: actions\/upload-artifact@v4$)/m)
       .filter(block => block.startsWith("      - uses: actions/upload-artifact@v4"));
@@ -359,7 +367,7 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
   }
 
   function checkRecoveryPolicy(yaml) {
-    const ordinary = getJob(yaml, "verify_release_ref");
+    const ordinary = getJob(yaml, "candidate_artifacts");
     const recover = getJob(yaml, "recover_crates_io");
     const gh = getJob(yaml, "recover_github_release");
     assert.match(ordinary, /!inputs\.recover_tag/,

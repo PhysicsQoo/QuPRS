@@ -1,65 +1,16 @@
 name: WMC Numerical Evidence Contract
 
+
+# Manual serial numerical diagnosis. Dev Fast and the full source matrix
+# already own the three regression files; never repeat them on routine PRs.
 on:
-  pull_request:
-    branches: [dev]
-    paths:
-      - 'src/QuPRS/interface/load_qiskit.py'
-      - 'src/QuPRS/utils/wmc_solvers.py'
-      - 'src/QuPRS/config.py'
-      - 'rust/quprs/src/lib.rs'
-      - 'rust/python_ffi/src/api.rs'
-      - 'test/test_wmc_evidence_contract.py'
-      - 'test/test_numerical_tolerance_contract.py'
-      - 'test/test_wmc_tolerance_api.py'
-      - 'docs/development/wmc-evidence-policy.md'
-      - 'docs/development/wmc-numerical-tolerance.md'
-      - 'docs/development/equivalence-semantics.md'
-      - '.github/workflows/wmc-conservative-policy.yml'
-      - '.github/scripts/ci-impact-reuse.cjs'
-      - '.github/scripts/test-ci-impact-reuse.cjs'
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# Supersede only stale runs of this workflow for this PR.
-# Jobs within a run still execute independently and concurrently.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 jobs:
-  ci-impact:
-    name: Incremental CI impact / wmc-conservative-policy.yml
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      actions: read
-    outputs:
-      run_heavy: ${{ steps.resolve.outputs.run_heavy }}
-      reused_run_id: ${{ steps.resolve.outputs.reused_run_id }}
-      measured_head_sha: ${{ steps.resolve.outputs.measured_head_sha }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          persist-credentials: false
-      - name: Validate previous successful results for unchanged source
-        id: resolve
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const resolve = require('./.github/scripts/ci-impact-reuse.cjs');
-            await resolve({
-              github, context, core,
-              workflowFile: 'wmc-conservative-policy.yml',
-              requiredJobs: [{"name":"Python Rust GPMC Ganak numerical evidence","count":1}]
-            });
-
   wmc-evidence-contract:
-    needs: [ci-impact]
-    if: ${{ needs.ci-impact.outputs.run_heavy == 'true' }}
     name: Python Rust GPMC Ganak numerical evidence
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -88,8 +39,7 @@ jobs:
         uses: ./.github/actions/cache-ganak-release
       - name: Install native build requirements
         run: |
-          sudo apt-get update
-          sudo apt-get install -y cmake libgmp-dev libmpfr-dev zlib1g-dev
+          sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT sh scripts/install_linux_deps.sh --apt-packages cmake libgmp-dev libmpfr-dev zlib1g-dev
           python -m pip install 'maturin>=1.5,<2'
           export VIRTUAL_ENV="$(dirname "$(dirname "$(command -v python)")")"
           maturin develop --release -E dev

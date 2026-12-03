@@ -12,6 +12,28 @@ The `CodSpeed` workflow tracks **Simulation** benchmarks on both `main` and
 `dev` pushes, and on affected PRs. It checks five complete, nonempty shards,
 but a green CI result by itself **does not prove there is no regression**.
 
+## CI scope and Rust test organization
+
+Keep Rust production implementations separate from unit-test bodies.
+Use an explicitly test-gated child module (for example
+`#[cfg(test)] mod count_parser_tests;` and
+`wmc/count_parser_tests.rs`) for tests that need private members.
+Use crate `tests/` for public integration tests. Preserve feature
+conditions, test names, assertions and visibility when moving tests;
+do not expose internals solely for testing. A test-only path can avoid
+unrelated product builds only when its independence is established.
+Mixed or unknown production changes retain normal validation.
+
+Routine correctness belongs to Dev Fast and the protected source matrix.
+Regular performance comparison is solver-inclusive E2E; direct solver-only
+timing and independent CNF research diagnostics are opt-in.
+The WMC serial numerical diagnostic remains manually runnable; its regression
+tests already run in normal source correctness. Keep Ganak as a comparison
+solver without adding special routine workloads for it. Use real CI to
+validate meaningful changes, batch related edits into one commit/PR, and
+prefer removing duplicate work to adding new orchestration. Recheck the
+original release objectives before promoting a candidate.
+
 ## Platform support and release packaging
 
 Regular development CI verifies affected source and solver correctness.

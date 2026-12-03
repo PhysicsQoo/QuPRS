@@ -148,6 +148,10 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
   check(common);
   assert.match(publisher, /uses: \.\/\.github\/workflows\/release-artifact-ci\.yml/);
   assert.match(candidate, /Verify reproducible locked native crate archives without uploading/);
+  assert.match(candidate, /cmp "\$RUNNER_TEMP\/quprs-package-first[\s\S]*?Retain verified native crate candidate[\s\S]*?cp "\$RUNNER_TEMP\/quprs-package-first\/target\/package\/quprs-\$version\.crate"/);
+  assert.match(candidate, /"status": "CRATE_ADMISSION_PASS"/);
+  assert.match(candidate, /"distribution_authorized": False, "publication_authorized": False/);
+  assert.match(candidate, /name: quprs-native-crate-candidate\n\s+path: \$\{\{ runner\.temp \}\}\/quprs-native-crate-candidate\//);
   for (const text of [candidate]) {
     assert.match(text, /uses: \.\/\.github\/workflows\/platform-wheel-ci\.yml/);
     assert.match(text, /platform_wheels:\n[\s\S]*?needs: \[verify_release_ref, build_sdist\]/);

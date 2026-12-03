@@ -304,6 +304,13 @@ class CrateProducerTests(unittest.TestCase):
         with patch("prepare_admitted_release.api",side_effect=[jobs,artifacts]):
             self.assertEqual(resolve_crate_pin(approval,request,producer),
                              {**approval["crate"],"artifact_id":17,"run_id":42,"zip_sha256":"c"*64})
+        from prepare_admitted_release import require_release_ready
+        request2={**request,"browser_producer_run":43,"source_relink_run":42,"final_smoke_run":42}
+        delivery_job={**jobs["jobs"][0],"name":"Release-Ready / Delivery candidate"}
+        with patch("prepare_admitted_release.api",return_value={"total_count":2,"jobs":[*jobs["jobs"],delivery_job]}):
+            self.assertEqual(require_release_ready(request2,producer),42)
+        with patch("prepare_admitted_release.api",return_value=jobs), self.assertRaisesRegex(ValueError,"release delivery producer required check"):
+            require_release_ready(request2,producer)
         for bad in ({**producer,"path":".github/workflows/python-publish.yml"},
                     {**producer,"head_sha":"d"*40},{**producer,"pull_requests":[]}):
             with self.assertRaises(ValueError):
@@ -567,11 +574,24 @@ class WheelDeliveryTests(unittest.TestCase):
                 with zipfile.ZipFile(path,"w") as z:
                     for n,b in members.items():z.writestr(n,b)
             write_site(tested_zip,site);write_site(prepared_zip,prepared)
-            request={"version":version,"status":"RELEASE_REQUEST_CANDIDATE_ONLY","engineering_tree":tree,
-                "revision":rev,"dev_revision":rev,"distribution_authorized":False,"publication_authorized":False,
-                "source_archive":{"name":source.name,"sha256":srcsha},"wheels":wheels,"sdist":{},
-                "offline_source_browser_receipt_sha256":sha(offraw),"tested_browser_zip_sha256":file_sha(tested_zip),
-                "prepared_browser_zip_sha256":file_sha(prepared_zip)}
+            from prepare_release_candidate import make_request
+            stage={"version":version,"tree":tree,"revision":rev,"run":42,"browser_run":43,
+                   "browser_inputs":{},"producer_revision":rev,
+                   "sdist":{"name":"quprs-"+version+".tar.gz","sha256":sha(b"sdist")}}
+            binding={"tree":tree,"revision":rev,"status":"VERSIONED_ARTIFACT_BINDING_CANDIDATE_ONLY",
+                     "errors":[],"distribution_authorized":False,"publication_authorized":False,
+                     "sdist_sha256":stage["sdist"]["sha256"],
+                     "wheels":[{"wheel":name,"platform":row["platform"],"staged_wheel_sha256":row["sha256"],
+                                "versioned_wheel":row["sha256"]} for name,row in wheels.items()]}
+            pins={k:{"artifact_id":i,"run_id":42,"zip_sha256":sha(k.encode())}
+                  for i,k in enumerate(("binding","source","relink"),1)}
+            request=make_request(stage,binding,source,offraw,tested_zip,prepared_zip,pins)
+            self.assertEqual(set(request["inputs"]),{"binding","source","relink"})
+            self.assertEqual(request["producer_run"],42)
+            self.assertFalse(request["publication_authorized"])
+            with self.assertRaisesRegex(ValueError,"same-run candidate artifacts"):
+                make_request(stage,binding,source,offraw,tested_zip,prepared_zip,
+                             {**pins,"source":{**pins["source"],"run_id":43}})
             raw=encode(request)
             args=(history,raw,dist,source,relink,offline,tested_zip,prepared_zip)
             final=root/"final";again=root/"again"

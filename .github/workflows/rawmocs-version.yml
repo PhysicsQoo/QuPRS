@@ -31,6 +31,8 @@ on:
       - 'rust/python_ffi/**'
       - 'rust/quprs/src/**'
       - '!rust/quprs/src/wmc/count_parser_tests.rs'
+      - '!rust/quprs/src/wmc/repeated_precise_weight_tests.rs'
+      - '!rust/quprs/src/wmc/exact_unweighted_count_tests.rs'
       - 'rust/quprs/build.rs'
       - 'rust/quprs/tests/**'
       - 'src/QuPRS/**'

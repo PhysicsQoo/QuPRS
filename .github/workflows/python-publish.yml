@@ -72,68 +72,40 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Check Cargo/Python version and tagged main commit
+      - name: Verify signed release tag, version and current main
         shell: bash
         env:
-          RELEASE_EVENT: ${{ github.event_name }}
-          RELEASE_REF_NAME: ${{ github.ref_name }}
-          RELEASE_REF_TYPE: ${{ github.ref_type }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          python - <<'PY'
-          import os
-          import re
-          import tomllib
-          from pathlib import Path
+          expected_tag="$(python3 scripts/release_version.py --kind tag)"
+          test "$GITHUB_REF_NAME" = "$expected_tag" || {
+            echo "::error::Expected $expected_tag, got $GITHUB_REF_NAME"; exit 1;
+          }
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          tag_commit="$(git rev-parse HEAD)"
+          test "$tag_commit" = "$GITHUB_SHA"
+          test "$tag_commit" = "$(git rev-parse refs/remotes/origin/main)"
+          tag_ref="refs/tags/$expected_tag"
+          test "$(git cat-file -t "$tag_ref")" = tag
+          tag_object="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$expected_tag" --jq .object.sha)"
+          test "$(git rev-parse "$tag_ref")" = "$tag_object"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_object" --jq .object.sha)" = "$tag_commit"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_object" --jq .verification.verified)" = true
 
+      - name: Require current immutable distribution approval before tag admission
+        run: |
+          python3 - <<'PY'
+          import os
           import sys
           sys.path.insert(0, "scripts")
-          from release_version import python_from_cargo
-          cargo = tomllib.loads(Path("rust/Cargo.toml").read_text())
-          workspace_version = cargo["workspace"]["package"]["version"]
-          version_module = Path("src/QuPRS/_version.py").read_text()
-          match = re.search(r'^__version__\s*=\s*"([^"]+)"', version_module, re.MULTILINE)
-          if not match or match.group(1) != python_from_cargo(workspace_version):
-              raise SystemExit(
-                  f"Cargo version {workspace_version} != Python version "
-                  f"{match.group(1) if match else '<missing>'}"
-              )
-
-          if os.environ["RELEASE_EVENT"] == "push" and os.environ["RELEASE_REF_TYPE"] == "tag":
-              expected_tag = f"v{workspace_version}"
-              actual_tag = os.environ["RELEASE_REF_NAME"]
-              if actual_tag != expected_tag:
-                  raise SystemExit(
-                      f"Tag {actual_tag!r} != expected {expected_tag!r}"
-                  )
-              print(f"Release version verified: {expected_tag}")
-          elif os.environ["RELEASE_EVENT"] == "workflow_dispatch" or (
-              os.environ["RELEASE_EVENT"] == "push"
-              and os.environ["RELEASE_REF_TYPE"] == "branch"
-          ):
-              print(f"Packaging dry-run for version {workspace_version}; no publishing")
-          else:
-              print(f"PR-only preflight for version {workspace_version}; no build or publish")
+          from prepare_admitted_release import approval, REQUEST_PATH, require
+          a = approval(REQUEST_PATH)
+          expected = os.environ["GITHUB_REF_NAME"]
+          actual = "v" + a["version"]
+          require(actual == expected,
+                  f"RAWMOCS_NATIVE_DISTRIBUTION_HOLD: expected approval for {expected}, got {actual}")
           PY
-
-          if [[ "$RELEASE_EVENT" == "push" && "$RELEASE_REF_TYPE" == "tag" ]]; then
-            # Tag must point to latest protected main commit, not a feature
-            # branch or an outdated main ancestor.
-            git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
-            tag_commit="$(git rev-parse HEAD)"
-            main_commit="$(git rev-parse refs/remotes/origin/main)"
-            echo "Release tag commit: $tag_commit"
-            echo "Current main commit: $main_commit"
-            if [[ "$tag_commit" != "$main_commit" ]]; then
-              echo "::error::Release tag must point at the current main HEAD"
-              exit 1
-            fi
-          fi
-
-      - name: Require explicit immutable distribution approval before tag admission
-        if: github.event_name == 'push' && github.ref_type == 'tag'
-        run: |
-          test -s releases/stable-request.json || { echo "::error::RAWMOCS_NATIVE_DISTRIBUTION_HOLD: no approved immutable release request"; exit 1; }
 
       - name: Verify release publication safety policy
         run: |

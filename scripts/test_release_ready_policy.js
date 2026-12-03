@@ -223,6 +223,16 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     const tagVerify = getJob(yaml, "verify_release_ref");
     assert.match(tagVerify, /if: \$\{\{ github\.event_name == 'push' && github\.ref_type == 'tag' \}\}/);
     assert.match(tagVerify, /RAWMOCS_NATIVE_DISTRIBUTION_HOLD/);
+    assert.match(tagVerify, /scripts\/release_version\.py --kind tag/);
+    assert.match(tagVerify, /test "\$tag_commit" = "\$GITHUB_SHA"/);
+    assert.match(tagVerify, /test "\$tag_commit" = "\$\(git rev-parse refs\/remotes\/origin\/main\)"/);
+    assert.match(tagVerify, /test "\$\(git cat-file -t "\$tag_ref"\)" = tag/);
+    assert.match(tagVerify, /git\/ref\/tags\/\$expected_tag/);
+    assert.match(tagVerify, /test "\$\(git rev-parse "\$tag_ref"\)" = "\$tag_object"/);
+    assert.match(tagVerify, /git\/tags\/\$tag_object" --jq \.object\.sha\)" = "\$tag_commit"/);
+    assert.match(tagVerify, /git\/tags\/\$tag_object" --jq \.verification\.verified\)" = true/);
+    assert.match(tagVerify, /a = approval\(REQUEST_PATH\)/);
+    assert.match(tagVerify, /require\(actual == expected,/);
     assert.doesNotMatch(tagVerify, /cargo package/);
     assert.match(preflight, /actions\/upload-artifact@v4/);
     const uploads = preflight.split(/(?=^      - uses: actions\/upload-artifact@v4$)/m)

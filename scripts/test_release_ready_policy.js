@@ -22,7 +22,8 @@ const platforms = ["ubuntu-latest", "ubuntu-24.04-arm", "macos-15-intel", "macos
 const versions = ["3.11", "3.12", "3.13", "3.14"];
 const prefix = os => "Installed artifacts / Platform wheels ("+os+") / ";
 const matrix = () => [
-  ...Array.from({length:16}, (_,i) => job("Source correctness / build ("+i+")")),
+  job("Source correctness / Pytest push source admission"),
+  ...platforms.flatMap(os => versions.map(py => job(`Source correctness / build (${py}, ${os})`))),
   job("Installed artifacts / Verify version and release ref"),
   ...platforms.map(os => job(prefix(os)+"Build wheels on "+os)),
   job("Installed artifacts / Build source distribution"),
@@ -44,6 +45,7 @@ async function simulate(scenario) {
   const github = {paginate:async()=>items, rest:{actions:{listJobsForWorkflowRun:()=>{}}}};
   const processMock = {env:{
     SOURCE_RESULT:scenario.sourceResult||"success",
+    SOURCE_REUSED_RUN:scenario.reused||"",
     ARTIFACT_RESULT:scenario.artifactResult||"success",
     PARITY_RESULT:scenario.parityResult||"success",
     NEGATIVE_RESULT:scenario.negativeResult||"success",
@@ -53,12 +55,28 @@ async function simulate(scenario) {
 }
 async function main() {
   const base = matrix();
+  const reusedJobs = base.filter(j=>!j.name.startsWith("Source correctness / build ("));
+  const skippedParent = {...job("Source correctness / build"), conclusion:"skipped"};
+  const skippedMatrix = base.map(j=>j.name.startsWith("Source correctness / build (")?{...j,conclusion:"skipped"}:j);
   const cases = [
     ["valid dev-to-main promotion",{},false],
     ["valid feature-to-dev integration",{target:"dev",source:"feat/feature"},false],
     ["reject feature-to-main",{source:"feat/unreviewed"},true],
     ["reject forked dev-to-main",{fullName:"DifferentOrg/QuPRS"},true],
-    ["reject missing source shard",{jobs:base.filter(x=>x.name!=="Source correctness / build (4)")},true],
+    ["reject missing source shard",{jobs:base.filter(x=>x.name!=="Source correctness / build (3.12, ubuntu-latest)")},true],
+    ["reject duplicate source shard",{jobs:base.map(x=>x.name==="Source correctness / build (3.12, ubuntu-latest)"?job("Source correctness / build (3.11, ubuntu-latest)"):x)},true],
+    ["accept verified dev matrix",{jobs:reusedJobs,reused:"12345"},false],
+    ["accept verified reuse with skipped parent",{jobs:[...reusedJobs,skippedParent],reused:"12345"},false],
+    ["accept verified reuse with skipped matrix",{jobs:skippedMatrix,reused:"12345"},false],
+    ["reject skipped parent without proof",{jobs:[...reusedJobs,skippedParent]},true],
+    ["reject failed parent despite proof",{jobs:[...reusedJobs,{...skippedParent,conclusion:"failure"}],reused:"12345"},true],
+    ["reject partial skipped matrix",{jobs:[...reusedJobs,{...base[1],conclusion:"skipped"}],reused:"12345"},true],
+    ["reject duplicate skipped slots",{jobs:skippedMatrix.map(j=>j.name==="Source correctness / build (3.12, ubuntu-latest)"?{...j,name:"Source correctness / build (3.11, ubuntu-latest)"}:j),reused:"12345"},true],
+    ["reject absent reuse proof",{jobs:reusedJobs},true],
+    ["reject invalid reuse ID",{jobs:reusedJobs,reused:"invalid"},true],
+    ["reject reuse with failed admission",{jobs:reusedJobs.map(x=>x.name.startsWith("Source correctness /")?{...x,conclusion:"failure"}:x),reused:"12345"},true],
+    ["reject reuse with allocated source shards",{jobs:base,reused:"12345"},true],
+    ["reject reuse on feature PR",{target:"dev",source:"feature",jobs:reusedJobs,reused:"12345"},true],
     ["reject missing wheel smoke",{jobs:base.filter(x=>x.name!==prefix("macos-15-intel")+"Wheel smoke (macos-15-intel, py3.11)")},true],
     ["reject skipped sdist smoke",{jobs:base.map(x=>x.name==="Installed artifacts / Sdist smoke (1)"?{...x,conclusion:"skipped"}:x)},true],
     ["reject incomplete job",{jobs:base.map(x=>x.name===prefix("ubuntu-latest")+"Wheel smoke (ubuntu-latest, py3.12)"?{...x,status:"in_progress",conclusion:null}:x)},true],
@@ -74,7 +92,7 @@ async function main() {
     assert.equal(errors.length>0,shouldFail, name+" produced "+errors.length+" error(s)");
     console.log("PASS "+name+": "+(shouldFail?"rejected":"accepted"));
   }
-  console.log("Release policy 14 positive/negative scenarios passed");
+  console.log(`Release policy ${cases.length} positive/negative scenarios passed`);
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});
 

@@ -66,65 +66,38 @@ def main() -> None:
     hh = QuantumCircuit(1)
     hh.h(0)
     hh.h(0)
-    phased = QuantumCircuit(1)
-    # XZXZ = -I: a genuine gate-derived global phase that QASM2 preserves.
-    for gate in ("x", "z", "x", "z"):
-        getattr(phased, gate)(0)
     inequivalent = QuantumCircuit(1)
     inequivalent.x(0)
-
-    cases = [
-        ("equivalent", hh, True),
-        ("global_phase", phased, True),
-        ("inequivalent", inequivalent, False),
-    ]
     measurements = []
-    for label, circuit, should_match in cases:
-        oracle = Operator(identity).equiv(Operator(circuit))
-        if oracle != should_match:
-            raise AssertionError(f"Qiskit Operator oracle disagrees: {label} {oracle}")
-        for solver in ("ganak", "gpmc"):
-            for backend in ("python", "rust"):
-                result = check_equivalence(
-                    identity, circuit, method="wmc_only",
-                    tool_name=solver, backend=backend, timeout=60,
-                )
-                valid = (
-                    result.equivalent in {"equivalent", "equivalent*"}
-                    if should_match else result.equivalent == "not_equivalent"
-                )
-                if not valid or result.tool_name != solver or result.tool_time is None:
-                    raise AssertionError(
-                        f"{label}: {solver}/{backend}, status={result.equivalent}, "
-                        f"solver_used={result.tool_name}, tool_time={result.tool_time}"
-                    )
-                measurements.append({
-                    "case": label, "backend": backend, "solver": solver,
-                    "equivalent": result.equivalent, "tool_time": result.tool_time,
-                })
+
+    # Source pytest owns the full circuit/solver/backend/strategy matrix.
+    # Here exercise both bundled external solver entry points in the installed
+    # Python backend. The native backend is exercised by the scalar probes below.
+    for solver in ("ganak", "gpmc"):
+        for label, circuit, should_match in (
+            ("equivalent", hh, True), ("inequivalent", inequivalent, False),
+        ):
+            if Operator(identity).equiv(Operator(circuit)) != should_match:
+                raise AssertionError(f"Qiskit Operator oracle disagrees: {label}")
+            result = check_equivalence(
+                identity, circuit, method="wmc_only", tool_name=solver,
+                backend="python", timeout=60,
+            )
+            valid = (result.equivalent in {"equivalent", "equivalent*"}
+                     if should_match else result.equivalent == "not_equivalent")
+            if not valid or result.tool_name != solver or result.tool_time is None:
+                raise AssertionError(f"Installed Python solver failed: {label}, {solver}, {result}")
+            measurements.append({"case": label, "backend": "python", "solver": solver,
+                                 "equivalent": result.equivalent, "tool_time": result.tool_time})
+
     if args.require_rawmocs_native:
-        # Rust selection must work independently of the optional CP312
-        # Python package, including when installed under Python 3.11/3.13/3.14.
+        # The distribution must work before the optional Python wheel is installed.
         import importlib.util
         if importlib.util.find_spec("rawmocs") is not None:
             raise AssertionError("Native-only smoke must not rely on Python rawmocs")
-        for label, circuit, should_match in cases:
-            for safe_mode in (False, True):
-                result = check_equivalence(
-                    identity, circuit, method="wmc_only", tool_name="rawmocs",
-                    backend="rust", timeout=60, safe_mode=safe_mode,
-                )
-                valid = (result.equivalent in {"equivalent", "equivalent*"}
-                         if should_match else result.equivalent == "not_equivalent")
-                if not valid or result.tool_name != "rawmocs" or not result.wmc_solver_invoked:
-                    raise AssertionError(f"Installed native RaWMoCS failed: {label}, safe={safe_mode}, {result}")
-                measurements.append({"case": label, "backend": "rust", "solver": "rawmocs",
-                                     "safe_mode": safe_mode, "equivalent": result.equivalent})
-        print("QUPRS_INSTALLED_RAWMOCS_NATIVE_PASS", flush=True)
 
-    # Finite Qiskit scalar phase is transported separately from QASM.
-    # Require the exact RR label as well as projective WMC equivalence,
-    # and retain a genuine negative and an invalid symbolic input.
+    # The scalar RR/invalid-input contract is independent of the selected WMC
+    # solver. Exercise the installed direct and isolated entry points once each.
     from qiskit.circuit import Parameter
     explicit_phase = QuantumCircuit(1)
     explicit_phase.global_phase = 0.25
@@ -132,48 +105,53 @@ def main() -> None:
     phased_neq.x(0)
     unbound = QuantumCircuit(1)
     unbound.global_phase = Parameter("phi")
-    solvers = ("ganak", "gpmc", "rawmocs") if args.require_rawmocs_native else ("ganak", "gpmc")
-    # Ganak's printed complex counts have a known coarse numerical
-    # resolution. Use an exactly representable quarter-turn for its WMC
-    # smoke, not an arbitrary phase at a tolerance it cannot certify.
-    # Arbitrary 0.25 radians remains required for RR, GPMC and RaWMoCS.
+    for safe_mode in (False, True):
+        common = dict(tool_name="gpmc", backend="rust", timeout=60,
+                      safe_mode=safe_mode, strategy="Naive")
+        rr = check_equivalence(identity, explicit_phase, method="reduction_rules", **common)
+        if rr.equivalent != "equivalent*" or rr.wmc_solver_invoked:
+            raise AssertionError(f"Installed scalar RR label mismatch: safe={safe_mode}, {rr}")
+        try:
+            check_equivalence(unbound, identity, method="reduction_rules", **common)
+        except ValueError as exc:
+            if "bound numeric" not in str(exc) or "global_phase" not in str(exc):
+                raise
+        else:
+            raise AssertionError("Unbound scalar phase must fail closed")
+
+    # One isolated positive and one direct negative per actual native solver
+    # cover scalar transport and both execution paths without a Cartesian replay.
+    # Ganak needs the exactly representable quarter-turn used by the old smoke.
     import math
     ganak_phase = QuantumCircuit(1)
     ganak_phase.global_phase = math.pi / 2
     ganak_neq = ganak_phase.copy()
     ganak_neq.x(0)
+    solvers = ("ganak", "gpmc", "rawmocs") if args.require_rawmocs_native else ("ganak", "gpmc")
     for solver in solvers:
-        for safe_mode in (False, True):
-            common = dict(tool_name=solver, backend="rust", timeout=60,
-                          safe_mode=safe_mode, strategy="Naive")
-            rr = check_equivalence(identity, explicit_phase, method="reduction_rules", **common)
-            if rr.equivalent != "equivalent*" or rr.wmc_solver_invoked:
-                raise AssertionError(f"Installed scalar RR label mismatch: {solver}, {rr}")
-            wmc_phase, wmc_neq = ((ganak_phase, ganak_neq)
-                                  if solver == "ganak" else (explicit_phase, phased_neq))
-            for label, circuit, expected_projective in (
-                ("explicit_scalar", wmc_phase, True),
-                ("explicit_scalar_neq", wmc_neq, False),
-            ):
-                if Operator(identity).equiv(Operator(circuit)) != expected_projective:
-                    raise AssertionError(f"Scalar oracle mismatch: {label}")
-                result = check_equivalence(identity, circuit, method="wmc_only", **common)
-                valid = (result.equivalent in {"equivalent", "equivalent*"}
-                         if expected_projective else result.equivalent == "not_equivalent")
-                if not valid or result.tool_name != solver or not result.wmc_solver_invoked:
-                    raise AssertionError(f"Installed scalar WMC mismatch: {label}, {solver}, {result}")
-                measurements.append({"case": label, "backend": "rust", "solver": solver,
-                                     "safe_mode": safe_mode, "equivalent": result.equivalent,
-                                     "scalar_radians": float(circuit.global_phase)})
-            try:
-                check_equivalence(unbound, identity, method="reduction_rules", **common)
-            except ValueError as exc:
-                if "bound numeric" not in str(exc) or "global_phase" not in str(exc):
-                    raise
-            else:
-                raise AssertionError("Unbound scalar phase must fail closed")
+        wmc_phase, wmc_neq = ((ganak_phase, ganak_neq)
+                              if solver == "ganak" else (explicit_phase, phased_neq))
+        for label, circuit, should_match, safe_mode in (
+            ("explicit_scalar", wmc_phase, True, True),
+            ("explicit_scalar_neq", wmc_neq, False, False),
+        ):
+            if Operator(identity).equiv(Operator(circuit)) != should_match:
+                raise AssertionError(f"Scalar oracle mismatch: {label}")
+            result = check_equivalence(
+                identity, circuit, method="wmc_only", tool_name=solver,
+                backend="rust", timeout=60, safe_mode=safe_mode, strategy="Naive",
+            )
+            valid = (result.equivalent in {"equivalent", "equivalent*"}
+                     if should_match else result.equivalent == "not_equivalent")
+            if not valid or result.tool_name != solver or not result.wmc_solver_invoked:
+                raise AssertionError(f"Installed scalar WMC mismatch: {label}, {solver}, {result}")
+            measurements.append({"case": label, "backend": "rust", "solver": solver,
+                                 "safe_mode": safe_mode, "equivalent": result.equivalent,
+                                 "scalar_radians": float(circuit.global_phase)})
     if float(explicit_phase.global_phase) != 0.25 or float(phased_neq.global_phase) != 0.25:
         raise AssertionError("Scalar transport mutated caller circuit")
+    if args.require_rawmocs_native:
+        print("QUPRS_INSTALLED_RAWMOCS_NATIVE_PASS", flush=True)
     print("QUPRS_INSTALLED_SCALAR_TRANSPORT_PASS", flush=True)
 
     # Exercise the *installed archive's* private Python/Rust isolation
@@ -189,10 +167,8 @@ def main() -> None:
         if not helper.is_file() or not helper.resolve().is_relative_to(site):
             raise AssertionError(f"Missing installed Rust Worker helper: {helper}")
 
-    isolated_cases = (
-        ("equivalent", identity, "equivalent"),
-        ("inequivalent", inequivalent, "not_equivalent"),
-    )
+    # Positive RR already ran in both modes above. Keep the negative IPC witness.
+    isolated_cases = (("inequivalent", inequivalent, "not_equivalent"),)
     for label, circuit, expected_status in isolated_cases:
         common = dict(
             backend="rust", method="reduction_rules", timeout=60,

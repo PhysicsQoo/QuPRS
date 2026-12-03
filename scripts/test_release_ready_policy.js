@@ -299,6 +299,13 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     const tagVerify = getJob(yaml, "verify_release_ref");
     assert.match(tagVerify, /if: \$\{\{ github\.event_name == 'push' && github\.ref_type == 'tag' \}\}/);
     assert.match(tagVerify, /RAWMOCS_NATIVE_DISTRIBUTION_HOLD/);
+    // Full history checkout must explicitly select the commit, not the
+    // implicit tag event ref+peeled SHA combination that rewrites a signed tag.
+    for (const block of [tagVerify, preflight]) {
+      assert.match(block, /uses: actions\/checkout@v4\n        with:\n(?:          #[^\n]*\n)*          ref: \$\{\{ github\.sha \}\}\n          fetch-depth: 0/);
+    }
+    assert.match(tagVerify, /test "\$\(git rev-parse HEAD\)" = "\$GITHUB_SHA"/);
+    assert.match(tagVerify, /test "\$\(git cat-file -t "\$tag_obj"\)" = tag/);
     assert.match(tagVerify, /git\/ref\/tags\/\$GITHUB_REF_NAME/);
     assert.match(tagVerify, /git\/tags\/\$tag_obj/);
     assert.match(tagVerify, /\.object\.sha == \$head and \.verification\.verified == true/);
@@ -414,6 +421,11 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
   }
   checkDualReleasePolicy(publishYaml);
   for (const [name, mutation] of [
+    ["implicit event checkout may peel annotated tag", x => x.replace(
+      "          ref: ${{ github.sha }}\n          fetch-depth: 0", "          fetch-depth: 0")],
+    ["fallback preflight may peel annotated tag", x => x.replace(
+      /(  rust_preflight:[\s\S]*?uses: actions\/checkout@v4\n        with:\n)          ref: \$\{\{ github\.sha \}\}\n/,
+      "$1")],
     ["ordinary publisher skips signed tag verification", x => x.replace(
       "git/tags/$tag_obj", "missing-tag-verification")],
     ["ordinary publisher accepts unverified signature", x => x.replace(

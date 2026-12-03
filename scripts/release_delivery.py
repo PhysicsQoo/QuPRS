@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Replay admitted notice-only release bytes; never build or grant approval."""
+"""Generate and replay notice-only delivery candidates; never build or grant approval."""
 import base64
 import csv
 import email.parser
@@ -65,6 +65,57 @@ def check_wheel(original,modified,row,delivery):
     require(y[notice].startswith(x[notice]) and all(v.encode() in y[notice] for v in (delivery["source_url"],delivery["source_sha256"],delivery["guide_url"])),"notice attribution/source pointers")
     require(row["native_members"] and all(n in x and sha(x[n])==h==sha(y[n]) for n,h in row["native_members"].items()),"native member identity")
     verify_record(x,record);verify_record(y,record)
+
+def seal_delivery_wheel(original,name,row,delivery,notice_add):
+    """Generate reviewed-delivery candidate bytes from an already bound wheel.
+
+    No compilation, publication, or distribution authority is conferred.
+    """
+    from release_relink_delta import native_members
+    require(Path(name).name==name and name.endswith(".whl"),"wheel filename")
+    require(sha(original)==row["sha256"],"bound wheel digest")
+    for field in ("source_url","guide_url"):
+        url=delivery[field]
+        require(url.startswith("https://") and not any(c in url for c in "\r\n"),"invalid delivery URL")
+    require(re.fullmatch(r"[a-f0-9]{64}",delivery["source_sha256"]) is not None,"source digest")
+    require(all(delivery[k].encode() in notice_add for k in ("source_url","source_sha256","guide_url")),"notice source pointers")
+    with zipfile.ZipFile(io.BytesIO(original)) as src:
+        e=entries(src)
+        metadata,=[n for n in e if n.endswith(".dist-info/METADATA")]
+        prefix=metadata.removesuffix("METADATA")
+        notice=prefix+"licenses/NOTICE.md"
+        record=prefix+"RECORD"
+        require(not any(n in e for n in (record+".jws",record+".p7s")),"signed wheel")
+        verify_record(e,record)
+        header,sep,body=e[metadata].partition(b"\n\n")
+        require(sep and b"Project-URL: Corresponding Source," not in header
+                and b"Project-URL: Rebuild and Relink," not in header
+                and b"## Corresponding source and relinking" not in e[notice],"duplicate delivery pointers")
+        e[metadata]=header+b"\nProject-URL: Corresponding Source, "+delivery["source_url"].encode()+b"\nProject-URL: Rebuild and Relink, "+delivery["guide_url"].encode()+sep+body
+        e[notice]+=notice_add
+        lines=io.StringIO(newline="")
+        writer=csv.writer(lines,lineterminator="\n")
+        for n,data in sorted(e.items()):
+            digest="sha256="+base64.urlsafe_b64encode(hashlib.sha256(data).digest()).decode().rstrip("=")
+            writer.writerow((n,"","") if n==record else (n,digest,len(data)))
+        e[record]=lines.getvalue().encode()
+        verify_record(e,record)
+        meta=email.parser.BytesParser().parsebytes(e[metadata])
+        licenses=meta.get_all("License-File",[])
+        require(licenses and len(licenses)==len(set(licenses))
+                and all(prefix+"licenses/"+n in e for n in licenses),"license declaration payload")
+        output=io.BytesIO()
+        with zipfile.ZipFile(output,"w") as dst:
+            for info in src.infolist():
+                dst.writestr(info,b"" if info.is_dir() else e[info.filename],compresslevel=1)
+    modified=output.getvalue()
+    result={"filename":name,"platform":row["platform"],"original_sha256":sha(original),
+            "sha256":sha(modified),"changed_files":sorted((metadata,notice,record)),
+            "unchanged_files":len(e)-3,"native_members":native_members(original),
+            "license_file_count":len(licenses),"metadata":metadata,"notice":notice}
+    check_wheel(original,modified,result,delivery)
+    return modified,result
+
 
 def check_site(data,d):
     b=d["browser"];require(sha(data)==b["sha256"],"Browser ZIP SHA")

@@ -111,6 +111,9 @@ source and installed-artifact matrices. Do not rerun the source matrix on
 `main` pushes after this mandatory acceptance. Keep the native required
 check and PR-only ruleset active, without bypass; merge only the current
 validated promotion tree (require the branch to be up to date before merging).
+Wait for the existing exact-tree dev Pytest source run to complete successfully
+before opening a dev-to-main promotion PR, so Release-Ready can reuse it.
+Do not add a waiting job or rerun a completed matrix to enforce this order.
 Dev push tests and explicit manual validation remain available. Generated Python stubs and native
 Rustdoc must represent the exact matching source version.
 
@@ -137,7 +140,9 @@ The signed Tag publisher calls the existing Docker workflow after the exact
 corresponding source is publicly verified, in parallel with Python/Rust
 publication. Stable Pages follows the package registries. The Docker final
 image inherits the tester stage; do not schedule a second tester build for a
-signed release. The official GitHub Release job checks
+signed release. Release image builds may import compatible cache layers but
+never export a Tag-scoped build cache on the publication critical path.
+The official GitHub Release job checks
 every required job result and Docker, Docs and Browser readback output before
 creating or publishing the Release. A skipped or failed lane cannot authorize
 the official Release. External registries and Pages are not an atomic transaction:
@@ -180,8 +185,8 @@ or a concrete risk that warrants separate isolation.
 
 ### Release candidate for high-risk delivery changes
 
-For v0.18.4, the next publication is `v0.18.4-rc.1` (Python
-`0.18.4rc1`), not the final stable version. Prove the actual Tag-driven
+For v0.18.4, RC1 was published after a source readback retry. The next
+publication is `v0.18.4-rc.2` (Python `0.18.4rc2`), not the final stable version. Prove the actual Tag-driven
 publication and public readbacks before promoting `v0.18.4`. If a defect
 requires another candidate, increment the RC number; do not overwrite
 immutable published archives. Keep RC releases marked prerelease, never

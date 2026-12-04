@@ -177,10 +177,12 @@ jobs:
             test "$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_object" --jq .verification.verified)" = true
             if [[ "$GITHUB_EVENT_NAME" == push ]]; then
               # The same signed Tag caller has already admitted the exact bytes.
-              echo "publisher_run=$GITHUB_RUN_ID" >> "$GITHUB_OUTPUT"
-              echo "source_sha=$source_sha" >> "$GITHUB_OUTPUT"
-              echo "auto_admission=true" >> "$GITHUB_OUTPUT"
-              echo "artifact_mode=true" >> "$GITHUB_OUTPUT"
+              {
+                echo "publisher_run=$GITHUB_RUN_ID"
+                echo "source_sha=$source_sha"
+                echo "auto_admission=true"
+                echo "artifact_mode=true"
+              } >> "$GITHUB_OUTPUT"
               exit 0
             fi
             release_state="$(gh release view "$RELEASE_TAG" --json isDraft,isPrerelease --jq '[.isDraft,.isPrerelease] | tostring')"

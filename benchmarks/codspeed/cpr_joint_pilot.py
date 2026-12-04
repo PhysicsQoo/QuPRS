@@ -61,7 +61,7 @@ def audit():
     path = OUT / "evidence.json"
     result = json.loads(path.read_text())
     run_id = os.environ["CODSPEED_RUN_ID"]
-    expected = {f"e2e-{case}-{arm}-{solver}" for case, _, _ in CASES for solver in SOLVERS}
+    expected = {f"e2e-{case}-{arm}-{solver}" for case, arm in CASES for solver in SOLVERS}
     if not run_id or result["sha"] != os.environ["HEAD_SHA"] or set(result["cases"]) != expected:
         raise ValueError("Missing or mismatched Simulation evidence")
     for label, row in result["cases"].items():

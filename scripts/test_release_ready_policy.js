@@ -48,7 +48,6 @@ async function simulate(scenario) {
     SOURCE_RESULT:scenario.sourceResult||"success",
     SOURCE_REUSED_RUN:scenario.reused||"",
     ARTIFACT_RESULT:scenario.artifactResult||"success",
-    TAG_REBUILD:scenario.tagRebuild ? "true" : "false",
   }};
   await evaluate(github,context,core,processMock);
   return failures;
@@ -58,16 +57,7 @@ async function main() {
   const reusedJobs = base.filter(j=>!j.name.startsWith("Source correctness / build ("));
   const skippedParent = {...job("Source correctness / build"), conclusion:"skipped"};
   const skippedMatrix = base.map(j=>j.name.startsWith("Source correctness / build (")?{...j,conclusion:"skipped"}:j);
-  const rebuildJobs = base.map(j=>({...j,name:"Rebuild missing release candidate / "+j.name}));
-  const rebuild = {eventName:"push",tagRebuild:true,jobs:rebuildJobs};
   const cases = [
-    ["valid signed-Tag rebuild gate",rebuild,false],
-    ["reject rebuild from branch",{...rebuild,ref:"refs/heads/main"},true],
-    ["reject rebuild from PR",{...rebuild,eventName:"pull_request"},true],
-    ["reject rebuild with unprefixed borrowed jobs",{...rebuild,jobs:base},true],
-    ["reject rebuild missing wheel smoke",{...rebuild,jobs:rebuildJobs.filter(j=>!j.name.endsWith("Wheel smoke (macos-15, py3.14)"))},true],
-    ["reject rebuild with failed source gate",{...rebuild,sourceResult:"failure"},true],
-    ["reject rebuild claiming PR source reuse",{...rebuild,reused:"42"},true],
     ["valid dev-to-main promotion",{},false],
     ["valid feature-to-dev integration",{target:"dev",source:"feat/feature"},false],
     ["reject feature-to-main",{source:"feat/unreviewed"},true],
@@ -112,10 +102,9 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
   const publish = fs.readFileSync(".github/workflows/python-publish.yml", "utf8");
   const release = fs.readFileSync(".github/workflows/release-ready-main.yml", "utf8");
   const artifact = fs.readFileSync(".github/workflows/release-artifact-ci.yml", "utf8");
-  const prClause = artifact.split(/^  pull_request:/m)[1]?.split(/^\S/m)[0] || "";
   assert.doesNotMatch(publish, /^  pull_request:/m, "Publisher must not own a PR matrix");
-  assert.match(prClause, /\n    branches: \[dev\]/,
-    "Read-only packaging PR CI must be scoped to dev, not main release PRs");
+  assert.doesNotMatch(artifact, /^  (?:pull_request|pull_request_target|push):/m,
+    "Read-only packaging matrix must not have independent automatic triggers");
   assert.match(publish, /\n  push:\n    tags:\n      - 'v\*'/,
     "Tagged publishing trigger must be preserved");
   assert.match(release, /uses: \.\/\.github\/workflows\/release-artifact-ci\.yml/,
@@ -750,9 +739,9 @@ require("node:child_process").execFileSync("python3", ["scripts/test_release_rel
   assert.match(release,/needs: \[release-ready, browser-fallback\]/);
   assert.match(release,/needs\.release-ready\.outputs\.delivery == 'true'/);
   assert.match(release,/needs\.release-ready\.outputs\.browser_run == ''/);
-  assert.match(release,/workflow_call:\n    inputs:\n      tag_rebuild:/);
-  assert.match(release,/tag_rebuild: \$\{\{ inputs\.tag_rebuild \|\| false \}\}/);
-  assert.match(release,/allow_dev_reuse: \$\{\{ !inputs\.tag_rebuild \}\}/);
+  assert.doesNotMatch(release,/^  workflow_call:/m);
+  assert.doesNotMatch(release,/tag_rebuild|TAG_REBUILD/);
+  assert.match(release,/allow_dev_reuse: true/);
   assert.match(release,/prepare_release_candidate\.py stage/);
   assert.match(release,/prepare_release_candidate\.py finalize/);
   assert.doesNotMatch(release,/contents: write|id-token: write|cargo publish|twine upload/);

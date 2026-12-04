@@ -6,17 +6,12 @@ name: Release Artifact Validation
 on:
   workflow_dispatch:
   workflow_call:
-    inputs:
-      tag_rebuild:
-        type: boolean
-        default: false
 
 permissions:
   contents: read
 jobs:
   verify_release_ref:
     name: Verify version and release ref
-    if: ${{ github.event_name != 'push' || github.ref_type != 'tag' || inputs.tag_rebuild }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

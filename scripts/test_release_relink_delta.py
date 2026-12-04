@@ -724,8 +724,7 @@ class AutoCandidateProducerTests(unittest.TestCase):
                 ("0.18.3","0.18.3",None,False),
             ):
                 with self.subTest(base=base_version,anchor=anchor,release=release), \
-                     patch.dict(os.environ,{"GITHUB_EVENT_PATH":str(event),"GITHUB_OUTPUT":str(output),
-                                            "QUPRS_TAG_REBUILD":"false"}), \
+                     patch.dict(os.environ,{"GITHUB_EVENT_PATH":str(event),"GITHUB_OUTPUT":str(output)}), \
                      patch("prepare_release_candidate.identity",return_value=(version,revision,tree)), \
                      patch("prepare_release_candidate.approval",return_value={"version":anchor}), \
                      patch("prepare_release_candidate.git",return_value='[workspace.package]\nversion="'+base_version+'"'), \
@@ -743,8 +742,7 @@ class AutoCandidateProducerTests(unittest.TestCase):
                     else:
                         browser.assert_not_called()
             for bad in ({**official,"tag_name":"source-v"+version}, {**official,"draft":"false"}):
-                with patch.dict(os.environ,{"GITHUB_EVENT_PATH":str(event),"GITHUB_OUTPUT":str(output),
-                                            "QUPRS_TAG_REBUILD":"false"}), \
+                with patch.dict(os.environ,{"GITHUB_EVENT_PATH":str(event),"GITHUB_OUTPUT":str(output)}), \
                      patch("prepare_release_candidate.identity",return_value=(version,revision,tree)), \
                      patch("prepare_release_candidate.approval",return_value={"version":"0.18.2"}), \
                      patch("prepare_release_candidate.git",return_value='[workspace.package]\nversion="0.18.3"'), \
@@ -752,8 +750,7 @@ class AutoCandidateProducerTests(unittest.TestCase):
                      patch("prepare_release_candidate.select_browser") as browser,self.assertRaises(ValueError):
                     plan()
                     browser.assert_not_called()
-            with patch.dict(os.environ,{"GITHUB_EVENT_PATH":str(event),"GITHUB_OUTPUT":str(output),
-                                        "QUPRS_TAG_REBUILD":"false"}), \
+            with patch.dict(os.environ,{"GITHUB_EVENT_PATH":str(event),"GITHUB_OUTPUT":str(output)}), \
                  patch("prepare_release_candidate.identity",return_value=(version,revision,tree)), \
                  patch("prepare_release_candidate.approval",return_value={"version":"0.18.2"}), \
                  patch("prepare_release_candidate.git",return_value='[workspace.package]\nversion="0.18.3"'), \
@@ -808,9 +805,9 @@ class AutoCandidateProducerTests(unittest.TestCase):
                                   jobs=inventory(required,delivery),allow_delivery_skip=True)
 
     def test_delivery_attempt_preserves_original_execution(self):
-        from prepare_admitted_release import original_delivery_attempt, REBUILD_PREFIX
+        from prepare_admitted_release import original_delivery_attempt
         producer={"id":42,"run_attempt":4}
-        job={"name":REBUILD_PREFIX+"Release-Ready / Delivery candidate","run_id":42,
+        job={"name":"Release-Ready / Delivery candidate","run_id":42,
              "status":"completed","conclusion":"success","run_attempt":4,"id":400,
              "started_at":"2026-12-03T22:41:51Z","completed_at":"2026-12-03T22:49:27Z",
              "runner_name":"runner-1"}
@@ -914,34 +911,6 @@ class AutoCandidateProducerTests(unittest.TestCase):
                 with archive(pin,root,"fixture") as z:
                     self.assertEqual(z.read("fixture"),b"verified")
             self.assertEqual(download.call_count,2)
-
-    def test_current_tag_rebuild_requires_exact_run_and_both_successful_gates(self):
-        import os
-        from prepare_admitted_release import current_rebuild_run, require_release_ready, REBUILD_PREFIX
-        head="a"*40
-        repo={"full_name":"PhysicsQoo/QuPRS"}
-        producer={"id":42,"path":".github/workflows/python-publish.yml","event":"push",
-                  "status":"in_progress","head_sha":head,"head_branch":"v0.18.3",
-                  "repository":repo,"head_repository":repo}
-        request={"producer_run":42,"revision":head,"browser_producer_run":42,
-                 "source_relink_run":42,"final_smoke_run":42}
-        jobs=[{"name":REBUILD_PREFIX+name,"status":"completed","conclusion":"success","run_id":42}
-              for name in ("Release-Ready / Required","Release-Ready / Delivery candidate")]
-        inventory={"total_count":2,"jobs":jobs}
-        with patch.dict(os.environ,{"GITHUB_RUN_ID":"42","GITHUB_SHA":head,
-                       "GITHUB_EVENT_NAME":"push","GITHUB_REF":"refs/tags/v0.18.3"}):
-            self.assertEqual(current_rebuild_run(producer,head),42)
-            self.assertEqual(require_release_ready(request,producer,rebuilt=True,jobs=inventory),42)
-            for bad in ({**producer,"id":41},{**producer,"head_sha":"b"*40},
-                        {**producer,"event":"workflow_dispatch"},{**producer,"head_branch":"dev"},
-                        {**producer,"path":".github/workflows/release-ready-main.yml"}):
-                with self.assertRaises(ValueError):
-                    current_rebuild_run(bad,head)
-            for bad in ({"total_count":1,"jobs":jobs[:1]},
-                        {"total_count":2,"jobs":[jobs[0],{**jobs[1],"conclusion":"failure"}]},
-                        {"total_count":2,"jobs":[jobs[0],{**jobs[1],"run_id":41}]}):
-                with self.assertRaises(ValueError):
-                    require_release_ready(request,producer,rebuilt=True,jobs=bad)
 
     def test_github_release_only_missing_assets_and_rejects_conflicts(self):
         from prepare_admitted_release import reconcile_github_release_assets

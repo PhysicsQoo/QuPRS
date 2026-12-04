@@ -11,7 +11,7 @@ import time
 import zipfile
 
 from prepare_admitted_release import (REPO, REQUEST_PATH, api, approval, archive,
-    resolve_artifact_pin, require, sha, current_rebuild_run, REBUILD_PREFIX, optional_api)
+    resolve_artifact_pin, require, sha, current_rebuild_run, REBUILD_PREFIX, optional_api, hex_digest)
 from release_delivery import entries, check_site, prepare_browser_recipient, assemble_delivery, safe
 from release_relink_delta import (PROOF, PLATFORMS, encode, file_sha, version_key,
     load_history, check_delta_pin, public_asset, bind_external_wheels, assemble_source_candidate)
@@ -211,8 +211,14 @@ def stage(root, browser_run):
     print("RELEASE_INPUTS_STAGED",version,tree,flush=True)
 
 
-def attempt_pin(run,name):
-    return resolve_artifact_pin(run,"quprs-release-"+name+"-"+os.environ["GITHUB_RUN_ATTEMPT"])
+def uploaded_pin(run,name):
+    # Native upload outputs refer to this job's newly created artifact, without
+    # depending on immediate list API visibility. Admission verifies the pin.
+    require(run==int(os.environ["GITHUB_RUN_ID"]),"upload run identity")
+    artifact_id=int(os.environ[name.upper()+"_ARTIFACT_ID"])
+    digest=os.environ[name.upper()+"_ARTIFACT_DIGEST"].removeprefix("sha256:")
+    require(artifact_id>0 and hex_digest(digest),"invalid upload artifact output")
+    return {"artifact_id":artifact_id,"run_id":run,"zip_sha256":digest}
 
 
 def make_request(stage, binding, source, offline, tested, prepared, pins):
@@ -255,7 +261,7 @@ def finalize(root):
     version,revision,tree=identity()
     require((version,revision,tree,int(os.environ["GITHUB_RUN_ID"]))==
             (s["version"],s["revision"],s["tree"],s["run"]),"candidate staging identity")
-    pins={n:attempt_pin(s["run"],n) for n in ("binding","source","relink")}
+    pins={n:uploaded_pin(s["run"],n) for n in ("binding","source","relink")}
     binding=json.loads((root/"binding/versioned-binding.json").read_bytes())
     source=root/"source"/("quprs-v"+version+"-source-only-candidate.tar.gz")
     offline=root/"browser/offline"
@@ -286,8 +292,8 @@ def review_summary(root):
     r=json.loads(rpath.read_bytes());d=json.loads(dpath.read_bytes());v=d["delivery"]
     draft={"version":version,"license_review":"PENDING","corresponding_source_review":"PENDING",
         "relink_review":"PENDING","distribution_authorized":False,"publication_authorized":False,"review_reference":"",
-        "request":{**attempt_pin(s["run"],"request"),"sha256":file_sha(rpath)},
-        "crate":s["crate"],"delivery":{**attempt_pin(s["run"],"delivery"),"sha256":file_sha(dpath),
+        "request":{**uploaded_pin(s["run"],"request"),"sha256":file_sha(rpath)},
+        "crate":s["crate"],"delivery":{**uploaded_pin(s["run"],"delivery"),"sha256":file_sha(dpath),
             "guide_sha256":v["guide_sha256"],"browser_sha256":d["browser"]["sha256"],
             "browser_source_revision":s["revision"],"external_relink_delta_sha256":v["external_relink_delta_sha256"]},
         "input_runs":{k:s["run"] for k in r["inputs"]},"publisher_files":{},

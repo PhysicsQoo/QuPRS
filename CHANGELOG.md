@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## v0.18.4-rc.2 — Publication reliability and critical path (candidate)
+
+- Use existing source-release metadata to determine asset presence, rather than probing an unpublished anonymous download URL. Require exact uploaded asset identity and digest; retain full anonymous SHA-256 verification before registry publication.
+- Extend the existing transient public source readback retry sleep budget from 30 to 120 seconds. Return immediately on success, reject permanent errors and digest mismatches, and do not overwrite matching public assets.
+- Do not export a Docker build cache from the signed Tag publisher. RC1 spent 180/218 seconds exporting ARM64/AMD64 caches after the images were pushed. Retain cache import and PR/manual cache export, native runtime smoke and public dual-registry manifest verification.
+- Wait for the existing exact-tree dev source matrix before opening a main promotion, so Release-Ready can reuse it without an extra waiting workflow or matrix.
+- Preserve RC1, stable/latest aliases and third-party dependency pins. First-attempt publication and realized end-to-end savings require the actual signed RC2 run.
+
 ## v0.18.4-rc.1 — Release reliability and CI deduplication (candidate)
 
 - Restore the fast signed-Tag publisher: consume the exact completed Release-Ready artifacts without rebuilding source or package test matrices on the Tag.

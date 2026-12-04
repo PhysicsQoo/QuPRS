@@ -1010,25 +1010,28 @@ class PublicSourceDeliveryTests(unittest.TestCase):
         from prepare_admitted_release import readback_public_source
         url="https://example.invalid/source"
         digest=sha(b"source")
+        delays=[2,4,8,16,30,60]
         def error(code):
             return urllib.error.HTTPError(url,code,"fixture",None,None)
-        with patch("prepare_admitted_release.source_delivery",side_effect=[error(404),None]) as get, \
-             patch("prepare_admitted_release.time.sleep") as sleep:
-            readback_public_source(url,digest)
-            self.assertEqual(get.call_count,2)
-            sleep.assert_called_once_with(2)
-        for failure,count in ((error(404),5),(error(503),5),(TimeoutError(),5),
-                              (error(403),1),(ValueError("public source delivery digest mismatch"),1)):
+        for failures in (0,1,5,6):
+            with patch("prepare_admitted_release.source_delivery",side_effect=[error(404)]*failures+[None]) as get, \
+                 patch("prepare_admitted_release.time.sleep") as sleep:
+                readback_public_source(url,digest)
+                self.assertEqual(get.call_count,failures+1)
+                self.assertEqual([c.args[0] for c in sleep.call_args_list],delays[:failures])
+        for failure,count in ((error(404),7),(error(503),7),(TimeoutError(),7),
+                              (error(401),1),(error(403),1),(ValueError("public source delivery digest mismatch"),1)):
             with patch("prepare_admitted_release.source_delivery",side_effect=failure) as get, \
-                 patch("prepare_admitted_release.time.sleep"),self.assertRaises(type(failure)):
+                 patch("prepare_admitted_release.time.sleep") as sleep,self.assertRaises(type(failure)):
                 readback_public_source(url,digest)
             self.assertEqual(get.call_count,count)
+            self.assertEqual([c.args[0] for c in sleep.call_args_list],delays[:count-1])
 
     def test_approved_source_publish_reuses_or_creates_without_overwriting(self):
         import os
         import urllib.error
         from prepare_admitted_release import ensure_public_source
-        version="0.18.3";head="a"*40;tag="source-v"+version
+        version="0.18.4-rc.2";head="a"*40;tag="source-v"+version
         name=f"quprs-v{version}-source-only-candidate.tar.gz"
         guide=f"quprs-v{version}-source-delivery.zip"
         prefix=f"https://github.com/PhysicsQoo/QuPRS/releases/download/{tag}/"
@@ -1038,65 +1041,73 @@ class PublicSourceDeliveryTests(unittest.TestCase):
            "delivery":{"guide_sha256":sha(b"guide")}}
         r={"source_archive":{"name":name,"sha256":sha(b"source")}}
         env={"GITHUB_REPOSITORY":"PhysicsQoo/QuPRS","GITHUB_REF":"refs/tags/v"+version,"GITHUB_SHA":head}
-        def not_found():
-            return urllib.error.HTTPError(prefix,404,"Not Found",None,None)
-        full_release={"tag_name":tag,"draft":False,"assets":[
-            {"name":name,"digest":"sha256:"+sha(b"source")},
-            {"name":guide,"digest":"sha256:"+sha(b"guide")}]}
+        def row(n,data):
+            return {"name":n,"digest":"sha256:"+sha(data),"state":"uploaded","browser_download_url":prefix+n}
+        full_release={"tag_name":tag,"draft":False,"prerelease":True,"assets":[row(name,b"source"),row(guide,b"guide")]}
         ref={"object":{"type":"commit","sha":head}}
-        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,env), \
-             patch("prepare_admitted_release.api",side_effect=lambda path: full_release if path.startswith("releases/") else ref):
+        release={**full_release,"assets":[row(name,b"source")]}
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,env):
             root=Path(tmp);(root/name).write_bytes(b"source");(root/guide).write_bytes(b"guide")
-            with patch("prepare_admitted_release.run",return_value=head.encode()) as run, \
-                 patch("prepare_admitted_release.source_delivery"), \
-                 patch("prepare_admitted_release.optional_api") as api:
-                ensure_public_source(a,r,root)
-                api.assert_not_called()
-                self.assertEqual(run.call_count,1)
-            with patch("prepare_admitted_release.run",return_value=head.encode()) as run, \
-                 patch("prepare_admitted_release.source_delivery",side_effect=[not_found(),not_found(),None,None]), \
-                 patch("prepare_admitted_release.optional_api",side_effect=[None,None]):
-                ensure_public_source(a,r,root)
-                args=run.call_args.args
-                self.assertEqual(args[:4],("gh","release","create",tag))
-                self.assertIn(head,args)
-                self.assertNotIn("--clobber",args)
-            release={"tag_name":tag,"draft":False,"assets":[{"name":name,"digest":"sha256:"+sha(b"source")}]}
-            with patch("prepare_admitted_release.run",return_value=head.encode()) as run, \
-                 patch("prepare_admitted_release.source_delivery",side_effect=[None,not_found(),None,None]), \
-                 patch("prepare_admitted_release.optional_api",side_effect=[release,ref]):
-                ensure_public_source(a,r,root)
-                self.assertEqual(run.call_args.args[:5],("gh","release","upload",tag,str(root/guide)))
-                self.assertNotIn("--clobber",run.call_args.args)
-            for bad in ({**a,"publication_authorized":False},{**a,"license_review":"PENDING"}):
-                with patch("prepare_admitted_release.run") as run,self.assertRaises(ValueError):
-                    ensure_public_source(bad,r,root)
-                run.assert_not_called()
-            for bad_ref,bad_release in (({"object":{"type":"commit","sha":"b"*40}},release),
-                  (ref,{**release,"assets":[{"name":name,"digest":"sha256:"+"0"*64}]})):
+            for existing,existing_ref,expected in ((full_release,ref,[]),(None,None,["create"]),
+                    (release,ref,["upload"]),({**release,"draft":True,"target_commitish":head},None,["upload","edit"])):
+                events=[]
+                def command(*args):
+                    if args[0]=="git":
+                        return head.encode()
+                    events.append(args[2])
+                    self.assertNotIn("--clobber",args)
+                    if args[2]=="create":
+                        self.assertIn(head,args)
+                    if args[2]=="upload":
+                        self.assertEqual(args[:5],("gh","release","upload",tag,str(root/guide)))
+                def download(url,digest):
+                    events.append("GET")
+                with self.subTest(expected=expected), \
+                     patch("prepare_admitted_release.run",side_effect=command), \
+                     patch("prepare_admitted_release.source_delivery",side_effect=download) as get, \
+                     patch("prepare_admitted_release.optional_api",side_effect=[existing,existing_ref]), \
+                     patch("prepare_admitted_release.api",side_effect=[full_release,ref]) as api:
+                    ensure_public_source(a,r,root)
+                    self.assertEqual(events,expected+["GET","GET"])
+                    self.assertEqual(get.call_count,2)
+                    self.assertEqual(api.call_count,2 if expected else 0)
+            for bad in ({**a,"publication_authorized":False},{**a,"license_review":"PENDING"},
+                        {**a,"source_delivery_url":"https://example.invalid/source"}):
                 with patch("prepare_admitted_release.run",return_value=head.encode()) as run, \
-                     patch("prepare_admitted_release.source_delivery",side_effect=[None,not_found()]), \
+                     patch("prepare_admitted_release.optional_api") as api,self.assertRaises(ValueError):
+                    ensure_public_source(bad,r,root)
+                api.assert_not_called()
+            for bad_ref,bad_release in (({"object":{"type":"commit","sha":"b"*40}},release),
+                  (ref,{**release,"assets":[{**row(name,b"source"),"digest":"sha256:"+"0"*64}]}),
+                  (ref,{**release,"assets":[{**row(name,b"source"),"state":"starter"}]}),
+                  (ref,{**release,"assets":[{**row(name,b"source"),"browser_download_url":prefix+guide}]}),
+                  (ref,{**release,"assets":[row(name,b"source"),row(name,b"source")]}),
+                  (ref,{**release,"prerelease":False})):
+                with patch("prepare_admitted_release.run",return_value=head.encode()) as run, \
+                     patch("prepare_admitted_release.source_delivery") as get, \
                      patch("prepare_admitted_release.optional_api",side_effect=[bad_release,bad_ref]),self.assertRaises(ValueError):
                     ensure_public_source(a,r,root)
                 self.assertEqual(run.call_count,1)
-            draft={**release,"draft":True,"target_commitish":head}
+                get.assert_not_called()
+            # A matching, fully uploaded asset with a transient 404 is not missing.
+            transient=urllib.error.HTTPError(prefix,404,"Not Found",None,None)
             with patch("prepare_admitted_release.run",return_value=head.encode()) as run, \
-                 patch("prepare_admitted_release.source_delivery",side_effect=[not_found(),not_found(),None,None]), \
-                 patch("prepare_admitted_release.optional_api",side_effect=[draft,None]):
+                 patch("prepare_admitted_release.source_delivery",side_effect=[transient]*5+[None,None]) as get, \
+                 patch("prepare_admitted_release.time.sleep") as sleep, \
+                 patch("prepare_admitted_release.optional_api",side_effect=[full_release,ref]):
                 ensure_public_source(a,r,root)
-                self.assertEqual(run.call_args_list[-2].args[:5],("gh","release","upload",tag,str(root/guide)))
-                self.assertEqual(run.call_args.args[:4],("gh","release","edit",tag))
-            with patch("prepare_admitted_release.run",return_value=head.encode()) as run, \
-                 patch("prepare_admitted_release.source_delivery",side_effect=urllib.error.HTTPError(prefix,503,"Unavailable",None,None)), \
-                 patch("prepare_admitted_release.optional_api") as api,self.assertRaises(urllib.error.HTTPError):
-                ensure_public_source(a,r,root)
-                api.assert_not_called()
                 self.assertEqual(run.call_count,1)
+                self.assertEqual(get.call_count,7)
+                self.assertEqual(sum(c.args[0] for c in sleep.call_args_list),60)
             (root/guide).write_bytes(b"changed")
             with patch("prepare_admitted_release.run",return_value=head.encode()) as run, \
-                 patch("prepare_admitted_release.source_delivery"),self.assertRaisesRegex(ValueError,"staged source digest"):
+                 patch("prepare_admitted_release.optional_api") as api, \
+                 patch("prepare_admitted_release.source_delivery") as get,self.assertRaisesRegex(ValueError,"staged source digest"):
                 ensure_public_source(a,r,root)
             self.assertEqual(run.call_count,1)
+            api.assert_not_called()
+            get.assert_not_called()
+
 
 
 class SignedScopeAdmissionTests(unittest.TestCase):

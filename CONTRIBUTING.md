@@ -117,14 +117,17 @@ A version is complete only after every required distribution and its public
 readback succeeds: Python (PyPI), Rust (crates.io), the supported Docker
 images, the stable documentation and Browser Playground, and the exact
 corresponding-source delivery. A failed or skipped required lane must not be
-reported as a completed version or promoted to Latest/Stable.
+reported as a completed version or promoted to the official GitHub Latest Release.
 
-The target workflow order is to make the official GitHub Release public
-last, after all required distribution readbacks; remove downstream
-dependencies on an already-public official Release rather than introducing
-a circular dependency. Until the existing Docker/Pages ordering is migrated,
-their successful readbacks remain mandatory for version closeout. Do not
-claim that this documentation change alone changes workflow ordering.
+The signed Tag publisher calls the existing Docker and stable Pages workflows
+after both package registries succeed. The official GitHub Release job checks
+every required job result and Docker, Docs and Browser readback output before
+creating or publishing the Release. A skipped or failed lane cannot authorize
+the official Release. External registries and Pages are not an atomic transaction:
+individual channels may become visible during publication; resume missing work
+using the same signed Tag and admitted bytes, rather than replacing public
+immutable assets. The historical manual Rust-only recovery is limited to
+versions before v0.18.3.
 
 Corresponding source must be publicly obtainable when required before package
 distribution. This is a prerequisite, not an official package release.

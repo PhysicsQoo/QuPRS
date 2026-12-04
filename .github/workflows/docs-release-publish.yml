@@ -4,10 +4,22 @@ name: Documentation Stable Release
 # Manual dispatch is retained for controlled recovery or dry runs.
 # The one-time main-push backfill completed and is no longer enabled.
 on:
-  workflow_run:
-    workflows:
-      - Build and Publish Python Package
-    types: [completed]
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+      publish:
+        required: true
+        type: boolean
+      replay_artifact_id:
+        type: string
+        default: ''
+    outputs:
+      docs_verified:
+        value: ${{ jobs.publish.outputs.verified || jobs.admission.outputs.existing_verified }}
+      browser_verified:
+        value: ${{ jobs.browser-stable.outputs.verified }}
   workflow_dispatch:
     inputs:
       tag:
@@ -35,14 +47,6 @@ concurrency:
 jobs:
   admission:
     name: Verify published stable release and Pages identity
-    if: >-
-      ${{ github.event_name != 'workflow_run' ||
-          (github.event.workflow_run.conclusion == 'success' &&
-           github.event.workflow_run.event == 'push' &&
-           github.event.workflow_run.repository.full_name == github.repository &&
-           github.event.workflow_run.path == '.github/workflows/python-publish.yml' &&
-           startsWith(github.event.workflow_run.head_branch, 'v') &&
-           !contains(github.event.workflow_run.head_branch, '-')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -52,11 +56,12 @@ jobs:
       release_tag: ${{ steps.gate.outputs.release_tag }}
       should_publish: ${{ steps.gate.outputs.should_publish }}
       source_sha: ${{ steps.gate.outputs.source_sha }}
+      existing_verified: ${{ steps.gate.outputs.existing_verified }}
     steps:
       - name: Check out trusted release admission policy
         uses: actions/checkout@v5
         with:
-          ref: main
+          ref: ${{ github.event_name == 'push' && github.sha || 'main' }}
           fetch-depth: 0
           persist-credentials: false
       - name: Validate signed release, source run and existing documentation
@@ -67,11 +72,6 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           MANUAL_TAG: ${{ inputs.tag }}
           REPLAY_ID: ${{ inputs.replay_artifact_id }}
-          SOURCE_EVENT: ${{ github.event.workflow_run.event }}
-          SOURCE_RUN_REF: ${{ github.event.workflow_run.head_branch }}
-          SOURCE_RUN_SHA: ${{ github.event.workflow_run.head_sha }}
-          SOURCE_RUN_REPO: ${{ github.event.workflow_run.repository.full_name }}
-          SOURCE_RUN_PATH: ${{ github.event.workflow_run.path }}
         run: |
           set -euo pipefail
           case "$EVENT_NAME" in
@@ -79,11 +79,10 @@ jobs:
               test "$GITHUB_REF" = refs/heads/main
               tag="$MANUAL_TAG"
               ;;
-            workflow_run)
-              test "$SOURCE_EVENT" = push
-              test "$SOURCE_RUN_REPO" = "$GITHUB_REPOSITORY"
-              test "$SOURCE_RUN_PATH" = .github/workflows/python-publish.yml
-              tag="$SOURCE_RUN_REF"
+            push)
+              tag="$MANUAL_TAG"
+              test "$GITHUB_REF" = "refs/tags/$tag"
+              test "$GITHUB_WORKFLOW_REF" = "$GITHUB_REPOSITORY/.github/workflows/python-publish.yml@refs/tags/$tag"
               ;;
             *)
               echo "::error::Unsupported documentation publication event"
@@ -102,7 +101,7 @@ jobs:
             test "$EVENT_NAME" = workflow_dispatch
             [[ "$REPLAY_ID" =~ ^[1-9][0-9]*$ ]]
           fi
-          if [[ "$EVENT_NAME" == workflow_run && "$tag_sha" != "$SOURCE_RUN_SHA" ]]; then
+          if [[ "$EVENT_NAME" == push && "$tag_sha" != "$GITHUB_SHA" ]]; then
             echo "::error::Successful package workflow did not build this exact signed tag"
             exit 1
           fi
@@ -111,15 +110,12 @@ jobs:
           tag_object="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object.sha')"
           gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_object" \
             --jq '.verification.verified' | grep -qx true
-          release_state="$(gh release view "$tag" --json isDraft,isPrerelease \
-            --jq '[.isDraft,.isPrerelease] | tostring')"
-          if [[ "$release_state" != '[false,false]' ]]; then
-            echo "::error::Stable docs require a published non-prerelease GitHub Release"
-            exit 1
-          fi
-          # Manual recovery must independently prove that the
-          # signed tag passed the original dual-registry publishing workflow.
-          if [[ "$EVENT_NAME" != workflow_run ]]; then
+          # Manual recovery retains the historical public-release requirement.
+          # The normal caller already depends on both successful registry jobs.
+          if [[ "$EVENT_NAME" == workflow_dispatch ]]; then
+            release_state="$(gh release view "$tag" --json isDraft,isPrerelease \
+              --jq '[.isDraft,.isPrerelease] | tostring')"
+            test "$release_state" = '[false,false]'
             gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$tag_sha&per_page=100" |
               jq -e --arg tag "$tag" --arg sha "$tag_sha" '
                 [.workflow_runs[] |
@@ -146,6 +142,14 @@ jobs:
             if [[ -n "$REPLAY_ID" ]]; then
               echo "should_publish=true" >> "$GITHUB_OUTPUT"
             else
+              git archive refs/remotes/origin/gh-pages "docs/$tag" docs/versions.json | tar -x -C "$RUNNER_TEMP"
+              base=https://physicsqoo.github.io/QuPRS/docs
+              python3 scripts/web/verify_public_browser_assets.py "$RUNNER_TEMP/docs/$tag" "$base/$tag" "$tag_sha" --label docs
+              curl --fail --silent --show-error --retry 3 "$base/versions.json?verify=$tag_sha" -o "$RUNNER_TEMP/live-versions.json"
+              cmp "$RUNNER_TEMP/live-versions.json" "$RUNNER_TEMP/docs/versions.json"
+              curl --fail --silent --show-error --retry 3 "$base/stable/?verify=$tag_sha" -o "$RUNNER_TEMP/live-stable.html"
+              grep -qiE '<!doctype html|<html' "$RUNNER_TEMP/live-stable.html"
+              echo "existing_verified=true" >> "$GITHUB_OUTPUT"
               echo "should_publish=false" >> "$GITHUB_OUTPUT"
             fi
           else
@@ -173,7 +177,7 @@ jobs:
       - name: Check out documentation tooling
         uses: actions/checkout@v5
         with:
-          ref: main
+          ref: ${{ github.event_name == 'push' && github.sha || 'main' }}
           fetch-depth: 0
           persist-credentials: false
       - name: Set up Python
@@ -202,11 +206,12 @@ jobs:
           set -euo pipefail
           git fetch --tags origin
           python scripts/docs_versioning.py check-release "$RELEASE_TAG"
-          release_state="$(gh release view "$RELEASE_TAG" --json isDraft,isPrerelease \
-            --jq '[.isDraft,.isPrerelease] | tostring')"
-          if [[ "$release_state" != '[false,false]' ]]; then
-            echo 'Stable docs require an officially published, non-prerelease GitHub Release' >&2
-            exit 1
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            release_state="$(gh release view "$RELEASE_TAG" --json isDraft,isPrerelease \
+              --jq '[.isDraft,.isPrerelease] | tostring')"
+            test "$release_state" = '[false,false]'
+          else
+            test "$GITHUB_REF" = "refs/tags/$RELEASE_TAG"
           fi
           source_sha="$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")"
           git checkout --detach "$source_sha"
@@ -315,10 +320,13 @@ jobs:
     needs: [admission, build]
     if: >-
       ${{ needs.admission.outputs.should_publish == 'true' &&
-          github.ref == 'refs/heads/main' &&
-          (github.event_name != 'workflow_dispatch' || inputs.publish == true) }}
+          inputs.publish == true &&
+          ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+           (github.event_name == 'push' && github.ref == format('refs/tags/{0}', inputs.tag))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    outputs:
+      verified: ${{ steps.readback.outputs.verified }}
     permissions:
       contents: write
       actions: read
@@ -363,7 +371,12 @@ jobs:
           tag_object="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)"
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_object" --jq .object.sha)" = "$SOURCE_SHA"
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_object" --jq .verification.verified)" = true
-          test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease --jq '[.isDraft,.isPrerelease] | tostring')" = '[false,false]'
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease --jq '[.isDraft,.isPrerelease] | tostring')" = '[false,false]'
+          else
+            test "$GITHUB_REF" = "refs/tags/$TAG"
+            test "$GITHUB_SHA" = "$SOURCE_SHA"
+          fi
           current="$(git -C pages rev-parse HEAD)"
           current_tree="$(git -C pages rev-parse HEAD:docs)"
           if [[ "$current_tree" != "$BASE_DOCS_TREE" && "$current_tree" != "$REVIEWED_DOCS_TREE" ]]; then
@@ -430,6 +443,7 @@ jobs:
             --repo pages --path docs --repository "$GITHUB_REPOSITORY")"
           echo "Pages deployment for reviewed docs tree: $deployed" >> "$GITHUB_STEP_SUMMARY"
       - name: Verify public release tag and stable alias
+        id: readback
         env:
           TAG: ${{ needs.build.outputs.release_tag }}
           EXPECTED_SHA: ${{ needs.build.outputs.source_sha }}
@@ -469,6 +483,7 @@ jobs:
           fi
           python3 policy/scripts/web/verify_public_browser_assets.py "$RUNNER_TEMP/unpacked/docs/$TAG" "$base/$TAG" "$EXPECTED_SHA" --label docs
           cmp checked-versions.json "$RUNNER_TEMP/unpacked/docs/versions.json"
+          echo "verified=true" >> "$GITHUB_OUTPUT"
           echo "Public immutable docs ($TAG) and stable alias verified"
           echo "Live docs: $base/$TAG/ ; stable: $base/stable/" >> "$GITHUB_STEP_SUMMARY"
 

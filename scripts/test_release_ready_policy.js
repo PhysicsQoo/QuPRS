@@ -403,8 +403,22 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
       "Even a failed Cargo upload must never pass without exact public bytes");
     assert.match(release, /release-source-admitted/);
     assert.match(release, /rust-dist\/stable-request\.json/);
-    assert.match(release, /needs: \[verify_release_ref, rust_preflight, publish, publish_crates_io\]/,
-      "GitHub Release must wait for successful publication to both registries");
+    assert.match(release, /needs: \[verify_release_ref, rust_preflight, publish, publish_crates_io, docker_release, pages_release\]/,
+      "GitHub Release must wait for every required distribution");
+    for (const name of ["docker_release", "pages_release"]) {
+      const lane = getJob(yaml, name);
+      tagOnly(lane);
+      assert.match(lane, /needs: \[verify_release_ref, rust_preflight, publish, publish_crates_io\]/);
+      assert.doesNotMatch(lane, /always\(\)/);
+    }
+    assert.match(getJob(yaml, "docker_release"), /uses: \.\/\.github\/workflows\/docker-build\.yml/);
+    assert.match(getJob(yaml, "pages_release"), /uses: \.\/\.github\/workflows\/docs-release-publish\.yml/);
+    for (const name of ["verify_release_ref","rust_preflight","publish","publish_crates_io","docker_release","pages_release"])
+      assert.ok(release.includes("needs." + name + ".result == 'success'"), "missing required result " + name);
+    for (const name of ["docker_release.outputs.verified","pages_release.outputs.docs_verified","pages_release.outputs.browser_verified"])
+      assert.ok(release.includes("needs." + name + " == 'true'"), "missing readback " + name);
+    assert.match(release, /run: test "\$COMPLETE" = true/);
+    assert.ok(release.indexOf('run: test "$COMPLETE" = true') < release.indexOf("--publish-github-release"));
     assert.match(release, /scripts\/prepare_admitted_release\.py --publish-github-release/);
     assert.doesNotMatch(release, /softprops\/action-gh-release|--clobber/);
     assert.match(release, /pattern: pypi-release-\*/);
@@ -483,8 +497,12 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
       'test "$(git rev-parse HEAD)" = "$GITHUB_SHA"',
       'test "$(git rev-parse HEAD)" = "$(git rev-parse refs/remotes/origin/main)"')],
     ["GitHub Release created before Rust publish", x => x.replace(
-      "needs: [verify_release_ref, rust_preflight, publish, publish_crates_io]",
-      "needs: [verify_release_ref, rust_preflight, publish]")],
+      "needs: [verify_release_ref, rust_preflight, publish, publish_crates_io, docker_release, pages_release]",
+      "needs: [verify_release_ref, rust_preflight, publish, docker_release, pages_release]")],
+    ["GitHub Release without Docker readback", x => x.replace("needs.docker_release.outputs.verified == 'true'", "true")],
+    ["GitHub Release without Docs readback", x => x.replace("needs.pages_release.outputs.docs_verified == 'true'", "true")],
+    ["GitHub Release without Browser readback", x => x.replace("needs.pages_release.outputs.browser_verified == 'true'", "true")],
+    ["GitHub Release bypasses final guard", x => x.replace('run: test "$COMPLETE" = true', 'run: echo unchecked')],
     ["GitHub Release uses unchecked native artifact", x => x.replace(
       '(cd "$RUNNER_TEMP/rust-dist" && sha256sum -c SHA256SUMS)',
       "echo skip-archive-identity")],
@@ -791,17 +809,29 @@ require("node:child_process").execFileSync("python3", ["scripts/test_release_rel
 }
 
 
-// Docker uses the successful signed-tag package publisher as its sole
-// stable publication event; PR/manual routes retain read-only smoke.
+// Stable publication is part of the same signed Tag workflow, not a downstream
+// event that requires an already-public official Release.
 {
   const docker = fs.readFileSync(".github/workflows/docker-build.yml", "utf8");
-  assert.match(docker, /workflow_run:\n    workflows: \["Build and Publish Python Package"\]\n    types: \[completed\]/);
-  assert.doesNotMatch(docker, /^  push:|run_build_push/m);
-  assert.match(docker, /github\.event\.workflow_run\.conclusion == 'success'/);
-  assert.match(docker, /github\.event\.workflow_run\.event == 'push'/);
-  assert.match(docker, /github\.event\.workflow_run\.head_repository\.full_name == github\.repository/);
+  const docs = fs.readFileSync(".github/workflows/docs-release-publish.yml", "utf8");
+  const website = fs.readFileSync(".github/workflows/website-publish.yml", "utf8");
+  for (const lane of [docker,docs]) {
+    assert.match(lane, /^  workflow_call:$/m);
+    assert.doesNotMatch(lane, /^  (?:push|workflow_run):/m);
+    assert.match(lane, /GITHUB_WORKFLOW_REF.*python-publish\.yml@refs\/tags/);
+  }
+  assert.doesNotMatch(docker, /releases\/tags\/\$RELEASE_TAG/);
   assert.match(docker, /\.object\.sha == \$head and \.verification\.verified == true/);
-  assert.match(docker, /build-digest:\n    needs: \[test, ci-impact\]\n    if: github\.event_name == 'workflow_run' && needs\.ci-impact\.outputs\.release_tag != ''/);
+  assert.match(docker, /build-digest:\n    needs: \[test, ci-impact\]\n    if: needs\.ci-impact\.outputs\.release_tag != ''/);
   assert.match(docker, /ref: \$\{\{ needs\.ci-impact\.outputs\.release_sha \}\}/);
   assert.match(docker, /merge:\n    needs: \[build-digest, ci-impact\]/);
+  assert.match(docker, /DOCKER_CONFIG="\$anonymous" docker buildx imagetools inspect --raw/);
+  assert.match(docker, /value: \$\{\{ jobs\.merge\.outputs\.verified \}\}/);
+  assert.match(docs, /jobs\.publish\.outputs\.verified \|\| jobs\.admission\.outputs\.existing_verified/);
+  assert.match(docs, /jobs\.browser-stable\.outputs\.verified/);
+  assert.match(website, /name: release-source-admitted/);
+  assert.match(website, /name: tested-stable-browser-site/);
+  assert.match(website, /jobs\.publish\.outputs\.verified/);
+  assert.match(fs.readFileSync(".github/workflows/python-publish.yml","utf8"),
+    /Use the original signed Tag publisher rerun for v0\.18\.3 and later/);
 }

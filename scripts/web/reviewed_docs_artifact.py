@@ -71,10 +71,14 @@ def validate_origin(meta, run, jobs, manifest, artifact_id):
             and meta.get("expired") is False, "Artifact identity mismatch")
     require(meta.get("workflow_run", {}).get("id") == manifest["run_id"] == run.get("id"),
             "Artifact run mismatch")
-    require(run.get("path") == WORKFLOW and run.get("head_branch") == "main"
-            and run.get("event") in {"workflow_run", "workflow_dispatch"}
-            and run.get("status") == "completed", "Untrusted original workflow")
-    require(any(job.get("name") == BUILD_JOB and job.get("conclusion") == "success"
+    historical = (run.get("path") == WORKFLOW and run.get("head_branch") == "main"
+                  and run.get("event") in {"workflow_run", "workflow_dispatch"})
+    signed_tag = (run.get("path") == ".github/workflows/python-publish.yml"
+                  and run.get("event") == "push" and run.get("head_branch") == manifest["tag"]
+                  and run.get("head_sha") == manifest["source_sha"])
+    require((historical or signed_tag) and run.get("status") == "completed", "Untrusted original workflow")
+    expected_job = "Publish and verify stable documentation and Browser / " + BUILD_JOB if signed_tag else BUILD_JOB
+    require(any(job.get("name") == expected_job and job.get("conclusion") == "success"
                 and job.get("run_id") == manifest["run_id"]
                 and job.get("run_attempt") == manifest["run_attempt"]
                 for job in jobs), "Original review job did not succeed")

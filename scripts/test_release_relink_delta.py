@@ -675,6 +675,62 @@ class AutoCandidateProducerTests(unittest.TestCase):
 
 
 
+    def test_delivery_plan_distinguishes_unpublished_same_version_from_release(self):
+        import os
+        from prepare_release_candidate import plan
+        from subprocess import CalledProcessError
+        version="0.18.3"; revision="a"*40; tree="b"*40; base="c"*40
+        official={"tag_name":"v"+version,"draft":False,"prerelease":False}
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); event=root/"event.json"; output=root/"output"
+            event.write_text(json.dumps({"pull_request":{"base":{"sha":base}}}))
+            for base_version, anchor, release, expected in (
+                ("0.18.3","0.18.2",None,True),
+                ("0.18.2","0.18.2",None,True),
+                ("0.18.3","0.18.2",official,False),
+                ("0.18.3","0.18.2",{**official,"draft":True},True),
+                ("0.18.3","0.18.2",{**official,"prerelease":True},True),
+                ("0.18.3","0.18.3",None,False),
+            ):
+                with self.subTest(base=base_version,anchor=anchor,release=release), \
+                     patch.dict(os.environ,{"GITHUB_EVENT_PATH":str(event),"GITHUB_OUTPUT":str(output),
+                                            "QUPRS_TAG_REBUILD":"false"}), \
+                     patch("prepare_release_candidate.identity",return_value=(version,revision,tree)), \
+                     patch("prepare_release_candidate.approval",return_value={"version":anchor}), \
+                     patch("prepare_release_candidate.git",return_value='[workspace.package]\nversion="'+base_version+'"'), \
+                     patch("prepare_release_candidate.optional_api",return_value=release) as lookup, \
+                     patch("prepare_release_candidate.select_browser",return_value=42) as browser:
+                    output.write_text("")
+                    plan()
+                    self.assertEqual(output.read_text(), "delivery="+str(expected).lower()+"\nbrowser_run="+("42" if expected else "")+"\n")
+                    if anchor==version:
+                        lookup.assert_not_called()
+                    else:
+                        lookup.assert_called_once_with("releases/tags/v"+version)
+                    if expected:
+                        browser.assert_called_once_with(revision)
+                    else:
+                        browser.assert_not_called()
+            for bad in ({**official,"tag_name":"source-v"+version}, {**official,"draft":"false"}):
+                with patch.dict(os.environ,{"GITHUB_EVENT_PATH":str(event),"GITHUB_OUTPUT":str(output),
+                                            "QUPRS_TAG_REBUILD":"false"}), \
+                     patch("prepare_release_candidate.identity",return_value=(version,revision,tree)), \
+                     patch("prepare_release_candidate.approval",return_value={"version":"0.18.2"}), \
+                     patch("prepare_release_candidate.git",return_value='[workspace.package]\nversion="0.18.3"'), \
+                     patch("prepare_release_candidate.optional_api",return_value=bad), \
+                     patch("prepare_release_candidate.select_browser") as browser,self.assertRaises(ValueError):
+                    plan()
+                    browser.assert_not_called()
+            with patch.dict(os.environ,{"GITHUB_EVENT_PATH":str(event),"GITHUB_OUTPUT":str(output),
+                                        "QUPRS_TAG_REBUILD":"false"}), \
+                 patch("prepare_release_candidate.identity",return_value=(version,revision,tree)), \
+                 patch("prepare_release_candidate.approval",return_value={"version":"0.18.2"}), \
+                 patch("prepare_release_candidate.git",return_value='[workspace.package]\nversion="0.18.3"'), \
+                 patch("prepare_release_candidate.optional_api",side_effect=CalledProcessError(1,"gh api")), \
+                 patch("prepare_release_candidate.select_browser") as browser,self.assertRaises(CalledProcessError):
+                plan()
+                browser.assert_not_called()
+
     def test_same_version_promotion_without_delivery_rebuilds_from_tag(self):
         from prepare_admitted_release import discover_candidate,plan_tag_rebuild,require_release_ready
         head="a"*40;revision="b"*40;tree="c"*40

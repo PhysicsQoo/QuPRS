@@ -150,6 +150,8 @@ jobs:
           python scripts/verify_macos_wheel_support.py
           python -m unittest discover -s test -p 'test_macos_wheel_support.py'
 
+      # Reuse the exact admitted pre-Tag candidate; only a diagnosed cache miss
+      # may allocate the existing rebuild matrix. The planner logs the reason.
       - name: Select reuse or missing candidate rebuild
         id: candidate
         env:

@@ -50,7 +50,12 @@ proptest = "1.0"
 default = ["high-precision-gpmc"]
 high-precision-gpmc = []
 browser-transport = []
+experimental-cpr = ["high-precision-gpmc"]
 rawmocs-native = ["dep:rawmocs_mpfr", "high-precision-gpmc"]
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rawmocs_mpfr = { package = "rawmocs", version = "=0.5.1", optional = true }
+
+[[example]]
+name = "cpr_joint_pilot"
+required-features = ["experimental-cpr", "rawmocs-native"]

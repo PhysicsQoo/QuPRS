@@ -1145,15 +1145,14 @@ jobs:
 
 
   candidate-pilot:
-    name: Bounded SAME-SHA candidate screening (manual only)
+    name: CPR on/off × GPMC/RaWMoCS (manual only)
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.pilot_only }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     env:
       HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       BINARY_DIR: src/QuPRS/utils
-      QUPRS_CODSPEED_EXPORT: ${{ github.workspace }}/candidate-pilot-codspeed.json
-      QUPRS_PAPER_GAP_PILOT: ${{ github.event_name == 'workflow_dispatch' && inputs.pilot_group == 'paper_gap' }}
+      QUPRS_SOLVER_PROVISION: external
     steps:
       - uses: actions/checkout@v4
         with:
@@ -1163,59 +1162,54 @@ jobs:
       - name: Prepare pinned CodSpeed tools before compilation
         uses: ./.github/actions/prepare-codspeed
         with:
-          mode: walltime
+          mode: simulation
 
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Reuse compiled WMC solver tools without changing them
-        uses: actions/cache@v4
-        with:
-          path: ${{ env.BINARY_DIR }}/wmc_tools
-          key: ${{ runner.os }}-${{ runner.arch }}-wmc-tools-v0
       - uses: dtolnay/rust-toolchain@stable
-      - name: Restore pinned Ganak archive when available
-        uses: ./.github/actions/cache-ganak-release
-      - name: Build same-SHA verifier
+      - name: Build locked native CPR joint pilot
         shell: bash
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$HEAD_SHA"
-          sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT sh scripts/install_linux_deps.sh --apt-packages-no-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev
-          python -m pip install --disable-pip-version-check maturin pytest-codspeed==5.0.4
-          export VIRTUAL_ENV="$(dirname "$(dirname "$(command -v python)")")"
-          maturin develop --release -E dev
-          python -m pytest test/test_codspeed_registry.py -q
-          if [ "$QUPRS_PAPER_GAP_PILOT" = "true" ]; then
-            python -m pytest benchmarks/codspeed/test_codspeed_paper_gap_pilot.py -q --collect-only
-          else
-            python -m pytest benchmarks/codspeed/test_codspeed_candidate_pilot.py -q --collect-only
-          fi
-      - name: Run bounded source-pinned candidates with CodSpeed WallTime
+          sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT sh scripts/install_linux_deps.sh --apt-packages-no-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev m4 make gcc g++
+          python scripts/web/rawmocs-release.py check
+          python scripts/install_gpmc_release.py --dest "$RUNNER_TEMP/gpmc" > "$RUNNER_TEMP/gpmc-provenance.json"
+          echo "QUPRS_GPMC_PATH=$RUNNER_TEMP/gpmc" >> "$GITHUB_ENV"
+          cargo build --locked --release --manifest-path rust/Cargo.toml -p quprs --features experimental-cpr,rawmocs-native --example cpr_joint_pilot
+      - name: Qualify cases natively and generate E2E configuration
+        run: python benchmarks/codspeed/cpr_joint_pilot.py prepare
+      - name: Measure four matched CPR and solver arms
+        id: family_simulation
+        timeout-minutes: 6
         uses: ./.github/actions/run-codspeed
         with:
           gh-matrix: ${{ toJson(matrix) }}
           gh-strategy: ${{ toJson(strategy) }}
-          mode: walltime
-          run: |
-            if [ "$QUPRS_PAPER_GAP_PILOT" = "true" ]; then
-              python -m pytest benchmarks/codspeed/test_codspeed_paper_gap_pilot.py -q --codspeed --codspeed-warmup-time=0 --codspeed-max-rounds=1 --codspeed-max-time=120
-            else
-              python -m pytest benchmarks/codspeed/test_codspeed_candidate_pilot.py -q --codspeed --codspeed-warmup-time=0 --codspeed-max-rounds=1 --codspeed-max-time=120
-            fi
-      - name: Record pilot source and original measured output
+          mode: simulation
+          cycle-estimation: 'true'
+          exclude-allocations: 'false'
+          simulation-track-subprocess: 'true'
+          config: codspeed-cpr-joint.generated.yml
+      - name: Audit E2E Simulation verdicts and record same-SHA evidence
+        env:
+          CODSPEED_RUN_ID: ${{ steps.family_simulation.outputs.run-id }}
         run: |
-          python scripts/write_codspeed_sha_manifest.py \
-            --sha "$HEAD_SHA" --family candidate-pilot --instrument walltime \
-            --measurement "$QUPRS_CODSPEED_EXPORT" \
-            --output "$RUNNER_TEMP/manifest.json"
+          python benchmarks/codspeed/cpr_joint_pilot.py audit
+          python scripts/write_codspeed_sha_manifest.py --sha "$HEAD_SHA" \
+            --family candidate-pilot --instrument simulation --output "$RUNNER_TEMP/manifest.json"
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: quprs-codspeed-v3-candidate-pilot
+          name: quprs-codspeed-cpr-joint-e2e
           path: |
-            ${{ env.QUPRS_CODSPEED_EXPORT }}
-            ${{ runner.temp }}/candidate-pilot-science.jsonl
+            codspeed-cpr-joint.generated.yml
+            .cpr-joint-e2e/evidence.json
+            .cpr-joint-e2e/*.simulation.stdout
             ${{ runner.temp }}/manifest.json
+            ${{ runner.temp }}/gpmc-provenance.json
+          include-hidden-files: true
           if-no-files-found: error
           retention-days: 14
 

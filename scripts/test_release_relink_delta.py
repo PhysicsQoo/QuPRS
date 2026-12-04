@@ -675,6 +675,22 @@ class AutoCandidateProducerTests(unittest.TestCase):
 
 
 
+    def test_candidate_upload_pin_uses_current_step_outputs(self):
+        import os
+        from prepare_release_candidate import uploaded_pin
+        env={"GITHUB_RUN_ID":"42","BINDING_ARTIFACT_ID":"18",
+             "BINDING_ARTIFACT_DIGEST":"d"*64}
+        with patch.dict(os.environ,env), patch("prepare_release_candidate.resolve_artifact_pin") as lookup:
+            self.assertEqual(uploaded_pin(42,"binding"),
+                             {"artifact_id":18,"run_id":42,"zip_sha256":"d"*64})
+            with self.assertRaises(ValueError):
+                uploaded_pin(43,"binding")
+            for key,value in (("BINDING_ARTIFACT_ID","0"),("BINDING_ARTIFACT_ID",""),
+                              ("BINDING_ARTIFACT_DIGEST","bad"),("BINDING_ARTIFACT_DIGEST","")):
+                with patch.dict(os.environ,{key:value}),self.assertRaises(ValueError):
+                    uploaded_pin(42,"binding")
+            lookup.assert_not_called()
+
     def test_delivery_plan_distinguishes_unpublished_same_version_from_release(self):
         import os
         from prepare_release_candidate import plan

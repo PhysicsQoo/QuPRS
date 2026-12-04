@@ -4,7 +4,7 @@ name: Build and Publish Python Package
 
 # Workflow Triggers:
 # 1. Push a v* tag: validate immutable source and both packages, publish to
-#    PyPI and crates.io in parallel, then publish Docker and stable Pages.
+#    PyPI, crates.io and Docker in parallel; stable Pages follows the packages.
 #    Publish the official GitHub Release only after every required readback.
 # 2. workflow_dispatch without recover_tag: packaging dry-run, never publish.
 #    With recover_tag: recover a signed existing tag from original build assets;
@@ -139,17 +139,7 @@ jobs:
         run: |
           test -s releases/stable-request.json || { echo "::error::RAWMOCS_NATIVE_DISTRIBUTION_HOLD: no historical approved review anchor"; exit 1; }
 
-      - name: Verify release publication safety policy
-        run: |
-          node scripts/test_release_ready_policy.js
-          python3 scripts/verify_release_artifact_workflow_parity.py --self-test
-          python -m unittest discover -s test -p 'test_pypi_publish_recovery.py'
-
-      - name: Check platform support statements against deployment policy
-        run: |
-          python scripts/verify_macos_wheel_support.py
-          python -m unittest discover -s test -p 'test_macos_wheel_support.py'
-
+      # Policy and platform tests belong to the Release-Ready package preflight.
       # Reuse the exact admitted pre-Tag candidate; only a diagnosed cache miss
       # may allocate the existing rebuild matrix. The planner logs the reason.
       - name: Select reuse or missing candidate rebuild

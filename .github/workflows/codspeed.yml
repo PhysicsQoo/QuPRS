@@ -1152,7 +1152,6 @@ jobs:
     env:
       HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       BINARY_DIR: src/QuPRS/utils
-      QUPRS_CODSPEED_EXPORT: ${{ github.workspace }}/candidate-pilot-codspeed.json
       QUPRS_SOLVER_PROVISION: external
     steps:
       - uses: actions/checkout@v4
@@ -1163,7 +1162,7 @@ jobs:
       - name: Prepare pinned CodSpeed tools before compilation
         uses: ./.github/actions/prepare-codspeed
         with:
-          mode: walltime
+          mode: simulation
 
       - uses: actions/setup-python@v5
         with:
@@ -1175,34 +1174,42 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$HEAD_SHA"
           sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT sh scripts/install_linux_deps.sh --apt-packages-no-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev m4 make gcc g++
-          python -m pip install --disable-pip-version-check pytest-codspeed==5.0.4
           python scripts/web/rawmocs-release.py check
           python scripts/install_gpmc_release.py --dest "$RUNNER_TEMP/gpmc" > "$RUNNER_TEMP/gpmc-provenance.json"
           echo "QUPRS_GPMC_PATH=$RUNNER_TEMP/gpmc" >> "$GITHUB_ENV"
           cargo build --locked --release --manifest-path rust/Cargo.toml -p quprs --features rawmocs-native --example codspeed_solver_native
-      - name: Run four families and two solvers with CodSpeed WallTime
+      - name: Qualify cases natively and generate E2E configuration
+        run: python benchmarks/codspeed/family_coverage_experiment.py prepare
+      - name: Measure four families with native E2E Simulation
+        id: family_simulation
+        timeout-minutes: 6
         uses: ./.github/actions/run-codspeed
         with:
           gh-matrix: ${{ toJson(matrix) }}
           gh-strategy: ${{ toJson(strategy) }}
-          mode: walltime
-          run: |
-            python -m pytest --noconftest benchmarks/codspeed/test_family_coverage_experiment.py -q --codspeed --codspeed-warmup-time=0 --codspeed-max-rounds=1 --codspeed-max-time=120
-      - name: Record pilot source and original measured output
+          mode: simulation
+          cycle-estimation: 'true'
+          exclude-allocations: 'false'
+          simulation-track-subprocess: 'true'
+          config: codspeed-family.generated.yml
+      - name: Audit E2E Simulation verdicts and record same-SHA evidence
+        env:
+          CODSPEED_RUN_ID: ${{ steps.family_simulation.outputs.run-id }}
         run: |
-          python scripts/write_codspeed_sha_manifest.py \
-            --sha "$HEAD_SHA" --family candidate-pilot --instrument walltime \
-            --measurement "$QUPRS_CODSPEED_EXPORT" \
-            --output "$RUNNER_TEMP/manifest.json"
+          python benchmarks/codspeed/family_coverage_experiment.py audit
+          python scripts/write_codspeed_sha_manifest.py --sha "$HEAD_SHA" \
+            --family candidate-pilot --instrument simulation --output "$RUNNER_TEMP/manifest.json"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: quprs-codspeed-v3-candidate-pilot
+          name: quprs-codspeed-family-e2e-simulation
           path: |
-            ${{ env.QUPRS_CODSPEED_EXPORT }}
-            ${{ runner.temp }}/candidate-pilot-science.jsonl
+            codspeed-family.generated.yml
+            .family-e2e-simulation/evidence.json
+            .family-e2e-simulation/*.simulation.stdout
             ${{ runner.temp }}/manifest.json
             ${{ runner.temp }}/gpmc-provenance.json
+          include-hidden-files: true
           if-no-files-found: error
           retention-days: 14
 

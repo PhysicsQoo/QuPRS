@@ -142,6 +142,18 @@ a conflicting public asset or bypass authorization, signature, licensing,
 source/relink, ABI, or numerical correctness checks. Avoid additional
 permanent workflows, release controllers or redundant verification stages.
 
+Before adding or changing a provider-dependent publication check, validate
+the actual provider response or protocol against the real service, including
+normal first-publication absence and already-published recovery. Preserve
+representative responses in the existing focused regression tests. Synthetic
+fixtures and static workflow assertions alone do not establish live registry
+compatibility. Distinguish a missing exact reference from authorization,
+throttling, connectivity and immutable-content conflicts; log the failing
+condition rather than swallowing provider diagnostics. Use isolated read-only
+probes for incident diagnosis, and remove temporary probes and recovery
+workflows from permanent CI. Release reliability takes priority over speed;
+prefer eliminating duplicate work to adding validation layers.
+
 See [the current v0.15.0 upgrade preview](docs/development/v0150-migration.md)
 for planned compatibility boundaries; it is not a published release.
 

@@ -15,3 +15,11 @@ Each number is one usable observation, not a median. GPMC matched the independen
 - Usable trials JSONL SHA256 21719739568cba67157d998621508d909e338bc0492fa65070baf0bae08caa2f; identity SHA256 a8b5e363fc6b6e54cf9b7d83e4620cbff98e310bf8ab21a40ccd155833ff39fb.
 
 Decision: keep historical case-specific GPMC routing; no change to default or CPR paper claim. Do not expand cohorts or rerun the same watchdog cells. If following up, first isolate Auto planning/Prejoin, General search and arithmetic on one fixed case, before larger evaluation. No production changes, Ganak or new CI.
+
+## Follow-up: confirmed prejoin gate and General timeout
+
+All four original RaWMoCS stderr files say `RAWMOCS_FALLBACK reason=clause width cap`. The pinned 0.5.1 Prejoin implementation rejects any clause scope with more than 9 distinct variables before constructing factor tables. The sealed QWalk5 EQ Raw and Extracted maximum widths are both 10 (30 such clauses in each); Grover6 EQ maxima are 16 Raw and 15 Extracted. The original Auto mode enters General with the same deadline after that rejection, not a completed Prejoin plan.
+
+On the one sealed QWalk5 Extracted input, explicit Prejoin returned `ROUTE_REJECTED: clause width cap` (exit 6); Auto at a 3-second internal deadline logged the same fallback and returned `TIMEOUT: general deadline` (exit 4). This attributes the route and where the deadline was observed, not the respective time shares of search and MPFR arithmetic.
+
+Negative narrow-CNF control: replace each of the 30 width-10 clauses by a fresh unweighted u with u ↔ (the first two literals OR), three definitional clauses and a width-9 remainder. The definition has a unique extension for each old assignment, so default unit weights preserve its complex weighted count by construction; no solver count was obtained for this control. New header `p cnf 3371 14055`, SHA256 `61b39abde5b2ec4c4e2b96215aa6c94ae69b6052a338483062b09265bbcde8c5`. Auto at 5 seconds passed the width admission, hit `residual variable cap` (256 remaining after local factor reductions), then General timed out. Width splitting alone does not recover the fast route; do not infer that lifting a cap will help. No default/CI/production changes. The old native-evidence archive hash was verified but did not contain the original fast Grover6 CNF suitable for a version-controlled replay.

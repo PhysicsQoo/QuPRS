@@ -14,25 +14,21 @@ class StableDocumentationAutomationTests(unittest.TestCase):
 
     def test_automatic_release_and_no_completed_backfill_trigger(self):
         src = self.source
-        self.assertRegex(src, r"(?m)^  workflow_run:\n    workflows:\n      - Build and Publish Python Package\n    types: \[completed\]")
+        self.assertRegex(src, r"(?m)^  workflow_call:$")
+        self.assertNotRegex(src, r"(?m)^  workflow_run:$")
         self.assertNotRegex(src, r"(?m)^  push:\n")
-        self.assertNotIn('            push)\n', src)
         self.assertIn("  workflow_dispatch:\n", src)
-        self.assertIn("github.event.workflow_run.conclusion == 'success'", src)
-        self.assertIn("github.event.workflow_run.event == 'push'", src)
-        self.assertIn("github.event.workflow_run.repository.full_name == github.repository", src)
-        self.assertIn("github.event.workflow_run.path == '.github/workflows/python-publish.yml'", src)
-        self.assertIn("!contains(github.event.workflow_run.head_branch, '-')", src)
+        self.assertIn('test "$GITHUB_REF" = "refs/tags/$tag"', src)
+        self.assertIn('test "$GITHUB_WORKFLOW_REF" = "$GITHUB_REPOSITORY/.github/workflows/python-publish.yml@refs/tags/$tag"', src)
 
     def test_signed_release_identity_and_original_tag_source(self):
         src = self.source
         self.assertIn('python3 scripts/docs_versioning.py check-release "$tag"', src)
         self.assertIn('test "$tag_type" = tag', src)
         self.assertIn(".verification.verified", src)
-        self.assertIn("test \"$SOURCE_RUN_REPO\" = \"$GITHUB_REPOSITORY\"", src)
-        self.assertIn('"$tag_sha" != "$SOURCE_RUN_SHA"', src)
+        self.assertIn('"$tag_sha" != "$GITHUB_SHA"', src)
         self.assertIn('gh release view "$tag" --json isDraft,isPrerelease', src)
-        self.assertIn("release_state\" != '[false,false]'", src)
+        self.assertIn('test "$release_state" = \'[false,false]\'', src)
         self.assertIn('gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$tag_sha&per_page=100"', src)
         self.assertIn('and .conclusion == "success"', src)
         self.assertIn('RELEASE_TAG: ${{ needs.admission.outputs.release_tag }}', src)
@@ -44,10 +40,11 @@ class StableDocumentationAutomationTests(unittest.TestCase):
         self.assertIn("needs: [admission, build]", head)
         self.assertIn("needs.admission.outputs.should_publish == 'true'", head)
         self.assertIn("github.ref == 'refs/heads/main'", head)
-        self.assertIn("(github.event_name != 'workflow_dispatch' || inputs.publish == true)", head)
+        self.assertIn("inputs.publish == true", head)
+        self.assertIn("github.event_name == 'push' && github.ref == format('refs/tags/{0}', inputs.tag)", head)
         self.assertNotIn("refs/heads/dev", head)
         self.assertIn("if: ${{ needs.admission.outputs.should_publish == 'true' }}", src)
-        self.assertIn("ref: main", src)
+        self.assertIn("github.event_name == 'push' && github.sha || 'main'", src)
 
     def test_existing_docs_skip_republishing(self):
         src = self.source
@@ -76,7 +73,7 @@ class StableDocumentationAutomationTests(unittest.TestCase):
         source = self.source
         def safe(s):
             return (
-                "github.event.workflow_run.conclusion == 'success'" in s
+                'test "$GITHUB_WORKFLOW_REF" = "$GITHUB_REPOSITORY/.github/workflows/python-publish.yml@refs/tags/$tag"' in s
                 and 'test "$tag_type" = tag' in s
                 and "--jq '.verification.verified' | grep -qx true" in s.split("\n  publish:\n", 1)[0]
                 and '--jq .verification.verified)" = true' in s.split("\n  publish:\n", 1)[1]
@@ -85,11 +82,12 @@ class StableDocumentationAutomationTests(unittest.TestCase):
                 and '--path docs)' in s
                 and 'test "$existing_sha" = "$tag_sha"' in s
                 and "needs: [admission, build]" in s
-                and "(github.event_name != 'workflow_dispatch' || inputs.publish == true)" in s
+                and "inputs.publish == true" in s
+                and 'echo "existing_verified=true" >> "$GITHUB_OUTPUT"' in s
             )
         self.assertTrue(safe(source))
         for old, replacement in (
-            ("github.event.workflow_run.conclusion == 'success'", "true"),
+            ('test "$GITHUB_WORKFLOW_REF" = "$GITHUB_REPOSITORY/.github/workflows/python-publish.yml@refs/tags/$tag"', "true"),
             ('test "$tag_type" = tag', 'echo unverified-tag'),
             ('.verification.verified', '.message'),
             ('--jq .verification.verified)', '--jq .message)'),
@@ -98,7 +96,8 @@ class StableDocumentationAutomationTests(unittest.TestCase):
             ('--path docs)', '--path playground)'),
             ('test "$existing_sha" = "$tag_sha"', 'echo ignore-existing-source'),
             ("needs: [admission, build]", "needs: build"),
-            ("(github.event_name != 'workflow_dispatch' || inputs.publish == true)", "true"),
+            ("inputs.publish == true", "true"),
+            ('echo "existing_verified=true" >> "$GITHUB_OUTPUT"', 'echo unchecked'),
         ):
             with self.subTest(mutation=old):
                 self.assertFalse(safe(source.replace(old, replacement, 1)))

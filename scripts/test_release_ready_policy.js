@@ -434,6 +434,41 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.match(release, /https:\/\/crates\.io\/crates\/quprs\//);
   }
   checkDualReleasePolicy(publishYaml);
+  // Execute the actual completion predicate and shell guard, not a separate
+  // hand-written policy. No provider credentials or network required.
+  {
+    const release = getJob(publishYaml, "github_release");
+    const predicate = release.match(/COMPLETE: \$\{\{ (.+) \}\}/)[1];
+    const guard = release.match(/run: (test "\$COMPLETE" = true)/)[1];
+    const complete = new Function("needs", "return (" + predicate + ")");
+    const good = Object.fromEntries(["verify_release_ref","rust_preflight","publish",
+      "publish_crates_io","docker_release","pages_release"].map(n => [n,{result:"success",outputs:{}}]));
+    good.docker_release.outputs.verified = "true";
+    Object.assign(good.pages_release.outputs,{docs_verified:"true",browser_verified:"true"});
+    const admitted = needs => require("node:child_process").spawnSync("bash",["-c",guard],
+      {env:{...process.env,COMPLETE:String(complete(needs))}}).status === 0;
+    assert.equal(admitted(good),true);
+    for (const name of Object.keys(good)) {
+      for (const result of ["failure","cancelled","skipped"]) {
+        const bad = structuredClone(good); bad[name].result = result;
+        assert.equal(admitted(bad),false,name + " " + result);
+      }
+    }
+    for (const [name,output] of [["docker_release","verified"],
+        ["pages_release","docs_verified"],["pages_release","browser_verified"]]) {
+      for (const value of [undefined,"false",""]) {
+        const bad = structuredClone(good); bad[name].outputs[output] = value;
+        assert.equal(admitted(bad),false,name+" "+output);
+      }
+    }
+    // A retry of only the missing lane may finalize once all inherited
+    // successful results and readbacks are present.
+    const retry = structuredClone(good); retry.pages_release.outputs.browser_verified="";
+    assert.equal(admitted(retry),false);
+    retry.pages_release.outputs.browser_verified="true";
+    assert.equal(admitted(retry),true);
+    console.log("Release-last failure/skip/cancel/readback/recovery guard PASS");
+  }
   for (const [name, mutation] of [
     ["implicit event checkout may peel annotated tag", x => x.replace(
       "          ref: ${{ github.sha }}\n          fetch-depth: 0", "          fetch-depth: 0")],
@@ -825,7 +860,7 @@ require("node:child_process").execFileSync("python3", ["scripts/test_release_rel
   assert.match(docker, /build-digest:\n    needs: \[test, ci-impact\]\n    if: needs\.ci-impact\.outputs\.release_tag != ''/);
   assert.match(docker, /ref: \$\{\{ needs\.ci-impact\.outputs\.release_sha \}\}/);
   assert.match(docker, /merge:\n    needs: \[build-digest, ci-impact\]/);
-  assert.match(docker, /DOCKER_CONFIG="\$anonymous" docker buildx imagetools inspect --raw/);
+  assert.match(docker, /docker logout ghcr\.io\n          docker logout/);
   assert.match(docker, /value: \$\{\{ jobs\.merge\.outputs\.verified \}\}/);
   assert.match(docs, /jobs\.publish\.outputs\.verified \|\| jobs\.admission\.outputs\.existing_verified/);
   assert.match(docs, /jobs\.browser-stable\.outputs\.verified/);

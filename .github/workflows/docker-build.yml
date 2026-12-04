@@ -353,27 +353,39 @@ jobs:
           DH_REPO: ${{ secrets.DOCKERHUB_USERNAME }}/${{ steps.set_repo_name.outputs.dockerhub_repo }}
         run: |
           set -euo pipefail
-          # Reconcile immutable version manifests; never replace a conflicting version.
+          # Both registries must contain the same tested architecture manifests.
+          # Validate before changing any public version or alias.
+          expected=""
           for repo in "$GHCR_REPO" "$DH_REPO"; do
-            expected="$(docker buildx imagetools create --dry-run \
+            candidate="$(docker buildx imagetools create --dry-run \
               "$repo:$RELEASE_SHA-amd64" "$repo:$RELEASE_SHA-arm64" | jq -cS .)"
-            jq -e '([.manifests[].platform | select(.os == "linux") | .architecture] | sort) == ["amd64","arm64"]' <<<"$expected"
-            for tag in "${RELEASE_TAG#v}" "sha-${RELEASE_SHA:0:7}"; do
+            jq -e '([.manifests[].platform | select(.os == "linux") | .architecture] | sort) == ["amd64","arm64"]' <<<"$candidate" >/dev/null
+            if [[ -n "$expected" ]]; then test "$candidate" = "$expected"; fi
+            expected="$candidate"
+          done
+          # Never replace an existing immutable version manifest. Skip identical
+          # references on retries, including latest, which is a mutable alias.
+          for repo in "$GHCR_REPO" "$DH_REPO"; do
+            for tag in "${RELEASE_TAG#v}" "sha-${RELEASE_SHA:0:7}" latest; do
               if actual="$(docker buildx imagetools inspect --raw "$repo:$tag" 2>"$RUNNER_TEMP/manifest-error")"; then
-                test "$(jq -cS . <<<"$actual")" = "$expected"
+                if [[ "$(jq -cS . <<<"$actual")" == "$expected" ]]; then continue; fi
+                test "$tag" = latest
               else
-                grep -Eqi 'manifest unknown|manifest_unknown|not found' "$RUNNER_TEMP/manifest-error"
-                docker buildx imagetools create -t "$repo:$tag" \
-                  "$repo:$RELEASE_SHA-amd64" "$repo:$RELEASE_SHA-arm64"
+                grep -Eqi 'manifest unknown|manifest_unknown|manifest[^:]*:.*not found|manifest.*not found' "$RUNNER_TEMP/manifest-error"
               fi
+              docker buildx imagetools create -t "$repo:$tag" \
+                "$repo:$RELEASE_SHA-amd64" "$repo:$RELEASE_SHA-arm64"
             done
-            docker buildx imagetools create -t "$repo:latest" \
-              "$repo:$RELEASE_SHA-amd64" "$repo:$RELEASE_SHA-arm64"
-            anonymous="$(mktemp -d)"
+          done
+          # Inspect without the publisher's credentials. Preserve plugin lookup
+          # while removing registry authentication from this runner.
+          docker logout ghcr.io
+          docker logout
+          for repo in "$GHCR_REPO" "$DH_REPO"; do
             for tag in "${RELEASE_TAG#v}" "sha-${RELEASE_SHA:0:7}" latest; do
               matched=false
               for attempt in 1 2 3 4 5; do
-                if actual="$(DOCKER_CONFIG="$anonymous" docker buildx imagetools inspect --raw "$repo:$tag")"; then
+                if actual="$(docker buildx imagetools inspect --raw "$repo:$tag")"; then
                   test "$(jq -cS . <<<"$actual")" = "$expected"
                   matched=true; break
                 fi
@@ -381,6 +393,5 @@ jobs:
               done
               test "$matched" = true
             done
-            rm -rf "$anonymous"
           done
           echo "verified=true" >> "$GITHUB_OUTPUT"

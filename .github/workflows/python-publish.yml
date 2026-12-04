@@ -476,7 +476,9 @@ jobs:
 
   docker_release:
     name: Publish and verify Docker images
-    needs: [verify_release_ref, rust_preflight, publish, publish_crates_io]
+    # The admitted corresponding source must be public first; the other
+    # registries do not own Docker's build, smoke or publication.
+    needs: [verify_release_ref, rust_preflight]
     if: >-
       ${{ github.event_name == 'push' &&
           github.ref_type == 'tag' &&

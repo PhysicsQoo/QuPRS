@@ -119,8 +119,11 @@ images, the stable documentation and Browser Playground, and the exact
 corresponding-source delivery. A failed or skipped required lane must not be
 reported as a completed version or promoted to the official GitHub Latest Release.
 
-The signed Tag publisher calls the existing Docker and stable Pages workflows
-after both package registries succeed. The official GitHub Release job checks
+The signed Tag publisher calls the existing Docker workflow after the exact
+corresponding source is publicly verified, in parallel with Python/Rust
+publication. Stable Pages follows the package registries. The Docker final
+image inherits the tester stage; do not schedule a second tester build for a
+signed release. The official GitHub Release job checks
 every required job result and Docker, Docs and Browser readback output before
 creating or publishing the Release. A skipped or failed lane cannot authorize
 the official Release. External registries and Pages are not an atomic transaction:
@@ -137,10 +140,20 @@ needed by any already-public distribution. If no distribution has been
 published, an abandoned source-only candidate may be withdrawn only after
 checking all public registries and preserving the exact recovery evidence.
 
-Resume partial publication using admitted, immutable bytes. Never overwrite
-a conflicting public asset or bypass authorization, signature, licensing,
+Resume partial publication using admitted bytes. Never overwrite conflicting
+Python/Rust archives or corresponding-source assets. Docker tags are mutable:
+repush the verified images for the current signed source and verify the
+published manifests; do not classify a missing target tag or require its
+previous digest to match. Never bypass authorization, signature, licensing,
 source/relink, ABI, or numerical correctness checks. Avoid additional
 permanent workflows, release controllers or redundant verification stages.
+
+Prefer removing an unnecessary mechanism that causes a failure over adding
+another defensive layer. Before adding a gate, retry, recovery path or test,
+justify the distinct necessary responsibility and check whether an existing
+mechanism can replace it. Remove superseded logic rather than keeping both.
+Use actual CI evidence to evaluate reliability and total cost; never trade away
+required correctness or release completion checks merely to reduce runtime.
 
 See [the current v0.15.0 upgrade preview](docs/development/v0150-migration.md)
 for planned compatibility boundaries; it is not a published release.

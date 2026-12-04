@@ -129,8 +129,9 @@ artifacts are missing or expired, repair the pre-Tag candidate rather than
 rebuilding from the publisher. Manual package validation uses the existing
 read-only Release Artifact Validation workflow. It has no independent PR or
 push trigger; Release-Ready is the automatic package acceptance owner.
-Complete delivery acceptance
-before tagging; a successful Required check alone does not prove delivery.
+The existing `Release-Ready / Required` check now runs last: for an
+unpublished version it includes the required delivery candidate. No new
+required status context is needed. Do not merge until it succeeds.
 
 The signed Tag publisher calls the existing Docker workflow after the exact
 corresponding source is publicly verified, in parallel with Python/Rust

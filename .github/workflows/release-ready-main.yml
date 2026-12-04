@@ -26,7 +26,7 @@ jobs:
     uses: ./.github/workflows/release-artifact-ci.yml
 
   release-ready:
-    name: Release-Ready / Required
+    name: Release-Ready / Matrices
     if: ${{ always() }}
     needs: [source-correctness, installed-artifacts]
     outputs:
@@ -164,8 +164,8 @@ jobs:
       contents: read
 
   delivery-candidate:
-    name: Release-Ready / Delivery candidate
-    if: ${{ always() && !cancelled() && needs.release-ready.result == 'success' && needs.release-ready.outputs.delivery == 'true' }}
+    name: Release-Ready / Required
+    if: ${{ always() }}
     needs: [release-ready, browser-fallback]
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -176,25 +176,42 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       BROWSER_RUN: ${{ needs.release-ready.outputs.browser_run }}
       FALLBACK_RESULT: ${{ needs.browser-fallback.result }}
+      MATRIX_RESULT: ${{ needs.release-ready.result }}
+      DELIVERY_REQUIRED: ${{ needs.release-ready.outputs.delivery }}
     steps:
+      - name: Confirm matrix acceptance and required delivery route
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$MATRIX_RESULT" = success
+          if [[ "$GITHUB_EVENT_NAME" = pull_request ]]; then
+            case "$DELIVERY_REQUIRED" in true|false) ;; *) exit 1 ;; esac
+          else
+            test "$GITHUB_EVENT_NAME" = workflow_dispatch
+            test -z "$DELIVERY_REQUIRED"
+          fi
+          if [[ "$DELIVERY_REQUIRED" = true && -z "$BROWSER_RUN" ]]; then
+            test "$FALLBACK_RESULT" = success
+          else
+            test "$FALLBACK_RESULT" = skipped
+          fi
       - uses: actions/checkout@v4
+        if: needs.release-ready.outputs.delivery == 'true'
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@v5
+        if: needs.release-ready.outputs.delivery == 'true'
         with:
           python-version: '3.12'
       - uses: dtolnay/rust-toolchain@stable
-      - name: Require the selected Browser route and prepare native relink dependencies
+        if: needs.release-ready.outputs.delivery == 'true'
+      - name: Prepare native relink dependencies
+        if: needs.release-ready.outputs.delivery == 'true'
         shell: bash
         run: |
           set -euo pipefail
-          if [[ -n "$BROWSER_RUN" ]]; then
-            test "$FALLBACK_RESULT" = skipped
-          else
-            test "$FALLBACK_RESULT" = success
-          fi
           sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT sh scripts/install_linux_deps.sh --apt-packages cmake libgmp-dev libmpfr-dev zlib1g-dev pkg-config
           python - <<'PY'
           import subprocess,sys,tomllib
@@ -202,8 +219,10 @@ jobs:
           subprocess.run([sys.executable,"-m","pip","install","maturin>=1.5,<2",*deps],check=True)
           PY
       - name: Reuse package matrix and Browser; run current native relink once
+        if: needs.release-ready.outputs.delivery == 'true'
         run: python scripts/prepare_release_candidate.py stage "$RUNNER_TEMP/release-candidate" "${BROWSER_RUN:-$GITHUB_RUN_ID}"
       - uses: actions/upload-artifact@v4
+        if: needs.release-ready.outputs.delivery == 'true'
         id: upload-binding
         with:
           name: quprs-release-binding-${{ github.run_attempt }}
@@ -211,6 +230,7 @@ jobs:
           if-no-files-found: error
           retention-days: 90
       - uses: actions/upload-artifact@v4
+        if: needs.release-ready.outputs.delivery == 'true'
         id: upload-source
         with:
           name: quprs-release-source-${{ github.run_attempt }}
@@ -218,6 +238,7 @@ jobs:
           if-no-files-found: error
           retention-days: 90
       - uses: actions/upload-artifact@v4
+        if: needs.release-ready.outputs.delivery == 'true'
         id: upload-relink
         with:
           name: quprs-release-relink-${{ github.run_attempt }}
@@ -225,6 +246,7 @@ jobs:
           if-no-files-found: error
           retention-days: 90
       - name: Generate exact release request and final delivery (no release build)
+        if: needs.release-ready.outputs.delivery == 'true'
         env:
           BINDING_ARTIFACT_ID: ${{ steps.upload-binding.outputs.artifact-id }}
           BINDING_ARTIFACT_DIGEST: ${{ steps.upload-binding.outputs.artifact-digest }}
@@ -234,6 +256,7 @@ jobs:
           RELINK_ARTIFACT_DIGEST: ${{ steps.upload-relink.outputs.artifact-digest }}
         run: python scripts/prepare_release_candidate.py finalize "$RUNNER_TEMP/release-candidate"
       - uses: actions/upload-artifact@v4
+        if: needs.release-ready.outputs.delivery == 'true'
         id: upload-request
         with:
           name: quprs-release-request-${{ github.run_attempt }}
@@ -241,6 +264,7 @@ jobs:
           if-no-files-found: error
           retention-days: 90
       - uses: actions/upload-artifact@v4
+        if: needs.release-ready.outputs.delivery == 'true'
         id: upload-delivery
         with:
           name: quprs-release-delivery-${{ github.run_attempt }}
@@ -248,6 +272,7 @@ jobs:
           if-no-files-found: error
           retention-days: 90
       - name: Emit exact review-only Stable Request pins
+        if: needs.release-ready.outputs.delivery == 'true'
         env:
           REQUEST_ARTIFACT_ID: ${{ steps.upload-request.outputs.artifact-id }}
           REQUEST_ARTIFACT_DIGEST: ${{ steps.upload-request.outputs.artifact-digest }}

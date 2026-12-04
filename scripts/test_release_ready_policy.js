@@ -736,7 +736,16 @@ require("node:child_process").execFileSync("python3", ["scripts/test_release_rel
 {
   const release=fs.readFileSync(".github/workflows/release-ready-main.yml","utf8");
   const producer=fs.readFileSync("scripts/prepare_release_candidate.py","utf8");
-  assert.match(release,/needs: \[release-ready, browser-fallback\]/);
+  assert.match(release,/delivery-candidate:\n    name: Release-Ready \/ Required\n    if: \$\{\{ always\(\) \}\}\n    needs: \[release-ready, browser-fallback\]/);
+  assert.match(release,/release-ready:\n    name: Release-Ready \/ Matrices/);
+  const delivery=release.split(/^  delivery-candidate:/m)[1];
+  assert.match(delivery,/test "\$MATRIX_RESULT" = success/);
+  assert.match(delivery,/case "\$DELIVERY_REQUIRED" in true\|false\)/);
+  assert.match(delivery,/test "\$FALLBACK_RESULT" = success/);
+  for (const step of ["Generate exact release request and final delivery (no release build)",
+      "Emit exact review-only Stable Request pins"]) {
+    assert.ok(delivery.includes("- name: "+step+"\n        if: needs.release-ready.outputs.delivery == 'true'"));
+  }
   assert.match(release,/needs\.release-ready\.outputs\.delivery == 'true'/);
   assert.match(release,/needs\.release-ready\.outputs\.browser_run == ''/);
   assert.doesNotMatch(release,/^  workflow_call:/m);

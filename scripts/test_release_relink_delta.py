@@ -797,6 +797,18 @@ class AutoCandidateProducerTests(unittest.TestCase):
                     {"total_count":3,"jobs":[required,delivery]}):
             with self.subTest(bad=bad),self.assertRaises(ValueError):
                 require_release_ready(r,producer,jobs=bad,allow_delivery_skip=True)
+        # The current Required check is the existing final delivery job.
+        matrices={**required,"name":"Release-Ready / Matrices"}
+        summary={"name":"Emit exact review-only Stable Request pins",
+                 "status":"completed","conclusion":"success"}
+        final={**required,"steps":[summary]}
+        self.assertEqual(require_release_ready(r,producer,jobs=inventory(matrices,final)),42)
+        for bad in (inventory(matrices,required),
+                    inventory(matrices,{**final,"steps":[{**summary,"conclusion":"skipped"}]}),
+                    inventory({**matrices,"conclusion":"failure"},final),
+                    inventory(matrices,final,delivery)):
+            with self.subTest(bad=bad),self.assertRaises(ValueError):
+                require_release_ready(r,producer,jobs=bad)
         # Existing strict callers must never admit skipped delivery.
         with self.assertRaises(ValueError):
             require_release_ready(r,producer,jobs=inventory(required,delivery))

@@ -144,18 +144,34 @@ def require_release_ready(r,producer,*,jobs=None,allow_delivery_skip=False,exact
             and required[0]["status"]=="completed" and required[0]["conclusion"]=="success"
             and required[0]["run_id"]==run_id,"package producer required check")
     if "browser_producer_run" in r:
-        delivery=[j for j in jobs["jobs"] if j["name"]=="Release-Ready / Delivery candidate"]
-        require(len(delivery)==1 and delivery[0]["status"]=="completed"
-                and delivery[0]["run_id"]==run_id and r["source_relink_run"]==r["final_smoke_run"]==run_id,
+        delivery=delivery_job(jobs,required[0],run_id)
+        require(r["source_relink_run"]==r["final_smoke_run"]==run_id,
                 "release delivery producer required check")
-        # A same-version promotion may intentionally skip delivery even when
-        # the protected Required gate and the entire producer run succeeded.
-        # This never authorizes reuse; prepare delivery before publication.
+        # Historical producers used a separate delivery job; current Required
+        # owns delivery itself and must have executed its final summary step.
         if (allow_delivery_skip and producer.get("status")=="completed"
-                and producer.get("conclusion")=="success" and delivery[0]["conclusion"]=="skipped"):
+                and producer.get("conclusion")=="success" and delivery["conclusion"]=="skipped"):
             raise CandidateUnavailable("successful promotion did not prepare delivery")
-        require(delivery[0]["conclusion"]=="success","release delivery producer required check")
+        require(delivery["conclusion"]=="success","release delivery producer required check")
     return run_id
+
+
+def delivery_job(jobs,required,run_id):
+    """Locate the existing delivery execution in current or historical runs."""
+    old=[j for j in jobs["jobs"] if j["name"]=="Release-Ready / Delivery candidate"]
+    matrices=[j for j in jobs["jobs"] if j["name"]=="Release-Ready / Matrices"]
+    if matrices:
+        require(len(matrices)==1 and not old and matrices[0]["run_id"]==run_id
+                and matrices[0]["status"]=="completed" and matrices[0]["conclusion"]=="success",
+                "release delivery producer required check")
+        summary=[s for s in required.get("steps",[])
+                 if s["name"]=="Emit exact review-only Stable Request pins"]
+        require(len(summary)==1 and summary[0]["status"]=="completed"
+                and summary[0]["conclusion"]=="success","release delivery producer required check")
+        return required
+    require(len(old)==1 and old[0]["status"]=="completed" and old[0]["run_id"]==run_id,
+            "release delivery producer required check")
+    return old[0]
 
 
 def resolve_artifact_pin(run_id,name,*,allow_missing=False):
@@ -261,7 +277,8 @@ def discover_candidate(version,head):
     require_release_ready({"producer_run":run_id,"revision":revision,
                            "browser_producer_run":run_id,"source_relink_run":run_id,
                            "final_smoke_run":run_id},producer,jobs=jobs,allow_delivery_skip=True,exact_promotion=True)
-    delivery=next(j for j in jobs["jobs"] if j["name"]=="Release-Ready / Delivery candidate")
+    required=next(j for j in jobs["jobs"] if j["name"]=="Release-Ready / Required")
+    delivery=delivery_job(jobs,required,run_id)
     attempt=original_delivery_attempt(producer,delivery)
     return candidate_pins(version,revision,tree,run_id,attempt)
 

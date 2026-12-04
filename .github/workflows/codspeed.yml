@@ -1145,11 +1145,16 @@ jobs:
 
 
   candidate-pilot:
-    name: CPR selective trigger × GPMC (manual experiment)
+    name: CPR external Simulation / shard ${{ matrix.shard }}
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.pilot_only }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 23
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     env:
+      CPR_EXTERNAL_SHARD: ${{ matrix.shard }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       BINARY_DIR: src/QuPRS/utils
       QUPRS_SOLVER_PROVISION: external
@@ -1182,7 +1187,7 @@ jobs:
         run: python benchmarks/codspeed/cpr_joint_pilot.py prepare
       - name: Measure ordinary vs selective CPR
         id: family_simulation
-        timeout-minutes: 6
+        timeout-minutes: 14
         uses: ./.github/actions/run-codspeed
         with:
           gh-matrix: ${{ toJson(matrix) }}
@@ -1202,7 +1207,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: quprs-codspeed-cpr-joint-e2e
+          name: quprs-codspeed-cpr-external-shard-${{ matrix.shard }}
           path: |
             codspeed-cpr-joint.generated.yml
             .cpr-joint-e2e/evidence.json

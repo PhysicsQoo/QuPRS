@@ -1,0 +1,178 @@
+[
+  {
+    "family": "walsh",
+    "parameter": 4,
+    "qubits": 4,
+    "basis_vectors": 16,
+    "exact_EQ": true,
+    "negative_nonconstant_phase": true,
+    "risk_support_at_designed_phase": 4,
+    "predicted_subsets_by_probe": 15,
+    "exact_full_phase_nonconstant_monomials": 15,
+    "files": {
+      "walsh-4-original.qasm": "81cbc4cf3c32bfdcfc038f332f6677bf7674e8f4bfb94dd324ad57b9492ed949",
+      "walsh-4-rewrite.qasm": "4a1ee91e38d8e014d230dde0cadf3ee5f16ad78d6deba3fefc7cd4d8a286a945",
+      "walsh-4-perturb.qasm": "e9e5393eec527db3de3f0a95692c46e041ecfa93287a9f975c12c8b62bc8f033"
+    }
+  },
+  {
+    "family": "walsh",
+    "parameter": 11,
+    "qubits": 11,
+    "basis_vectors": 2048,
+    "exact_EQ": true,
+    "negative_nonconstant_phase": true,
+    "risk_support_at_designed_phase": 11,
+    "predicted_subsets_by_probe": 2047,
+    "exact_full_phase_nonconstant_monomials": 2047,
+    "files": {
+      "walsh-11-original.qasm": "05c46fd1efb6b4db9b90d5873d658ec4db2f24151b93545e105cb24092803486",
+      "walsh-11-rewrite.qasm": "e8549acc016325ab22e63ad49231a77ba0e3b89d8d9e41e34f0199a9be9ce3e6",
+      "walsh-11-perturb.qasm": "bc8b254909f9661017be4df7c9c185f1b45c08b4f5ab86e82d239e7ef54198b7"
+    }
+  },
+  {
+    "family": "walsh",
+    "parameter": 16,
+    "qubits": 16,
+    "basis_vectors": 65536,
+    "exact_EQ": true,
+    "negative_nonconstant_phase": true,
+    "risk_support_at_designed_phase": 16,
+    "predicted_subsets_by_probe": 65535,
+    "exact_full_phase_nonconstant_monomials": 65535,
+    "files": {
+      "walsh-16-original.qasm": "f3076f04273d1c60e05dba877392f90989edd692773ececd5e9aeb46f9129d80",
+      "walsh-16-rewrite.qasm": "853af1f406a0097286fa2c0992f6936d3aaf5036d67bf6604565dc50f2c63e7c",
+      "walsh-16-perturb.qasm": "a0da43aed05ba70f665d594a3829740120e29835d470fa8af8b4c581041cfbfd"
+    }
+  },
+  {
+    "family": "walsh",
+    "parameter": 17,
+    "qubits": 17,
+    "basis_vectors": 131072,
+    "exact_EQ": true,
+    "negative_nonconstant_phase": true,
+    "risk_support_at_designed_phase": 17,
+    "predicted_subsets_by_probe": 131071,
+    "exact_full_phase_nonconstant_monomials": 131071,
+    "files": {
+      "walsh-17-original.qasm": "5f597e45eb3ee7e48b1ab9c641a1d02ac565b8942f820436c0166f3673b12c8d",
+      "walsh-17-rewrite.qasm": "fd856a8a0241926a3c243e6e98bd1d49e313afc5c60b0d17e934732d1e8f9559",
+      "walsh-17-perturb.qasm": "9bf35c8ffc7b4589550052c04402304be1a031a51c9f307020dc43954f52bb74"
+    }
+  },
+  {
+    "family": "walsh_pi4",
+    "parameter": 17,
+    "qubits": 17,
+    "basis_vectors": 131072,
+    "exact_EQ": true,
+    "negative_nonconstant_phase": true,
+    "risk_support_at_designed_phase": 17,
+    "predicted_subsets_by_probe": 833,
+    "exact_full_phase_nonconstant_monomials": 749,
+    "files": {
+      "walsh_pi4-17-original.qasm": "6485f16db56d96839827f4f857f1d106f6234a81acf5c828e71533837bee5c94",
+      "walsh_pi4-17-rewrite.qasm": "3e500d7a8a9f2d5af1869fc723d170be75326ecadb32f320b3022ae0d210281b",
+      "walsh_pi4-17-perturb.qasm": "a86a1c5f1f7e51c64b2414fdc369acc2c064a5f57f9ca3fb8741ec6d87fcd17c"
+    }
+  },
+  {
+    "family": "xor-and",
+    "parameter": 3,
+    "qubits": 7,
+    "basis_vectors": 128,
+    "exact_EQ": true,
+    "negative_nonconstant_phase": true,
+    "risk_support_at_designed_phase": 6,
+    "predicted_subsets_by_probe": 63,
+    "exact_full_phase_nonconstant_monomials": 35,
+    "files": {
+      "xor-and-3-original.qasm": "516b9308faaaa1340c0a29ec518a3e31d8321c71b095ce529122e323baa4be0d",
+      "xor-and-3-rewrite.qasm": "b816f33d37074b732cabf84db047aa8b3cd1fbe48eded35e720115b3d72f638b",
+      "xor-and-3-perturb.qasm": "9add7b0b865b81b53965d23afc1aa1c0196cd82f10f6905443e6f415f1d10d34"
+    }
+  },
+  {
+    "family": "xor-and",
+    "parameter": 6,
+    "qubits": 13,
+    "basis_vectors": 8192,
+    "exact_EQ": true,
+    "negative_nonconstant_phase": true,
+    "risk_support_at_designed_phase": 9,
+    "predicted_subsets_by_probe": 511,
+    "exact_full_phase_nonconstant_monomials": 259,
+    "files": {
+      "xor-and-6-original.qasm": "b8fa22a5993b1a23859f1946f17279a11e5532b4c313619789a18dc7e69c2774",
+      "xor-and-6-rewrite.qasm": "b0485e59039bd54078be443c9df3ceb399b0649596dbcf634cb32895ebb5a143",
+      "xor-and-6-perturb.qasm": "8711816aa6004b61868e81c6eb17020a65b03c6ed611b88a03df04aa86934656"
+    }
+  },
+  {
+    "family": "xor-and",
+    "parameter": 8,
+    "qubits": 17,
+    "basis_vectors": 131072,
+    "exact_EQ": true,
+    "negative_nonconstant_phase": true,
+    "risk_support_at_designed_phase": 11,
+    "predicted_subsets_by_probe": 2047,
+    "exact_full_phase_nonconstant_monomials": 1027,
+    "files": {
+      "xor-and-8-original.qasm": "bc11c964bceac37ba40b7e858b73a5456559aa99ae7c070372a0b7033558938b",
+      "xor-and-8-rewrite.qasm": "5c1ba773f6091cb504c7b9eb0cb7f24e87998a9962e196c2376faa9ecd702b6b",
+      "xor-and-8-perturb.qasm": "c59809a75f971236d685c43dac3ac68c7c94399c9a9bb14115a1c31ed33e7fc0"
+    }
+  },
+  {
+    "family": "dense-xor",
+    "parameter": 10,
+    "qubits": 7,
+    "basis_vectors": 128,
+    "exact_EQ": true,
+    "negative_nonconstant_phase": true,
+    "risk_support_at_designed_phase": 12,
+    "predicted_subsets_by_probe": 4095,
+    "exact_full_phase_nonconstant_monomials": 47,
+    "files": {
+      "dense-xor-10-original.qasm": "e58a586977a3bf4eab9813ab298c349886e9c09abeb7c14b39abdba2648fd54c",
+      "dense-xor-10-rewrite.qasm": "3e402a590a67ff5641d786b236465a8f224be297f7d896168def1efa92fd41a8",
+      "dense-xor-10-perturb.qasm": "95a40d2d1d44e3b286b9f45dee791d7505a6a1e494a20ae2d7179a686499e7c6"
+    }
+  },
+  {
+    "family": "dense-xor",
+    "parameter": 14,
+    "qubits": 7,
+    "basis_vectors": 128,
+    "exact_EQ": true,
+    "negative_nonconstant_phase": true,
+    "risk_support_at_designed_phase": 16,
+    "predicted_subsets_by_probe": 65535,
+    "exact_full_phase_nonconstant_monomials": 95,
+    "files": {
+      "dense-xor-14-original.qasm": "f67ec22da367876624658ef3590f6ad3757b889724fbf5362b32c86175939967",
+      "dense-xor-14-rewrite.qasm": "c07c1d819a450a1f95ccdde45ded119bdaede35de0c1010490519f135a4ef727",
+      "dense-xor-14-perturb.qasm": "5aa740a3861e9f5b9e48ca709237d2bcb6c6f6d72717226f99b78be7babc9f00"
+    }
+  },
+  {
+    "family": "dense-xor",
+    "parameter": 15,
+    "qubits": 7,
+    "basis_vectors": 128,
+    "exact_EQ": true,
+    "negative_nonconstant_phase": true,
+    "risk_support_at_designed_phase": 17,
+    "predicted_subsets_by_probe": 131071,
+    "exact_full_phase_nonconstant_monomials": 99,
+    "files": {
+      "dense-xor-15-original.qasm": "425d89182dd0337848d1599fd5f2523ba17b58a20874c3b455899565965e150a",
+      "dense-xor-15-rewrite.qasm": "9f5e87be2d154ed6e7e6aac55b0669113f0166ea31709b3ffbe966f5f69a4f64",
+      "dense-xor-15-perturb.qasm": "4c14ad079601cce47fef025fe9467b3296b31ce4c80da8e9299d6f71817633af"
+    }
+  }
+]

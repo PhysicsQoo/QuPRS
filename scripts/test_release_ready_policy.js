@@ -408,7 +408,9 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     for (const name of ["docker_release", "pages_release"]) {
       const lane = getJob(yaml, name);
       tagOnly(lane);
-      assert.match(lane, /needs: \[verify_release_ref, rust_preflight, publish, publish_crates_io\]/);
+      assert.match(lane, name === "docker_release"
+        ? /needs: \[verify_release_ref, rust_preflight\]/
+        : /needs: \[verify_release_ref, rust_preflight, publish, publish_crates_io\]/);
       assert.doesNotMatch(lane, /always\(\)/);
     }
     assert.match(getJob(yaml, "docker_release"), /uses: \.\/\.github\/workflows\/docker-build\.yml/);
@@ -857,7 +859,12 @@ require("node:child_process").execFileSync("python3", ["scripts/test_release_rel
   }
   assert.doesNotMatch(docker, /releases\/tags\/\$RELEASE_TAG/);
   assert.match(docker, /\.object\.sha == \$head and \.verification\.verified == true/);
-  assert.match(docker, /build-digest:\n    needs: \[test, ci-impact\]\n    if: needs\.ci-impact\.outputs\.release_tag != ''/);
+  assert.match(docker, /test:\n    needs: \[ci-impact\]\n    if: \$\{\{ needs\.ci-impact\.outputs\.release_tag == '' && needs\.ci-impact\.outputs\.run_heavy == 'true' \}\}/);
+  assert.match(docker, /build-digest:\n    needs: \[ci-impact\]\n    if: needs\.ci-impact\.outputs\.release_tag != ''/);
+  assert.match(getJob(docker, "build-digest"), /target: final/);
+  const dockerfile = fs.readFileSync("Dockerfile", "utf8");
+  assert.match(dockerfile, /^FROM tester AS final$/m);
+  assert.match(dockerfile, /FROM .* AS tester[\s\S]*release_artifact_smoke\.py[\s\S]*FROM tester AS final/);
   assert.match(docker, /ref: \$\{\{ needs\.ci-impact\.outputs\.release_sha \}\}/);
   assert.match(docker, /merge:\n    needs: \[build-digest, ci-impact\]/);
   const manifest = docker.split("      - name: Create and Push Manifest\n")[1];

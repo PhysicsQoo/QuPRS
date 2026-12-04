@@ -71,7 +71,7 @@ jobs:
       release_tag: ${{ steps.stable.outputs.tag }}
       release_sha: ${{ steps.stable.outputs.sha }}
     steps:
-      - name: Verify successful stable package release before Docker publication
+      - name: Verify signed release source before Docker publication
         id: stable
         if: inputs.release_tag != ''
         shell: bash
@@ -123,11 +123,11 @@ jobs:
             });
 
   # =================================================================
-  # Job 1: Run tests by building up to the 'tester' stage (Generate cache source)
+  # Job 1: PR/manual runtime smoke; signed releases use final's tester stage
   # =================================================================
   test:
     needs: [ci-impact]
-    if: ${{ needs.ci-impact.outputs.run_heavy == 'true' }}
+    if: ${{ needs.ci-impact.outputs.release_tag == '' && needs.ci-impact.outputs.run_heavy == 'true' }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -198,10 +198,10 @@ jobs:
             ${{ steps.meta.outputs.version != 'latest' && format('SETUPTOOLS_SCM_PRETEND_VERSION={0}', steps.meta.outputs.version) || '' }}
 
   # =================================================================
-  # Job 2: Build & Push Architectures (Parallel native builds)
+  # Job 2: Build, test and push each architecture once on a signed release
   # =================================================================
   build-digest:
-    needs: [test, ci-impact]
+    needs: [ci-impact]
     if: needs.ci-impact.outputs.release_tag != ''
     runs-on: ${{ matrix.os }}
     strategy:
@@ -291,6 +291,8 @@ jobs:
         uses: docker/build-push-action@v5
         with:
           context: .
+          # final inherits tester, so the installed runtime smoke must pass
+          # before this image can be pushed; no separate release tester build.
           target: final
           platforms: linux/${{ matrix.arch }} # Explicitly specify single architecture
           push: true
@@ -299,7 +301,7 @@ jobs:
           tags: |
             ghcr.io/${{ steps.set_repo_name.outputs.lowercase_repo }}:${{ needs.ci-impact.outputs.release_sha }}-${{ matrix.arch }}
             ${{ secrets.DOCKERHUB_USERNAME }}/${{ steps.set_repo_name.outputs.dockerhub_repo }}:${{ needs.ci-impact.outputs.release_sha }}-${{ matrix.arch }}
-          # Key optimization: Read cache written by Job 1 (Base layers will be hit instantly)
+          # Reuse compatible layers from previous CI; final includes runtime smoke.
           cache-from: type=gha,scope=${{ env.CACHE_SCOPE_PREFIX }}-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=${{ env.CACHE_SCOPE_PREFIX }}-${{ matrix.arch }}
           build-args: |

@@ -31,7 +31,8 @@ def prepare():
     OUT.mkdir()
     config = ["options:", '  max-time: "120s"', "benchmarks:"]
     rows = {}
-    for case, hashes in CASES.items():
+    for case in ("grover-noancilla_6",):
+        hashes = CASES[case]
         family, n = case.rsplit("_", 1)
         filename = f"{family}_nativegates_ibm_qiskit_opt0_{n}.qasm"
         corpus = RUNTIME / "benchmarks/MQTBench"

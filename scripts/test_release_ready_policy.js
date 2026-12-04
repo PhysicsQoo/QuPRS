@@ -861,7 +861,7 @@ require("node:child_process").execFileSync("python3", ["scripts/test_release_rel
   assert.match(docker, /\.object\.sha == \$head and \.verification\.verified == true/);
   assert.match(docker, /test:\n    needs: \[ci-impact\]\n    if: \$\{\{ needs\.ci-impact\.outputs\.release_tag == '' && needs\.ci-impact\.outputs\.run_heavy == 'true' \}\}/);
   assert.match(docker, /build-digest:\n    needs: \[ci-impact\]\n    if: needs\.ci-impact\.outputs\.release_tag != ''/);
-  assert.match(getJob(docker, "build-digest"), /target: final/);
+  assert.match(docker.split("\n  build-digest:\n")[1].split("\n  merge:\n")[0], /target: final/);
   const dockerfile = fs.readFileSync("Dockerfile", "utf8");
   assert.match(dockerfile, /^FROM tester AS final$/m);
   assert.match(dockerfile, /FROM .* AS tester[\s\S]*release_artifact_smoke\.py[\s\S]*FROM tester AS final/);

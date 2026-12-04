@@ -121,7 +121,7 @@ async function check() {
     'release images must use the reusable publisher route');
   assert.match(docker,/test "\$GITHUB_REF" = "refs\/tags\/\$RELEASE_TAG"/);
   assert.match(docker,/test "\$GITHUB_WORKFLOW_REF" = "\$GITHUB_REPOSITORY\/\.github\/workflows\/python-publish\.yml@refs\/tags\/\$RELEASE_TAG"/);
-  assert.match(docker,/build-digest:\n    needs: \[test, ci-impact\]\n    if: needs\.ci-impact\.outputs\.release_tag != ''/,
+  assert.match(docker,/build-digest:\n    needs: \[ci-impact\]\n    if: needs\.ci-impact\.outputs\.release_tag != ''/,
     'release image publication must use the admitted stable tag');
   assert.doesNotMatch(docker,/inputs\.run_build_push|^  (?:push|workflow_run):/m,
     'manual or independent tag publication must not bypass the package gate');

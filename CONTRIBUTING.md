@@ -174,6 +174,40 @@ existing PR branch and acceptance evidence instead. Split only when the work
 has a genuinely independent scope, incompatible review or release timing,
 or a concrete risk that warrants separate isolation.
 
+
+### Pre-main version impact review (required for every promotion)
+
+Before merging a version into main, review the complete proposed release
+against the current main tree and the last published stable version. Do not
+limit the review to the last PR, recent commits, or passing CI statuses.
+Pin the current main and exact promotion candidate commit/tree. Inspect the
+full changed-file inventory and each file's diff, including added, deleted,
+renamed, generated, dependency, configuration, CI and documentation files.
+For generated or binary changes, inspect provenance, inventory and the
+corresponding source changes instead of pretending a textual diff is useful.
+Reconcile the complete change set with the original version goals and
+release notes; explain unexpected changes and remove unnecessary ones.
+
+Assess functional/numerical correctness, API and platform compatibility,
+dependencies and packaging, performance/resources, CI trigger and job
+count, end-to-end release latency, first-attempt reliability, recovery and
+maintenance cost. Compare like-for-like with the previous working version
+using existing tests, benchmark and workflow evidence. Distinguish measured
+results from estimates or untested impacts; use targeted existing tests
+only where evidence is missing. For every material regression, identify its
+cause and necessity, prefer eliminating or correcting the responsible change,
+and re-evaluate the candidate. Do not accept an unexplained regression or
+publish with unresolved material defects. A justified intentional trade-off
+requires explicit owner acceptance with evidence.
+
+Record the reviewed main/candidate SHAs, complete diff scope, impact and
+regression findings, evidence and disposition in the existing promotion PR.
+If the candidate or main changes, refresh the affected review and confirm
+the actual validated merge tree before merging. This is a responsibility of
+the existing pre-merge review, not a new workflow, receipt, approval layer,
+or reason to repeat an already successful test matrix.
+
+
 See [the current v0.15.0 upgrade preview](docs/development/v0150-migration.md)
 for planned compatibility boundaries; it is not a published release.
 

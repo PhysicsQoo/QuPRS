@@ -6,9 +6,8 @@ name: Build and Publish Python Package
 # 1. Push a v* tag: validate immutable source and both packages, publish to
 #    PyPI, crates.io and Docker in parallel; stable Pages follows the packages.
 #    Publish the official GitHub Release only after every required readback.
-# 2. workflow_dispatch without recover_tag: packaging dry-run, never publish.
-#    With recover_tag: recover a signed existing tag from original build assets;
-#    perform_publish defaults to false and must be explicitly enabled.
+# 2. workflow_dispatch: packaging dry-run, never publish.
+#    Resume partial publication by rerunning failed jobs of the original Tag.
 # Packaging PR validation belongs to the read-only release-artifact-ci.yml.
 # Ordinary PRs and branch pushes do not run this publisher.
 on:
@@ -16,26 +15,10 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
-    inputs:
-      recover_tag:
-        description: 'Existing signed release tag for Rust-only recovery (blank for dry-run)'
-        type: string
-        required: false
-        default: ''
-      source_run_id:
-        description: 'Original tag release workflow run ID (required with recover_tag)'
-        type: string
-        required: false
-        default: ''
-      perform_publish:
-        description: 'Publish missing Rust crate and create GitHub Release'
-        type: boolean
-        required: false
-        default: false
 
-# Serialize tag publication and exceptional recovery of the same version.
+# Serialize publication of the same version.
 concurrency:
-  group: python-publish-${{ github.event_name == 'workflow_dispatch' && inputs.recover_tag != '' && format('release-{0}', inputs.recover_tag) || github.event_name == 'push' && github.ref_type == 'tag' && format('release-{0}', github.ref_name) || format('run-{0}', github.run_id) }}
+  group: python-publish-${{ github.event_name == 'push' && github.ref_type == 'tag' && format('release-{0}', github.ref_name) || format('run-{0}', github.run_id) }}
   cancel-in-progress: false
 
 jobs:
@@ -188,7 +171,7 @@ jobs:
   # Explicit manual dry-run only; PRs use the same read-only workflow directly.
   candidate_artifacts:
     name: Candidate artifacts
-    if: ${{ github.event_name == 'workflow_dispatch' && !inputs.recover_tag }}
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     permissions:
       contents: read
     uses: ./.github/workflows/release-artifact-ci.yml
@@ -582,170 +565,3 @@ jobs:
           This release includes the exact reviewed Python wheels, Python source distribution, corresponding-source archive, matching Rust .crate and SHA-256 checksums.
           EOF
           python3 scripts/prepare_admitted_release.py --publish-github-release "$RUNNER_TEMP/release-assets" "$RUNNER_TEMP/release-notes.md"
-
-
-  # Exceptional recovery uses the same crates.io Trusted Publishing identity.
-  # The crates-io Environment must admit version tags for normal releases and
-  # the main branch for manual recovery. Keep those deployment rules restricted.
-  # No recovery job publishes Python distributions or alters an existing tag.
-  recover_crates_io:
-    name: Recover Rust crate from an existing signed release
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.recover_tag != '' }}
-    runs-on: ubuntu-24.04
-    environment: crates-io
-    permissions:
-      contents: read
-      actions: read
-      id-token: write
-    outputs:
-      tag_sha: ${{ steps.source.outputs.tag_sha }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.recover_tag }}
-          path: release-source
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Verify signed tag and original release run
-        id: source
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RECOVERY_TAG: ${{ inputs.recover_tag }}
-          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
-          CRATES_IO_PUBLISH_ENABLED: ${{ vars.QUPRS_CRATES_IO_PUBLISH_ENABLED }}
-        run: |
-          set -euo pipefail
-          [[ "$CRATES_IO_PUBLISH_ENABLED" == true ]]
-          [[ "$RECOVERY_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]
-          [[ "$SOURCE_RUN_ID" =~ ^[0-9]+$ ]]
-          tag_sha="$(git -C release-source rev-parse HEAD)"
-          [[ "$(git -C release-source cat-file -t "refs/tags/$RECOVERY_TAG")" == tag ]]
-          run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID")"
-          python3 - "$RECOVERY_TAG" "$tag_sha" "$run" <<'PY'
-          import json
-          import sys
-          run = json.loads(sys.argv[3])
-          if tuple(map(int,sys.argv[1][1:].split("-")[0].split("."))) >= (0,18,3):
-              raise SystemExit("Use the original signed Tag publisher rerun for v0.18.3 and later")
-          if (run.get("event") != "push" or run.get("head_branch") != sys.argv[1]
-                  or run.get("head_sha") != sys.argv[2]
-                  or run.get("path") != ".github/workflows/python-publish.yml"):
-              raise SystemExit("Recovery run does not match the immutable release tag")
-          PY
-          tag_obj="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RECOVERY_TAG" --jq .object.sha)"
-          gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_obj" \
-            --jq '.verification.verified' | grep -qx true
-          version="${RECOVERY_TAG#v}"
-          test "v$(python3 -c 'import tomllib; print(tomllib.load(open("release-source/rust/Cargo.toml","rb"))["workspace"]["package"]["version"])')" = "$RECOVERY_TAG"
-          echo "tag_sha=$tag_sha" >> "$GITHUB_OUTPUT"
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - name: Install native dependencies
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev
-
-      - name: Download original Rust archive
-        uses: actions/download-artifact@v4
-        with:
-          name: release-native-${{ steps.source.outputs.tag_sha }}
-          run-id: ${{ inputs.source_run_id }}
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/original-crate
-
-      - name: Verify exact original Rust crate without publishing
-        env:
-          QUPRS_SOLVER_PROVISION: external
-          RECOVERY_TAG: ${{ inputs.recover_tag }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd release-source
-          python3 scripts/stage_rust_crate_candidate.py --output "$RUNNER_TEMP/quprs-crate"
-          cargo package --manifest-path "$RUNNER_TEMP/quprs-crate/Cargo.toml" --locked
-          (cd "$RUNNER_TEMP/original-crate" && sha256sum -c SHA256SUMS)
-          cmp "$RUNNER_TEMP/original-crate/quprs-${RECOVERY_TAG#v}.crate" \
-              "$RUNNER_TEMP/quprs-crate/target/package/quprs-${RECOVERY_TAG#v}.crate"
-
-      - name: Authenticate with crates.io
-        if: inputs.perform_publish == true
-        id: auth
-        uses: rust-lang/crates-io-auth-action@c6f97d42243bad5fab37ca0427f495c86d5b1a18 # v1.0.5
-
-      - name: Publish original Rust crate
-        if: inputs.perform_publish == true
-        env:
-          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
-          QUPRS_SOLVER_PROVISION: external
-        run: cargo publish --manifest-path "$RUNNER_TEMP/quprs-crate/Cargo.toml" --registry crates-io --locked
-
-  recover_github_release:
-    name: Complete GitHub Release after Rust recovery
-    needs: recover_crates_io
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.perform_publish == true && inputs.recover_tag != '' }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      actions: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.recover_tag }}
-          path: release-source
-          persist-credentials: false
-
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: pypi-release-*
-          run-id: ${{ inputs.source_run_id }}
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/python-dist
-          merge-multiple: true
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: release-native-${{ needs.recover_crates_io.outputs.tag_sha }}
-          run-id: ${{ inputs.source_run_id }}
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/rust-dist
-
-      - name: Verify published Python files and package release assets
-        id: prepare
-        shell: bash
-        env:
-          RECOVERY_TAG: ${{ inputs.recover_tag }}
-        run: |
-          set -euo pipefail
-          version="${RECOVERY_TAG#v}"
-          python3 release-source/scripts/reconcile_pypi_artifacts.py verify \
-            --version "$version" --dist-dir "$RUNNER_TEMP/python-dist"
-          (cd "$RUNNER_TEMP/rust-dist" && sha256sum -c SHA256SUMS)
-          mkdir -p "$RUNNER_TEMP/release-assets"
-          cp "$RUNNER_TEMP/python-dist"/* "$RUNNER_TEMP/release-assets/"
-          cp "$RUNNER_TEMP/rust-dist/quprs-$version.crate" "$RUNNER_TEMP/release-assets/"
-          (cd "$RUNNER_TEMP/release-assets" && sha256sum -- *.whl *.tar.gz *.crate > SHA256SUMS.txt)
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "python_version=$(cd release-source && python3 scripts/release_version.py --kind python)" >> "$GITHUB_OUTPUT"
-
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ inputs.recover_tag }}
-          name: Release ${{ inputs.recover_tag }}
-          prerelease: ${{ contains(inputs.recover_tag, '-') }}
-          make_latest: ${{ contains(inputs.recover_tag, '-') && 'false' || 'true' }}
-          body: |
-            ## QuPRS ${{ inputs.recover_tag }}
-
-            Python: [QuPRS on PyPI](https://pypi.org/project/QuPRS/${{ steps.prepare.outputs.python_version }}/) — install with `pip install QuPRS==${{ steps.prepare.outputs.python_version }}`.
-
-            Rust: [quprs on crates.io](https://crates.io/crates/quprs/${{ steps.prepare.outputs.version }}) — install with `cargo add quprs@${{ steps.prepare.outputs.version }}`. Native Hybrid/WMC execution requires an external GPMC or Ganak solver.
-
-            [Changelog](https://github.com/PhysicsQoo/QuPRS/blob/${{ inputs.recover_tag }}/CHANGELOG.md).
-
-            This release includes Python wheels, Python source distribution, the matching published Rust .crate and SHA-256 checksums.
-          files: ${{ runner.temp }}/release-assets/*
-          fail_on_unmatched_files: true

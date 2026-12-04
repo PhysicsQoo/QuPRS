@@ -111,7 +111,10 @@ source and installed-artifact matrices. Do not rerun the source matrix on
 `main` pushes after this mandatory acceptance. Keep the native required
 check and PR-only ruleset active, without bypass; merge only the current
 validated promotion tree (require the branch to be up to date before merging).
-Wait for the existing exact-tree dev Pytest source run to complete successfully\nbefore opening a dev-to-main promotion PR, so Release-Ready can reuse it.\nDo not add a waiting job or rerun a completed matrix to enforce this order.\nDev push tests and explicit manual validation remain available. Generated Python stubs and native
+Wait for the existing exact-tree dev Pytest source run to complete successfully
+before opening a dev-to-main promotion PR, so Release-Ready can reuse it.
+Do not add a waiting job or rerun a completed matrix to enforce this order.
+Dev push tests and explicit manual validation remain available. Generated Python stubs and native
 Rustdoc must represent the exact matching source version.
 
 ### Release completion contract
@@ -137,7 +140,9 @@ The signed Tag publisher calls the existing Docker workflow after the exact
 corresponding source is publicly verified, in parallel with Python/Rust
 publication. Stable Pages follows the package registries. The Docker final
 image inherits the tester stage; do not schedule a second tester build for a
-signed release. Release image builds may import compatible cache layers but\nnever export a Tag-scoped build cache on the publication critical path.\nThe official GitHub Release job checks
+signed release. Release image builds may import compatible cache layers but
+never export a Tag-scoped build cache on the publication critical path.
+The official GitHub Release job checks
 every required job result and Docker, Docs and Browser readback output before
 creating or publishing the Release. A skipped or failed lane cannot authorize
 the official Release. External registries and Pages are not an atomic transaction:

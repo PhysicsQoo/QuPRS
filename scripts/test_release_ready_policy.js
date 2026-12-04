@@ -469,36 +469,6 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.equal(admitted(retry),true);
     console.log("Release-last failure/skip/cancel/readback/recovery guard PASS");
   }
-  // Execute the actual Buildx absence classifier from the publishing step.
-  // Buildx can report "ERROR: <fully-qualified-image>: not found", not
-  // necessarily "manifest unknown". Authentication and other references
-  // must never be treated as a missing immutable version.
-  {
-    const docker = fs.readFileSync(".github/workflows/docker-build.yml", "utf8");
-    const fn = docker.match(/^ {10}manifest_missing\(\) \{\n[\s\S]*?^ {10}\}/m);
-    assert.ok(fn, "Missing Docker manifest absence classifier");
-    const shell = fn[0].split("\n").map(line => line.slice(10)).join("\n");
-    const ghcr = "ghcr.io/example/quprs:0.18.3";
-    const hub = "example/quprs:0.18.3";
-    for (const [ref, error, expected] of [
-      [ghcr, "ERROR: " + ghcr + ": not found", true],
-      [hub, "ERROR: docker.io/" + hub + ": not found", true],
-      [hub, "ERROR: " + hub + ": not found", true],
-      [ghcr, "ERROR: manifest unknown: manifest unknown", true],
-      [ghcr, "ERROR: MANIFEST_UNKNOWN", true],
-      [ghcr, "ERROR: ghcr.io/example/quprs:other: not found", false],
-      [ghcr, "ERROR: unauthorized: manifest unknown", false],
-      [ghcr, "ERROR: denied: requested access to the resource is denied", false],
-      [ghcr, "ERROR: HTTP 429: manifest unknown", false],
-      [ghcr, "ERROR: context deadline exceeded", false],
-      [ghcr, "", false],
-    ]) {
-      const result = require("node:child_process").spawnSync("bash",
-        ["-c", shell + '\nmanifest_missing "$1" "$2"', "_", ref, error]);
-      assert.equal(result.status === 0, expected, error);
-    }
-    console.log("Docker manifest absence classification PASS");
-  }
   for (const [name, mutation] of [
     ["implicit event checkout may peel annotated tag", x => x.replace(
       "          ref: ${{ github.sha }}\n          fetch-depth: 0", "          fetch-depth: 0")],
@@ -890,6 +860,14 @@ require("node:child_process").execFileSync("python3", ["scripts/test_release_rel
   assert.match(docker, /build-digest:\n    needs: \[test, ci-impact\]\n    if: needs\.ci-impact\.outputs\.release_tag != ''/);
   assert.match(docker, /ref: \$\{\{ needs\.ci-impact\.outputs\.release_sha \}\}/);
   assert.match(docker, /merge:\n    needs: \[build-digest, ci-impact\]/);
+  const manifest = docker.split("      - name: Create and Push Manifest\n")[1];
+  const [push, readback] = manifest.split("          docker logout ghcr.io\n          docker logout");
+  assert.match(push, /docker buildx imagetools create -t "\$repo:\$tag"/);
+  assert.doesNotMatch(push, /imagetools inspect|manifest_missing|[Ii]mmutable manifest conflict/);
+  assert.match(readback, /imagetools inspect --raw "\$repo:\$tag"/);
+  assert.ok(readback.includes('test "$(jq -cS . <<<"$actual")" = "$expected"'));
+  assert.ok(readback.includes('test "$matched" = true'));
+  assert.ok(readback.includes('echo "verified=true"'));
   assert.match(docker, /docker logout ghcr\.io\n          docker logout/);
   assert.match(docker, /value: \$\{\{ jobs\.merge\.outputs\.verified \}\}/);
   assert.match(docs, /jobs\.publish\.outputs\.verified \|\| jobs\.admission\.outputs\.existing_verified/);

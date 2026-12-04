@@ -137,22 +137,13 @@ needed by any already-public distribution. If no distribution has been
 published, an abandoned source-only candidate may be withdrawn only after
 checking all public registries and preserving the exact recovery evidence.
 
-Resume partial publication using admitted, immutable bytes. Never overwrite
-a conflicting public asset or bypass authorization, signature, licensing,
+Resume partial publication using admitted bytes. Never overwrite conflicting
+Python/Rust archives or corresponding-source assets. Docker tags are mutable:
+repush the verified images for the current signed source and verify the
+published manifests; do not classify a missing target tag or require its
+previous digest to match. Never bypass authorization, signature, licensing,
 source/relink, ABI, or numerical correctness checks. Avoid additional
 permanent workflows, release controllers or redundant verification stages.
-
-Before adding or changing a provider-dependent publication check, validate
-the actual provider response or protocol against the real service, including
-normal first-publication absence and already-published recovery. Preserve
-representative responses in the existing focused regression tests. Synthetic
-fixtures and static workflow assertions alone do not establish live registry
-compatibility. Distinguish a missing exact reference from authorization,
-throttling, connectivity and immutable-content conflicts; log the failing
-condition rather than swallowing provider diagnostics. Use isolated read-only
-probes for incident diagnosis, and remove temporary probes and recovery
-workflows from permanent CI. Release reliability takes priority over speed;
-prefer eliminating duplicate work to adding validation layers.
 
 See [the current v0.15.0 upgrade preview](docs/development/v0150-migration.md)
 for planned compatibility boundaries; it is not a published release.

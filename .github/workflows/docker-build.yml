@@ -353,14 +353,6 @@ jobs:
           DH_REPO: ${{ secrets.DOCKERHUB_USERNAME }}/${{ steps.set_repo_name.outputs.dockerhub_repo }}
         run: |
           set -euo pipefail
-          manifest_missing() {
-            local ref="$1" error="$2"
-            if grep -Eqi 'unauthorized|denied|forbidden|authentication required|HTTP (401|403|429)' <<<"$error"; then
-              return 1
-            fi
-            grep -Fqx -e "ERROR: $ref: not found" -e "ERROR: docker.io/$ref: not found" <<<"$error" ||
-              grep -Eqi '(^|[[:space:]:])(manifest unknown|manifest_unknown)([[:space:]:]|$)' <<<"$error"
-          }
           # Both registries must contain the same tested architecture manifests.
           # Validate before changing any public version or alias.
           expected=""
@@ -379,21 +371,10 @@ jobs:
             fi
             expected="$candidate"
           done
-          # Never replace an existing immutable version manifest. Skip identical
-          # references on retries, including latest, which is a mutable alias.
+          # Docker tags are mutable references. Publish the verified source
+          # directly, whether a tag is new or is being repushed.
           for repo in "$GHCR_REPO" "$DH_REPO"; do
             for tag in "${RELEASE_TAG#v}" "sha-${RELEASE_SHA:0:7}" latest; do
-              if actual="$(docker buildx imagetools inspect --raw "$repo:$tag" 2>"$RUNNER_TEMP/manifest-error")"; then
-                if [[ "$(jq -cS . <<<"$actual")" == "$expected" ]]; then continue; fi
-                if [[ "$tag" != latest ]]; then
-                  echo "::error::Immutable manifest conflict: $repo:$tag"
-                  exit 1
-                fi
-              else
-                error="$(<"$RUNNER_TEMP/manifest-error")"
-                printf '%s\n' "$error" >&2
-                manifest_missing "$repo:$tag" "$error"
-              fi
               docker buildx imagetools create -t "$repo:$tag" \
                 "$repo:$RELEASE_SHA-amd64" "$repo:$RELEASE_SHA-arm64"
             done

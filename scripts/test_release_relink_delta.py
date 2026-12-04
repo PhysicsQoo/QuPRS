@@ -25,6 +25,16 @@ class RelinkDeltaTests(unittest.TestCase):
                         "provenance/v101-crate-admission.json": sha(b"crate"),
                         "provenance/v101-relink-witness.json": sha(b"relink")}}
 
+    def test_supported_release_order_and_python_names(self):
+        from release_version import version_key, python_from_cargo
+        ordered=["0.18.3","0.18.4-alpha.1","0.18.4-beta.1",
+                 "0.18.4-rc.2","0.18.4-rc.10","0.18.4","0.19.0-alpha.1"]
+        self.assertEqual(sorted(reversed(ordered),key=version_key),ordered)
+        self.assertEqual(python_from_cargo("0.18.4-rc.1"),"0.18.4rc1")
+        for invalid in ("0.18.4-rc","0.18.4-rc.01","0.18.4rc1","0.18.4+build"):
+            with self.subTest(invalid=invalid),self.assertRaises(ValueError):
+                version_key(invalid)
+
     def test_source_delta(self):
         result = source_delta(self.old, self.raw, self.new, "1.0.0", "1.0.1", sha(b"source"))
         self.assertEqual(set(result), {"external/a", "provenance/recipe-receipt.json"})

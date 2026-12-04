@@ -14,6 +14,8 @@ import urllib.error
 import urllib.request
 import zipfile
 
+from release_version import python_from_cargo, version_key
+
 REPO="PhysicsQoo/QuPRS"
 REQUEST_PATH=Path("releases/stable-request.json")
 PUBLISHER_PATHS={
@@ -238,8 +240,8 @@ def discover_candidate(version,head):
     Missing/expired artifacts are distinct from contradictory provenance.
     The caller must still replay content, review scope and publish source.
     """
-    require(re.fullmatch(r"\d+\.\d+\.\d+",version) is not None
-            and re.fullmatch(r"[a-f0-9]{40}",head) is not None,"candidate identity")
+    version_key(version)
+    require(re.fullmatch(r"[a-f0-9]{40}",head) is not None,"candidate identity")
     pulls=api(f"commits/{head}/pulls?per_page=100")
     require(isinstance(pulls,list) and len(pulls)<100,"incomplete merged PR inventory")
     matches=[p for p in pulls if p.get("merged_at") and p.get("merge_commit_sha")==head
@@ -310,7 +312,7 @@ def resolve_crate_pin(a,r,producer,verified_run=None):
 
 def stage_sdist(a,r,pin,dist,root):
     name=r["sdist"]["name"]
-    require(name==f"quprs-{a['version']}.tar.gz","sdist filename")
+    require(name==f"quprs-{python_from_cargo(a['version'])}.tar.gz","sdist filename")
     with archive(pin,root,"sdist") as z:
         require(z.namelist()==[name],"sdist archive inventory")
         data=read(z,name)
@@ -328,7 +330,7 @@ def validate_approval(a):
             and a.get("license_review")=="PASS" and a.get("corresponding_source_review")=="PASS"
             and a.get("relink_review")=="PASS","RAWMOCS_NATIVE_DISTRIBUTION_HOLD: review not approved")
     require(isinstance(a.get("review_reference"),str) and a["review_reference"].strip(),"review reference missing")
-    require(re.fullmatch(r"\d+\.\d+\.\d+",a["version"]) is not None,"stable version required")
+    version_key(a["version"])
     require(hex_digest(a["request"]["sha256"]) and hex_digest(a["crate"]["sha256"]),"request/crate digest")
     require(re.fullmatch(r"\d+\.\d+\.\d+",a["crate"]["rust_toolchain"]) is not None,"exact Rust toolchain required")
     require(a["source_delivery_url"].startswith("https://"),"public HTTPS source delivery required")
@@ -402,8 +404,11 @@ def publish_github_release(assets,notes):
     tag=os.environ["GITHUB_REF_NAME"];head=os.environ["GITHUB_SHA"]
     require(os.environ.get("GITHUB_REPOSITORY")==REPO and os.environ.get("GITHUB_EVENT_NAME")=="push"
             and os.environ.get("GITHUB_REF")=="refs/tags/"+tag
-            and re.fullmatch(r"v\d+\.\d+\.\d+",tag) is not None,
+            and tag.startswith("v"),
             "not a signed release Tag event")
+    version_key(tag[1:])
+    prerelease="-" in tag
+    release_flags=["--prerelease","--latest=false"] if prerelease else ["--latest"]
     ref=api("git/ref/tags/"+tag)
     require(ref["object"]["type"]=="tag","annotated release Tag required")
     obj=api("git/tags/"+ref["object"]["sha"])
@@ -413,15 +418,17 @@ def publish_github_release(assets,notes):
     release=optional_api("releases/tags/"+tag)
     if release is None:
         run("gh","release","create",tag,*(str(p) for p in sorted(assets.iterdir())),
-            "--repo",REPO,"--verify-tag","--title","Release "+tag,"--notes-file",str(notes),"--latest")
+            "--repo",REPO,"--verify-tag","--title","Release "+tag,"--notes-file",str(notes),*release_flags)
     else:
+        require(release["prerelease"] is prerelease,"existing release classification conflict")
         missing=reconcile_github_release_assets(release,tag,assets)
         if missing:
             run("gh","release","upload",tag,*(str(assets/n) for n in missing),"--repo",REPO)
         if release["draft"]:
-            run("gh","release","edit",tag,"--repo",REPO,"--draft=false","--latest")
+            run("gh","release","edit",tag,"--repo",REPO,"--draft=false",*release_flags)
     published=api("releases/tags/"+tag)
-    require(published["draft"] is False and not reconcile_github_release_assets(published,tag,assets),
+    require(published["draft"] is False and published["prerelease"] is prerelease
+            and not reconcile_github_release_assets(published,tag,assets),
             "incomplete public GitHub Release inventory")
     print("PUBLIC_GITHUB_RELEASE_READBACK_PASS",tag,flush=True)
 
@@ -691,8 +698,7 @@ def require_unchanged_distribution_scope(anchor,head,old_version,version):
 
 def signed_review_scope(previous,version,head):
     """Check owner intent and unchanged reviewed distribution scope before any rebuild."""
-    from release_relink_delta import version_key
-    require(version_key(version)>version_key(previous["version"]),"new stable version required")
+    require(version_key(version)>version_key(previous["version"]),"new release version required")
     obj=signed_tag(version,head)
     tag="v"+previous["version"]
     ref=api("git/ref/tags/"+tag)

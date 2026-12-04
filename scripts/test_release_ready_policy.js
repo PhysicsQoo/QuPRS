@@ -385,6 +385,9 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     }
     assert.match(getJob(yaml, "docker_release"), /uses: \.\/\.github\/workflows\/docker-build\.yml/);
     assert.match(getJob(yaml, "pages_release"), /uses: \.\/\.github\/workflows\/docs-release-publish\.yml/);
+    assert.match(getJob(yaml, "pages_release"), /needs\.verify_release_ref\.outputs\.prerelease == 'false'/);
+    assert.match(release,/needs\.verify_release_ref\.outputs\.prerelease == 'true' && needs\.pages_release\.result == 'skipped'/);
+    assert.match(release,/needs\.verify_release_ref\.outputs\.prerelease == 'false' && needs\.pages_release\.result == 'success'/);
     for (const name of ["verify_release_ref","rust_preflight","publish","publish_crates_io","docker_release","pages_release"])
       assert.ok(release.includes("needs." + name + ".result == 'success'"), "missing required result " + name);
     for (const name of ["docker_release.outputs.verified","pages_release.outputs.docs_verified","pages_release.outputs.browser_verified"])
@@ -415,6 +418,7 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     const complete = new Function("needs", "return (" + predicate + ")");
     const good = Object.fromEntries(["verify_release_ref","rust_preflight","publish",
       "publish_crates_io","docker_release","pages_release"].map(n => [n,{result:"success",outputs:{}}]));
+    good.verify_release_ref.outputs.prerelease = "false";
     good.docker_release.outputs.verified = "true";
     Object.assign(good.pages_release.outputs,{docs_verified:"true",browser_verified:"true"});
     const admitted = needs => require("node:child_process").spawnSync("bash",["-c",guard],
@@ -439,7 +443,21 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.equal(admitted(retry),false);
     retry.pages_release.outputs.browser_verified="true";
     assert.equal(admitted(retry),true);
-    console.log("Release-last failure/skip/cancel/readback/recovery guard PASS");
+    const rc=structuredClone(good);
+    rc.verify_release_ref.outputs.prerelease="true";
+    rc.pages_release={result:"skipped",outputs:{}};
+    assert.equal(admitted(rc),true);
+    for (const name of ["verify_release_ref","rust_preflight","publish","publish_crates_io","docker_release"]) {
+      const bad=structuredClone(rc);bad[name].result="failure";
+      assert.equal(admitted(bad),false,"RC "+name);
+    }
+    for (const value of ["success","failure","cancelled"]) {
+      const bad=structuredClone(rc);bad.pages_release.result=value;
+      assert.equal(admitted(bad),false,"RC unexpected Pages "+value);
+    }
+    const unknown=structuredClone(rc);delete unknown.verify_release_ref.outputs.prerelease;
+    assert.equal(admitted(unknown),false,"missing release classification");
+    console.log("Release-last stable and prerelease failure/skip/cancel/readback guard PASS");
   }
   for (const [name, mutation] of [
     ["implicit event checkout may peel annotated tag", x => x.replace(

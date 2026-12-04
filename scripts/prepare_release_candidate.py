@@ -89,8 +89,8 @@ def plan():
     base_version=tomllib.loads(git("show",base+":rust/Cargo.toml"))["workspace"]["package"]["version"]
     require(version_key(version)>=version_key(base_version),"release version went backwards")
     # main may already carry an unpublished version after a repair promotion.
-    # Only an official public Release (not source-v*, a draft or prerelease)
-    # makes delivery unnecessary. Keep the historical review anchor unchanged.
+    # Only a public Release with the correct stable/prerelease classification
+    # makes delivery unnecessary. Keep the historical stable anchor unchanged.
     want=version_key(version)>version_key(previous["version"])
     if want:
         tag="v"+version
@@ -98,7 +98,7 @@ def plan():
         if release is not None:
             require(release["tag_name"]==tag and type(release["draft"]) is bool
                     and type(release["prerelease"]) is bool,"official release identity")
-            want=release["draft"] or release["prerelease"]
+            want=release["draft"] or release["prerelease"] != ("-" in version)
     browser=select_browser(revision) if want else None
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as f:
         f.write("delivery="+str(want).lower()+"\n")

@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / ".cpr-joint-e2e"
 CONFIG = ROOT / "codspeed-cpr-joint.generated.yml"
 BIN = Path(os.getenv("QUPRS_FAMILY_PILOT_BIN", ROOT / "rust/target/release/examples/cpr_joint_pilot"))
-CASES = (("qnn_4", "off"), ("qnn_4", "on"))
+CASES = (("grover-noancilla_4", "off"), ("grover-noancilla_4", "on"))
 SOLVERS = ("gpmc", "rawmocs")
 
 

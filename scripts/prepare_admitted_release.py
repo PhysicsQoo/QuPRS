@@ -358,19 +358,29 @@ def source_delivery(url,expected):
 
 
 def readback_public_source(url,expected):
-    """Retry propagation/transport only; never retry a conflicting digest."""
-    for attempt in range(5):
+    """Retry transient public visibility/transport, never conflicting bytes."""
+    # RC1 exhausted the former 30s delay window on an already uploaded asset.
+    # Bound cumulative retry sleep to 120s, with no delay on a successful GET.
+    delays=(2,4,8,16,30,60)
+    waited=0
+    for attempt in range(len(delays)+1):
         try:
             source_delivery(url,expected)
             return
         except urllib.error.HTTPError as exc:
-            if exc.code not in (404,408,429,500,502,503,504) or attempt==4:
+            if exc.code not in (404,408,429,500,502,503,504) or attempt==len(delays):
                 raise
-        except (urllib.error.URLError,TimeoutError):
-            if attempt==4:
+            reason=f"HTTP {exc.code}"
+        except (urllib.error.URLError,TimeoutError) as exc:
+            if attempt==len(delays):
                 raise
-        print("Retrying public source readback",attempt+1,flush=True)
-        time.sleep(2**(attempt+1))
+            reason=type(exc).__name__
+        delay=delays[attempt]
+        waited+=delay
+        print(f"Retrying public source readback {url.rsplit('/',1)[-1]}: "
+              f"{reason}; attempt {attempt+2}/{len(delays)+1}, "
+              f"delay {delay}s, cumulative retry sleep {waited}s",flush=True)
+        time.sleep(delay)
 
 
 def optional_api(path):
@@ -447,48 +457,57 @@ def ensure_public_source(a,r,source):
            f"quprs-v{version}-source-delivery.zip":(a["source_guide_url"],a["delivery"]["guide_sha256"])}
     require(set(names)=={f"quprs-v{version}-source-only-candidate.tar.gz",f"quprs-v{version}-source-delivery.zip"},
             "source delivery inventory")
-    missing=False
-    for name,(url,digest) in names.items():
-        with (source/name).open("rb") as f:
-            require(hashlib.file_digest(f,"sha256").hexdigest()==digest,"staged source digest "+name)
-        try:
-            source_delivery(url,digest)
-        except urllib.error.HTTPError as exc:
-            if exc.code!=404: raise
-            missing=True
-    if not missing:
-        return
     prefix=f"https://github.com/{REPO}/releases/download/{tag}/"
     require(all(url==prefix+name for name,(url,_) in names.items()),"noncanonical source publication destination")
+    for name,(_,digest) in names.items():
+        with (source/name).open("rb") as f:
+            require(hashlib.file_digest(f,"sha256").hexdigest()==digest,"staged source digest "+name)
+
+    def checked_assets(release):
+        require(release["tag_name"]==tag and type(release["draft"]) is bool
+                and (release["draft"] or release["prerelease"] is True),
+                "source release identity")
+        rows=release["assets"]; by_name={row["name"]:row for row in rows}
+        require(len(by_name)==len(rows) and set(by_name)<=set(names),"unexpected source release assets")
+        for name,row in by_name.items():
+            url,digest=names[name]
+            require(row.get("state")=="uploaded" and row.get("browser_download_url")==url
+                    and row.get("digest")=="sha256:"+digest,"existing source asset identity/digest "+name)
+        return set(by_name)
+
+    # Read metadata, not a not-yet-public download URL, to decide whether to
+    # create/upload. An anonymous 404 must never imply that an asset is absent.
     release=optional_api("releases/tags/"+tag)
     ref=optional_api("git/ref/tags/"+tag)
     require(ref is None or (ref["object"]["type"]=="commit" and ref["object"]["sha"]==head),
             "existing source tag targets another commit")
+    changed=False
     if release is None:
         run("gh","release","create",tag,*(str(source/n) for n in names),"--repo",REPO,
             "--target",head,"--title","Corresponding source for v"+version,
             "--notes","Reviewed corresponding source and rebuild/relink guide only. Not a package release.",
             "--prerelease","--latest=false")
+        changed=True
     else:
-        require(release["tag_name"]==tag and (ref is not None or
-                (release["draft"] is True and release["target_commitish"]==head)),"source release identity")
-        assets=release["assets"]; by_name={x["name"]:x for x in assets}
-        require(len(by_name)==len(assets) and set(by_name)<=set(names),"unexpected source release assets")
-        for name,row in by_name.items():
-            require(row.get("digest")=="sha256:"+names[name][1],"existing source asset digest "+name)
-        absent=[str(source/n) for n in names if n not in by_name]
+        require(ref is not None or (release["draft"] is True and release["target_commitish"]==head),
+                "source release identity")
+        existing=checked_assets(release)
+        absent=[str(source/n) for n in names if n not in existing]
         if absent:
             run("gh","release","upload",tag,*absent,"--repo",REPO)
+            changed=True
         if release["draft"]:
             run("gh","release","edit",tag,"--repo",REPO,"--draft=false","--prerelease","--latest=false")
-    # Confirm the new source-only release identity before any registry publication.
-    published=api("releases/tags/"+tag); published_ref=api("git/ref/tags/"+tag)
-    require(published["tag_name"]==tag and published["draft"] is False
-            and published_ref["object"]["type"]=="commit" and published_ref["object"]["sha"]==head,
+            changed=True
+    # A complete existing release needs no second metadata lookup. Newly
+    # published assets must be read back before checking public availability.
+    if changed:
+        release=api("releases/tags/"+tag)
+        ref=api("git/ref/tags/"+tag)
+    require(release["draft"] is False and ref is not None
+            and ref["object"]["type"]=="commit" and ref["object"]["sha"]==head,
             "published source release identity")
-    rows=published["assets"]
-    require(len(rows)==len(names) and {x["name"]:x.get("digest") for x in rows}
-            =={n:"sha256:"+h for n,(_,h) in names.items()},"published source asset inventory")
+    require(checked_assets(release)==set(names),"published source asset inventory")
     for url,digest in names.values():
         readback_public_source(url,digest)
     print("PUBLIC_CORRESPONDING_SOURCE_READBACK_PASS",tag,flush=True)

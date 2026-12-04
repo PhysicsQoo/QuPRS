@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## v0.18.4-rc.1 — Release reliability and CI deduplication (candidate)
+
+- Restore the fast signed-Tag publisher: consume the exact completed Release-Ready artifacts without rebuilding source or package test matrices on the Tag.
+- Remove redundant main-push Pytest, standalone packaging PR matrices, the retired historical manual Rust-only recovery route and unreachable Tag rebuild logic. Retain the existing manual read-only package validation.
+- Make the existing Required check finish after necessary delivery preparation; reuse native upload artifact IDs/digests and exact-source producer evidence. Keep signed current-main authority, historical stable review scope, immutable registry bytes and required publication readbacks.
+- Run Docker publication in parallel with Python/Rust after corresponding source admission; do not repeat the release tester build. Restore safe SemVer prerelease / PEP 440 handling and isolate Docker latest, GitHub Latest and stable Pages/Browser from RC publication.
+- Require a complete version diff and regression review before main promotion. Preserve algorithms, numerical semantics, supported platforms and dependency pins. Actual RC publication and comparable end-to-end timing remain unverified until the signed RC run and registry readbacks succeed.
+
 ## v0.18.3 — CI efficiency, reliability and release simplification (candidate)
 
 - Consolidate package validation into the shared release artifact workflow; remove redundant Release-Ready policy checks, obsolete CodSpeed diagnostics and repeated full Docker pytest runs.

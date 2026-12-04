@@ -72,7 +72,7 @@ async function check() {
   await run({files:[{filename:file,status:'modified'},
     {filename:file,status:'modified'}]},'duplicate path');
   await run({eventName:'workflow_dispatch'},'manual always runs');
-  await run({eventName:'workflow_run'},'admitted release always runs');
+  await run({eventName:'push'},'signed Tag caller always runs');
   await run({target:'main'},'native only dev');
   await run({target:'release',bases:['main','dev']},'unsupported base');
   await run({action:'unknown'},'unknown action');
@@ -115,11 +115,15 @@ async function check() {
   assert.doesNotMatch(native,/ci-docs-only-admission\.cjs/,'explicit matrix request must not depend on obsolete docs filter');
   assert.match(native,/ci-full-native/);
   const docker=fs.readFileSync('.github/workflows/docker-build.yml','utf8');
-  assert.match(docker,/github\.event\.workflow_run\.conclusion == 'success'/,
-    'release images require successful package publication');
-  assert.match(docker,/github\.event_name == 'workflow_run' && needs\.ci-impact\.outputs\.release_tag != ''/,
+  // The package dependency and final Release gate are owned by
+  // scripts/test_release_ready_policy.js; check only this caller boundary here.
+  assert.match(docker,/^  workflow_call:$/m,
+    'release images must use the reusable publisher route');
+  assert.match(docker,/test "\$GITHUB_REF" = "refs\/tags\/\$RELEASE_TAG"/);
+  assert.match(docker,/test "\$GITHUB_WORKFLOW_REF" = "\$GITHUB_REPOSITORY\/\.github\/workflows\/python-publish\.yml@refs\/tags\/\$RELEASE_TAG"/);
+  assert.match(docker,/build-digest:\n    needs: \[test, ci-impact\]\n    if: needs\.ci-impact\.outputs\.release_tag != ''/,
     'release image publication must use the admitted stable tag');
-  assert.doesNotMatch(docker,/inputs\.run_build_push|^  push:/m,
+  assert.doesNotMatch(docker,/inputs\.run_build_push|^  (?:push|workflow_run):/m,
     'manual or independent tag publication must not bypass the package gate');
   process.stdout.write('ci-docs-only-admission: first-run and fail-closed contracts passed\n');
 }

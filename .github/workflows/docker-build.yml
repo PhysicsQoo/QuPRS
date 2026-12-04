@@ -1,140 +1,367 @@
-# ONE-TIME INCIDENT RECOVERY ONLY. Never merge this branch.
-# Reuse the signed v0.18.3 tag and its original validated architecture indexes.
-# Do not create the GitHub Release here. The original publisher's failed-job
-# rerun remains the sole owner of the final release gate and public readback.
-name: v0.18.3 Docker manifest recovery (one-time)
+# .github/workflows/docker-build.yml
+#
+# GitHub Actions Workflow: Build, Test, and Push Docker Image
+#
+# PRs and manual dispatch run installed runtime smoke only.
+# Stable publication is a required reusable job of the signed-tag publisher.
+#
+# Prerequisites:
+# - Repository secrets: DOCKERHUB_USERNAME, DOCKERHUB_TOKEN
+
+name: Build, Test and Push Docker Image
+
 on:
-  push:
-    branches: [ 'recovery/v0.18.3-docker-manifest' ]
+  workflow_call:
+    inputs:
+      release_tag:
+        required: true
+        type: string
+    secrets:
+      DOCKERHUB_USERNAME:
+        required: true
+      DOCKERHUB_TOKEN:
+        required: true
+    outputs:
+      verified:
+        description: Both public registries match the expected multi-platform manifest
+        value: ${{ jobs.merge.outputs.verified }}
+  pull_request:
+    branches: [ "main", "dev" ]
+    paths:
+      - 'Dockerfile'
+      - 'src/**'
+      - 'rust/**'
+      - '!rust/quprs/src/wmc/count_parser_tests.rs'
+      - '!rust/quprs/src/wmc/repeated_precise_weight_tests.rs'
+      - '!rust/quprs/src/wmc/exact_unweighted_count_tests.rs'
+      - 'GPMC'
+      - '.gitmodules'
+      - 'pyproject.toml'
+      - 'MANIFEST.in'
+      - 'scripts/install_linux_deps.sh'
+      - 'scripts/release_artifact_smoke.py'
+      - '.github/workflows/docker-build.yml'
+      - '.github/scripts/ci-impact-reuse.cjs'
+      - '.github/scripts/test-ci-impact-reuse.cjs'
+      - '.github/scripts/ci-docs-only-admission.cjs'
+      - '.github/scripts/test-ci-docs-only-admission.cjs'
+      - '.github/scripts/codspeed-pr-impact.cjs'
+  workflow_dispatch:
+
 concurrency:
-  group: python-publish-release-v0.18.3
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ inputs.release_tag || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Define cache scope name to ensure Test and Build use the same key
+  CACHE_SCOPE_PREFIX: "build"
+
 jobs:
-  merge:
-    if: github.event_name == 'push' && github.repository == 'PhysicsQoo/QuPRS' && github.ref == 'refs/heads/recovery/v0.18.3-docker-manifest'
+  ci-impact:
+    name: Incremental CI impact / docker-build.yml
     runs-on: ubuntu-latest
-    timeout-minutes: 8
     permissions:
       contents: read
       actions: read
-      packages: write
+      pull-requests: read
     outputs:
-      verified: ${{ steps.manifest.outputs.verified }}
+      run_heavy: ${{ steps.source_scope.outputs.run_source == 'true' && steps.resolve.outputs.run_heavy == 'true' }}
+      reused_run_id: ${{ steps.resolve.outputs.reused_run_id }}
+      measured_head_sha: ${{ steps.resolve.outputs.measured_head_sha }}
+      release_tag: ${{ steps.stable.outputs.tag }}
+      release_sha: ${{ steps.stable.outputs.sha }}
     steps:
-      - name: Admit only the exact original signed-tag partial publication
+      - name: Verify successful stable package release before Docker publication
+        id: stable
+        if: inputs.release_tag != ''
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          SOURCE_RUN: '47253030129'
-          SOURCE_SHA: 8e63127ad3272b385cc6624ff89ccd98e397d95f
-          TAG_OBJECT: 28f510c6234bd099f9a8ed49aef53fb4aef208c7
-          REQUIRED_IDS: '[144773307209,144783185978,144783315651,144783315768,144784701166,144785859629,144788567412,144789098432,144789098629,144789614750,144789614756,144789698692,144789699421,144789709425,144789709451,144789835134,144789995737,144790693707,144794177800,144794177808]'
-          EXPECTED_ARTIFACTS: '[{"id":15805552795,"name":"release-native-8e63127ad3272b385cc6624ff89ccd98e397d95f","digest":"sha256:c85f717ff002ba56321dbc0c2e8cab081c60a3ad498f47b46e45e9b8f4703a69"},{"id":15805532739,"name":"pypi-release-admitted","digest":"sha256:01299d561b437a76507e0b592a0e06692f132a46bf20476adc951e2a350f16f8"},{"id":15805051861,"name":"release-source-admitted","digest":"sha256:857c7a3c6973d2356b99e7c978047d69061bdd566da5b724a960a2ec452383a4"}]'
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          test "$GITHUB_REPOSITORY" = PhysicsQoo/QuPRS
-          test "$GITHUB_REF" = refs/heads/recovery/v0.18.3-docker-manifest
-          test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)" = "$SOURCE_SHA"
-          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v0.18.3" --jq 'select(.object.type == "tag") | .object.sha')" = "$TAG_OBJECT"
-          gh api "repos/$GITHUB_REPOSITORY/git/tags/$TAG_OBJECT" |
-            jq -e --arg sha "$SOURCE_SHA" '.tag == "v0.18.3" and .object.type == "commit" and .object.sha == $sha and .verification.verified == true' >/dev/null
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" |
-            jq -e --arg sha "$SOURCE_SHA" '.repository.full_name == "PhysicsQoo/QuPRS" and .path == ".github/workflows/python-publish.yml" and .event == "push" and .head_branch == "v0.18.3" and .head_sha == $sha and .run_attempt == 1 and .status == "completed" and .conclusion == "failure"' >/dev/null
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/jobs?filter=latest&per_page=100" |
-            jq -e --argjson required "$REQUIRED_IDS" '
-              .total_count == 69 and (.jobs|length) == 69 and
-              ([.jobs[]|select(.conclusion=="success")|.id] as $success |
-                ($success|length)==61 and all($required[]; . as $id | ($success|index($id)) != null)) and
-              ([.jobs[]|select(.conclusion=="skipped")]|length)==6 and
-              ([.jobs[]|select(.conclusion=="failure")|.id]|sort)==[144797041878,144797126547]
-            ' >/dev/null
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/artifacts?per_page=100" |
-            jq -e --argjson expected "$EXPECTED_ARTIFACTS" '
-              .artifacts as $inventory |
-              all($expected[]; . as $e |
-                any($inventory[]; .id==$e.id and .name==$e.name and .digest==$e.digest and .expired==false))
-            ' >/dev/null
-          gh api "repos/$GITHUB_REPOSITORY/releases/tags/source-v0.18.3" |
-            jq -e '.id==468640806 and .draft==false and .prerelease==true and
-              any(.assets[]; .name=="quprs-v0.18.3-source-delivery.zip" and .digest=="sha256:f3899c6a164c7a9796ba01525e25b62bd148ad8d92bfc0c6e55eefd5d330bf34") and
-              any(.assets[]; .name=="quprs-v0.18.3-source-only-candidate.tar.gz" and .digest=="sha256:ac9ec4b0c4ade1fd4e886a5191e7cdb293ed013f44ea006c33fcf8423e359529")' >/dev/null
-          echo "EXACT_ORIGINAL_PARTIAL_PUBLICATION_ADMITTED"
-      - name: Log in to Registries
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REF" = "refs/tags/$RELEASE_TAG"
+          test "$GITHUB_WORKFLOW_REF" = "$GITHUB_REPOSITORY/.github/workflows/python-publish.yml@refs/tags/$RELEASE_TAG"
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$RELEASE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          tag_obj="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq 'select(.object.type == "tag") | .object.sha')"
+          [[ "$tag_obj" =~ ^[a-f0-9]{40}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_obj" |
+            jq -e --arg tag "$RELEASE_TAG" --arg head "$RELEASE_SHA" \
+              '.tag == $tag and .object.type == "commit" and .object.sha == $head and .verification.verified == true' >/dev/null
+          test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)" = "$RELEASE_SHA"
+          echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          echo "sha=$RELEASE_SHA" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Docker-specific Rustdoc routing negative contracts
+        run: node .github/scripts/test-ci-docs-only-admission.cjs
+      - id: source_scope
+        name: Exclude proven Rustdoc-only first-run PRs
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const admit = require('./.github/scripts/ci-docs-only-admission.cjs');
+            const verdict = await admit({github, context, baseBranches: ["dev","main"]});
+            core.setOutput('run_source', String(verdict.run));
+            core.info(verdict.reason);
+      - id: resolve
+        if: ${{ steps.source_scope.outputs.run_source == 'true' }}
+        name: Validate source and successful previous CI evidence
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const resolve = require('./.github/scripts/ci-impact-reuse.cjs');
+            await resolve({
+              github, context, core,
+              workflowFile: 'docker-build.yml',
+              requiredJobs: [{"prefix":"test (","count":2}]
+            });
+
+  # =================================================================
+  # Job 1: Run tests by building up to the 'tester' stage (Generate cache source)
+  # =================================================================
+  test:
+    needs: [ci-impact]
+    if: ${{ needs.ci-impact.outputs.run_heavy == 'true' }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            arch: amd64
+          - os: ubuntu-24.04-arm
+            arch: arm64
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.ci-impact.outputs.release_sha || github.sha }}
+          submodules: recursive
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Restore verified Ganak archive for Docker context
+        uses: actions/cache@v4
+        with:
+          path: rust/target/ganak-release-cache
+          key: ganak-archive-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/QuPRS/utils/ganak-release.txt') }}
+      - name: Obtain pinned Ganak release before building Docker
+        shell: bash
+        run: |
+          set -euo pipefail
+          architecture='x86_64'
+          asset_id=626470725
+          if [[ '${{ matrix.arch }}' == 'arm64' ]]; then architecture='aarch64'; asset_id=626470723; fi
+          read -r filename expected <<<"$(awk -v arch="$architecture" '$1=="linux" && $2==arch {print $3, $4}' src/QuPRS/utils/ganak-release.txt)"
+          test -n "$filename" && test -n "$expected"
+          mkdir -p rust/target/ganak-release-cache
+          archive="rust/target/ganak-release-cache/$filename"
+          if ! echo "$expected  $archive" | sha256sum --check --status; then
+            tmp="$(mktemp)"
+            trap 'rm -f "$tmp"' EXIT
+            if ! curl --fail --location --silent --show-error --retry 2 --retry-delay 2 --connect-timeout 10 --max-time 35 --output "$tmp" "https://github.com/meelgroup/ganak/releases/download/release/v2.8.0/$filename"; then
+              curl --fail --location --silent --show-error --retry 2 --retry-delay 2 --connect-timeout 10 --max-time 35 --header 'Accept: application/octet-stream' --output "$tmp" "https://api.github.com/repos/meelgroup/ganak/releases/assets/$asset_id"
+            fi
+            echo "$expected  $tmp" | sha256sum --check
+            mv "$tmp" "$archive"
+          fi
+          echo "$expected  $archive" | sha256sum --check
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: dummy-image 
+          tags: type=semver,pattern={{version}},value=${{ needs.ci-impact.outputs.release_tag || github.ref_name }}
+
+      - name: Build tester image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          target: tester
+          # The tester executes installed runtime smoke; no later step uses its local image.
+          # Export only the existing build cache, not a local Docker image.
+          load: false
+          # Key optimization: Write cache, scope includes architecture name
+          cache-from: type=gha,scope=${{ env.CACHE_SCOPE_PREFIX }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ env.CACHE_SCOPE_PREFIX }}-${{ matrix.arch }}
+          build-args: |
+            ${{ steps.meta.outputs.version != 'latest' && format('SETUPTOOLS_SCM_PRETEND_VERSION={0}', steps.meta.outputs.version) || '' }}
+
+  # =================================================================
+  # Job 2: Build & Push Architectures (Parallel native builds)
+  # =================================================================
+  build-digest:
+    needs: [test, ci-impact]
+    if: needs.ci-impact.outputs.release_tag != ''
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            arch: amd64
+          - os: ubuntu-24.04-arm
+            arch: arm64
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.ci-impact.outputs.release_sha }}
+          submodules: recursive
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Handle repository name case sensitivity
+      - name: Set lowercase repo name
+        id: set_repo_name
+        run: |
+          echo "lowercase_repo=$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')" >> $GITHUB_OUTPUT
+          echo "dockerhub_repo=$(basename '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')" >> $GITHUB_OUTPUT
+
+      # Generate metadata, but only used to fetch version here, tags are handled manually
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: |
+            ghcr.io/${{ steps.set_repo_name.outputs.lowercase_repo }}
+          tags: |
+            type=semver,pattern={{version}},value=${{ needs.ci-impact.outputs.release_tag }}
+
+      - name: Log in to GHCR
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
-          password: ${{ github.token }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Log in to Docker Hub
         uses: docker/login-action@v3
         with:
           registry: docker.io
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Restore verified Ganak archive for Docker context
+        uses: actions/cache@v4
+        with:
+          path: rust/target/ganak-release-cache
+          key: ganak-archive-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/QuPRS/utils/ganak-release.txt') }}
+      - name: Obtain pinned Ganak release before building Docker
+        shell: bash
+        run: |
+          set -euo pipefail
+          architecture='x86_64'
+          asset_id=626470725
+          if [[ '${{ matrix.arch }}' == 'arm64' ]]; then architecture='aarch64'; asset_id=626470723; fi
+          read -r filename expected <<<"$(awk -v arch="$architecture" '$1=="linux" && $2==arch {print $3, $4}' src/QuPRS/utils/ganak-release.txt)"
+          test -n "$filename" && test -n "$expected"
+          mkdir -p rust/target/ganak-release-cache
+          archive="rust/target/ganak-release-cache/$filename"
+          if ! echo "$expected  $archive" | sha256sum --check --status; then
+            tmp="$(mktemp)"
+            trap 'rm -f "$tmp"' EXIT
+            if ! curl --fail --location --silent --show-error --retry 2 --retry-delay 2 --connect-timeout 10 --max-time 35 --output "$tmp" "https://github.com/meelgroup/ganak/releases/download/release/v2.8.0/$filename"; then
+              curl --fail --location --silent --show-error --retry 2 --retry-delay 2 --connect-timeout 10 --max-time 35 --header 'Accept: application/octet-stream' --output "$tmp" "https://api.github.com/repos/meelgroup/ganak/releases/assets/$asset_id"
+            fi
+            echo "$expected  $tmp" | sha256sum --check
+            mv "$tmp" "$archive"
+          fi
+          echo "$expected  $archive" | sha256sum --check
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and Push by Digest
+        id: build
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          target: final
+          platforms: linux/${{ matrix.arch }} # Explicitly specify single architecture
+          push: true
+          # Key: Push to tags with architecture suffix for later merging
+          # Example: myimage:sha-1234567-amd64
+          tags: |
+            ghcr.io/${{ steps.set_repo_name.outputs.lowercase_repo }}:${{ needs.ci-impact.outputs.release_sha }}-${{ matrix.arch }}
+            ${{ secrets.DOCKERHUB_USERNAME }}/${{ steps.set_repo_name.outputs.dockerhub_repo }}:${{ needs.ci-impact.outputs.release_sha }}-${{ matrix.arch }}
+          # Key optimization: Read cache written by Job 1 (Base layers will be hit instantly)
+          cache-from: type=gha,scope=${{ env.CACHE_SCOPE_PREFIX }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ env.CACHE_SCOPE_PREFIX }}-${{ matrix.arch }}
+          build-args: |
+            ${{ steps.meta.outputs.version != 'latest' && format('SETUPTOOLS_SCM_PRETEND_VERSION={0}', steps.meta.outputs.version) || '' }}
+
+  # =================================================================
+  # Job 3: Merge Manifests (Combine and publish final tags)
+  # =================================================================
+  merge:
+    needs: [build-digest, ci-impact]
+    runs-on: ubuntu-latest
+    outputs:
+      verified: ${{ steps.manifest.outputs.verified }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Log in to Registries
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          registry: docker.io
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Set lowercase repo name
+        id: set_repo_name
+        run: |
+          echo "lowercase_repo=$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')" >> $GITHUB_OUTPUT
+          echo "dockerhub_repo=$(basename '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')" >> $GITHUB_OUTPUT
+
       - name: Confirm stable source is still current before moving aliases
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_SHA: 8e63127ad3272b385cc6624ff89ccd98e397d95f
+          RELEASE_SHA: ${{ needs.ci-impact.outputs.release_sha }}
         run: |
           set -euo pipefail
           test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)" = "$RELEASE_SHA"
       - name: Create and Push Manifest
         id: manifest
         env:
-          RELEASE_SHA: 8e63127ad3272b385cc6624ff89ccd98e397d95f
-          RELEASE_TAG: v0.18.3
-          GHCR_REPO: ghcr.io/physicsqoo/quprs
-          DH_REPO: ${{ secrets.DOCKERHUB_USERNAME }}/quprs
-          AMD64_DIGEST: sha256:badb36485c497b6a87007ad561c97eccc9a13b734ef021f473736c1559975d90
-          ARM64_DIGEST: sha256:3f636ba9d88f3eeee2e44e6c72809b30ff56394d310d6e31eddbfb4070db3af5
+          RELEASE_SHA: ${{ needs.ci-impact.outputs.release_sha }}
+          RELEASE_TAG: ${{ needs.ci-impact.outputs.release_tag }}
+          GHCR_REPO: ghcr.io/${{ steps.set_repo_name.outputs.lowercase_repo }}
+          DH_REPO: ${{ secrets.DOCKERHUB_USERNAME }}/${{ steps.set_repo_name.outputs.dockerhub_repo }}
         run: |
           set -euo pipefail
-          manifest_missing() {
-            local ref="$1" error="$2"
-            if grep -Eqi 'unauthorized|denied|forbidden|authentication required|HTTP (401|403|429)' <<<"$error"; then
-              return 1
-            fi
-            grep -Fqx -e "ERROR: $ref: not found" -e "ERROR: docker.io/$ref: not found" <<<"$error" ||
-              grep -Eqi '(^|[[:space:]:])(manifest unknown|manifest_unknown)([[:space:]:]|$)' <<<"$error"
-          }
-          # Pin the exact staged index digests recorded by the successful original builds.
-          for repo in "$GHCR_REPO" "$DH_REPO"; do
-            test "$repo" != /quprs
-            test "$(docker buildx imagetools inspect "$repo:$RELEASE_SHA-amd64" | awk '/^Digest:/ {print $2}')" = "$AMD64_DIGEST"
-            test "$(docker buildx imagetools inspect "$repo:$RELEASE_SHA-arm64" | awk '/^Digest:/ {print $2}')" = "$ARM64_DIGEST"
-          done
           # Both registries must contain the same tested architecture manifests.
           # Validate before changing any public version or alias.
           expected=""
           for repo in "$GHCR_REPO" "$DH_REPO"; do
             candidate="$(docker buildx imagetools create --dry-run \
-              "$repo@$AMD64_DIGEST" "$repo@$ARM64_DIGEST" | jq -cS .)"
-            if ! jq -e '([.manifests[].platform | select(.os == "linux") | .architecture] | sort) == ["amd64","arm64"]' <<<"$candidate" >/dev/null; then
-              echo "::error::Unexpected Linux architecture inventory for $repo"
-              jq . <<<"$candidate"
-              exit 1
-            fi
-            if [[ -n "$expected" && "$candidate" != "$expected" ]]; then
-              echo "::error::Cross-registry manifest mismatch for $repo"
-              diff -u <(jq -S . <<<"$expected") <(jq -S . <<<"$candidate") || true
-              exit 1
-            fi
+              "$repo:$RELEASE_SHA-amd64" "$repo:$RELEASE_SHA-arm64" | jq -cS .)"
+            jq -e '([.manifests[].platform | select(.os == "linux") | .architecture] | sort) == ["amd64","arm64"]' <<<"$candidate" >/dev/null
+            if [[ -n "$expected" ]]; then test "$candidate" = "$expected"; fi
             expected="$candidate"
-          done
-          # Check both registries' immutable version and SHA references before any write.
-          for repo in "$GHCR_REPO" "$DH_REPO"; do
-            for tag in "${RELEASE_TAG#v}" "sha-${RELEASE_SHA:0:7}"; do
-              if actual="$(docker buildx imagetools inspect --raw "$repo:$tag" 2>"$RUNNER_TEMP/preflight-error")"; then
-                if [[ "$(jq -cS . <<<"$actual")" != "$expected" ]]; then
-                  echo "::error::Immutable manifest conflict: $repo:$tag"
-                  exit 1
-                fi
-              else
-                error="$(<"$RUNNER_TEMP/preflight-error")"
-                printf '%s\n' "$error" >&2
-                manifest_missing "$repo:$tag" "$error"
-              fi
-            done
           done
           # Never replace an existing immutable version manifest. Skip identical
           # references on retries, including latest, which is a mutable alias.
@@ -142,17 +369,12 @@ jobs:
             for tag in "${RELEASE_TAG#v}" "sha-${RELEASE_SHA:0:7}" latest; do
               if actual="$(docker buildx imagetools inspect --raw "$repo:$tag" 2>"$RUNNER_TEMP/manifest-error")"; then
                 if [[ "$(jq -cS . <<<"$actual")" == "$expected" ]]; then continue; fi
-                if [[ "$tag" != latest ]]; then
-                  echo "::error::Immutable manifest conflict: $repo:$tag"
-                  exit 1
-                fi
+                test "$tag" = latest
               else
-                error="$(<"$RUNNER_TEMP/manifest-error")"
-                printf '%s\n' "$error" >&2
-                manifest_missing "$repo:$tag" "$error"
+                grep -Eqi 'manifest unknown|manifest_unknown|manifest[^:]*:.*not found|manifest.*not found' "$RUNNER_TEMP/manifest-error"
               fi
               docker buildx imagetools create -t "$repo:$tag" \
-                "$repo@$AMD64_DIGEST" "$repo@$ARM64_DIGEST"
+                "$repo:$RELEASE_SHA-amd64" "$repo:$RELEASE_SHA-arm64"
             done
           done
           # Inspect without the publisher's credentials. Preserve plugin lookup

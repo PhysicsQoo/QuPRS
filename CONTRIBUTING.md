@@ -185,11 +185,12 @@ or a concrete risk that warrants separate isolation.
 
 ### Release candidate for high-risk delivery changes
 
-For v0.18.4, RC1 was published after a source readback retry. The next
-publication is `v0.18.4-rc.2` (Python `0.18.4rc2`), not the final stable version. Prove the actual Tag-driven
-publication and public readbacks before promoting `v0.18.4`. If a defect
-requires another candidate, increment the RC number; do not overwrite
-immutable published archives. Keep RC releases marked prerelease, never
+For high-risk delivery changes, publish and verify a release candidate before
+promoting the final stable version. Prove actual Tag-driven publication and
+public readbacks. If a defect requires another candidate, increment the RC
+number; do not overwrite immutable published archives.
+For v0.18.4, RC2 completed its first Tag-driven publication successfully;
+stable-specific alias promotion still requires actual stable readbacks. Keep RC releases marked prerelease, never
 promote them to GitHub Latest, Docker `latest`, or stable Pages/Browser.
 Use the existing publisher and acceptance owners rather than a parallel
 RC-only release architecture. Verify the equivalent versioned channels

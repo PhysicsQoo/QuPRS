@@ -107,7 +107,11 @@ CHANGELOG section until a release tag is actually published. Before an
 official version is announced, confirm that the Python package version,
 Rust workspace version, supported wheel targets and release notes agree.
 Only the protected `dev` to `main` Release-Ready gate admits the final
-source and installed-artifact matrices. Generated Python stubs and native
+source and installed-artifact matrices. Do not rerun the source matrix on
+`main` pushes after this mandatory acceptance. Keep the native required
+check and PR-only ruleset active, without bypass; merge only the current
+validated promotion tree (require the branch to be up to date before merging).
+Dev push tests and explicit manual validation remain available. Generated Python stubs and native
 Rustdoc must represent the exact matching source version.
 
 ### Release completion contract

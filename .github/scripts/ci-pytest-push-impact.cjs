@@ -3,7 +3,8 @@
 // Conservative post-merge Pytest source gate. Unlike CodSpeed, changes to
 // arbitrary test/**, fixtures, build scripts and metadata are NEVER ignored.
 // Only changed full-file Rustdoc lines in Rust source may skip the 16-slot
-// push matrix. Reusable and manual callers always run their full matrix.
+// dev push matrix. Reusable and manual callers run the full matrix unless
+// Release-Ready can reuse a complete exact-tree dev run.
 const {isRustDocOnlyChange} = require('./codspeed-pr-impact.cjs');
 const validSHA = s => typeof s === 'string' && /^[0-9a-f]{40}$/.test(s) &&
   s !== '0'.repeat(40);
@@ -17,7 +18,7 @@ module.exports = async function decidePytestPush({github, context, forceFullMatr
   const p = context.payload;
   const {owner, repo} = context.repo || {};
   const ref = context.ref;
-  if (!owner || !repo || !p || !['refs/heads/main','refs/heads/dev'].includes(ref) ||
+  if (!owner || !repo || !p || ref !== 'refs/heads/dev' ||
       p.ref !== ref || p.repository?.full_name !== owner + '/' + repo)
     return run('Unverifiable push branch or repository.');
   const before=p.before, after=p.after;
@@ -83,25 +84,17 @@ module.exports.findReusableDevRun = async function ({github, context}) {
   const fullName = owner + '/' + repo, p = context.payload || {};
   if (!owner || !repo || p.repository?.full_name !== fullName || !validSHA(context.sha)) return null;
   const pr = p.pull_request;
-  let source, base;
-  if (context.eventName === 'pull_request' && pr?.base?.ref === 'main' &&
-      pr.head?.ref === 'dev' && pr.head.repo?.full_name === fullName &&
-      pr.base.repo?.full_name === fullName) {
-    source = pr.head.sha; base = pr.base.sha;
-    if (!validSHA(source)) return null;
-  } else if (context.eventName === 'push' && context.ref === 'refs/heads/main' &&
-      p.ref === context.ref && p.after === context.sha &&
-      p.created === false && p.deleted === false && p.forced === false) {
-    base = p.before;
-  } else return null;
-  if (!validSHA(base)) return null;
+  if (context.eventName !== 'pull_request' || pr?.base?.ref !== 'main' ||
+      pr.head?.ref !== 'dev' || pr.head.repo?.full_name !== fullName ||
+      pr.base.repo?.full_name !== fullName) return null;
+  const source = pr.head.sha, base = pr.base.sha;
+  if (!validSHA(source) || !validSHA(base)) return null;
   try {
     const commit = async ref => (await github.rest.repos.getCommit({owner, repo, ref})).data;
     const promotion = await commit(context.sha);
     if (promotion?.sha !== context.sha || promotion.parents?.length !== 2 ||
         promotion.parents[0].sha !== base) return null;
-    source = source || promotion.parents[1].sha;
-    if (!validSHA(source) || promotion.parents[1].sha !== source) return null;
+    if (promotion.parents[1].sha !== source) return null;
     const dev = await commit(source);
     if (dev?.sha !== source || !validSHA(dev.commit?.tree?.sha) ||
         promotion.commit?.tree?.sha !== dev.commit.tree.sha) return null;

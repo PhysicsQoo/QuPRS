@@ -2,7 +2,8 @@
 
 name: Python Pytest CI
 
-# Full cross-platform integration coverage for dev/main pushes and explicit reusable/manual invocations.
+# Full cross-platform integration coverage for dev pushes and explicit reusable/manual invocations.
+# Protected main already requires Release-Ready before merge; never rerun the matrix on main push.
 on:
   workflow_call:
     inputs:
@@ -21,7 +22,7 @@ on:
         description: 'Verified dev push run ID, empty when running local tests'
         value: ${{ jobs.source-admission.outputs.reused_dev_run }}
   push:
-    branches: [main, dev]
+    branches: [dev]
     paths:
       - 'src/**'
       - 'test/**'
@@ -73,9 +74,7 @@ jobs:
         with:
           script: |
             const decide = require('./.github/scripts/ci-pytest-push-impact.cjs');
-            const reuseAllowed = process.env.ALLOW_DEV_REUSE === 'true' ||
-              (context.eventName === 'push' && context.ref === 'refs/heads/main' &&
-                process.env.REQUIRE_FULL_MATRIX !== 'true');
+            const reuseAllowed = process.env.ALLOW_DEV_REUSE === 'true';
             const reused = reuseAllowed ? await decide.findReusableDevRun({github, context}) : null;
             core.setOutput('reused_dev_run', reused ? String(reused) : '');
             if (reused) {

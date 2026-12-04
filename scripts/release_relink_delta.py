@@ -15,6 +15,7 @@ import urllib.request
 import zipfile
 
 from release_delivery import check_receipt, entries, require, sha
+from release_version import python_from_cargo, version_key
 
 PROOF = "external-relink-delta.json"
 WITNESS = "external-modified-mpfr-witness.json"
@@ -68,12 +69,6 @@ def source_inventory(path, expected, tree):
             and manifest["status"] == "VERSIONED_SOURCE_ONLY_CANDIDATE_ONLY"
             and actual == manifest["sources"], "source manifest or member inventory")
     return manifest, raw
-
-
-def version_key(version):
-    require(isinstance(version, str) and re.fullmatch(r"\d+\.\d+\.\d+", version),
-            "stable version required")
-    return tuple(map(int, version.split(".")))
 
 
 def source_delta(old, old_raw, new, old_version, new_version, old_source):
@@ -390,7 +385,7 @@ def bind_external_wheels(history, version, tree, revision, packages, native, anc
     rust_sha = file_sha(native / name)
     require(rust_sha == nr["archive"]["sha256"], "native source digest")
     sdist_name = nr["sdist"]["name"]
-    require(sdist_name == "quprs-" + version + ".tar.gz"
+    require(sdist_name == "quprs-" + python_from_cargo(version) + ".tar.gz"
             and file_sha(packages / "all-builds-dist-sdist" / sdist_name) == nr["sdist"]["sha256"],
             "current sdist digest")
     runners = {"linux-x64": "ubuntu-latest", "linux-arm64": "ubuntu-24.04-arm",
@@ -476,7 +471,7 @@ def bind_external_wheels(history, version, tree, revision, packages, native, anc
                 for n, data in toolchains[ver][1].items():
                     payload["third-party/rust-toolchain/" + ver + "/" + n] = data
                 header, sep, body = current[meta].partition(b"\n\n")
-                require(sep and ("\nVersion: " + version + "\n").encode() in header + b"\n",
+                require(sep and ("\nVersion: " + python_from_cargo(version) + "\n").encode() in header + b"\n",
                         "candidate wheel version")
                 added = {}
                 for n, data in sorted(payload.items()):

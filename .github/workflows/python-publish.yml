@@ -6,19 +6,18 @@ name: Build and Publish Python Package
 # 1. Push a v* tag: validate immutable source and both packages, publish to
 #    PyPI, crates.io and Docker in parallel; stable Pages follows the packages.
 #    Publish the official GitHub Release only after every required readback.
-# 2. workflow_dispatch: packaging dry-run, never publish.
-#    Resume partial publication by rerunning failed jobs of the original Tag.
+# Manual package validation belongs to Release Artifact Validation.
+# Resume partial publication by rerunning failed jobs of the original Tag.
 # Packaging PR validation belongs to the read-only release-artifact-ci.yml.
 # Ordinary PRs and branch pushes do not run this publisher.
 on:
   push:
     tags:
       - 'v*'
-  workflow_dispatch:
 
 # Serialize publication of the same version.
 concurrency:
-  group: python-publish-${{ github.event_name == 'push' && github.ref_type == 'tag' && format('release-{0}', github.ref_name) || format('run-{0}', github.run_id) }}
+  group: python-publish-${{ format('release-{0}', github.ref_name) }}
   cancel-in-progress: false
 
 jobs:
@@ -26,13 +25,11 @@ jobs:
     name: Verify version and release ref
     if: ${{ github.event_name == 'push' && github.ref_type == 'tag' }}
     runs-on: ubuntu-latest
+    outputs:
+      prerelease: ${{ steps.signed-tag.outputs.prerelease }}
     permissions:
       contents: read
       actions: read
-    outputs:
-      rebuild: ${{ steps.candidate.outputs.rebuild }}
-      reuse: ${{ steps.candidate.outputs.reuse }}
-      approval_sha256: ${{ steps.candidate.outputs.approval_sha256 }}
     steps:
       - name: Check out source for verification
         uses: actions/checkout@v4
@@ -101,12 +98,16 @@ jobs:
           fi
 
       - name: Verify signed annotated release tag against the checked-out commit
+        id: signed-tag
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$GITHUB_REF_NAME" = "$(python3 scripts/release_version.py --kind tag)"
+          prerelease=false
+          if [[ "$GITHUB_REF_NAME" = *-* ]]; then prerelease=true; fi
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           tag_obj="$(git rev-parse "refs/tags/$GITHUB_REF_NAME")"
           test "$(git cat-file -t "$tag_obj")" = tag
@@ -122,75 +123,16 @@ jobs:
         run: |
           test -s releases/stable-request.json || { echo "::error::RAWMOCS_NATIVE_DISTRIBUTION_HOLD: no historical approved review anchor"; exit 1; }
 
-      # Policy and platform tests belong to the Release-Ready package preflight.
-      # Reuse the exact admitted pre-Tag candidate; only a diagnosed cache miss
-      # may allocate the existing rebuild matrix. The planner logs the reason.
-      - name: Select reuse or missing candidate rebuild
-        id: candidate
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/prepare_admitted_release.py --plan-tag-rebuild "$RUNNER_TEMP/admitted"
-      - uses: actions/upload-artifact@v4
-        if: steps.candidate.outputs.reuse == 'true'
-        with:
-          name: pypi-release-admitted
-          path: ${{ runner.temp }}/admitted/python/
-          if-no-files-found: error
-          retention-days: 90
-          overwrite: ${{ github.run_attempt > 1 }}
-      - uses: actions/upload-artifact@v4
-        if: steps.candidate.outputs.reuse == 'true'
-        with:
-          name: release-native-${{ github.sha }}
-          path: ${{ runner.temp }}/admitted/native/
-          if-no-files-found: error
-          retention-days: 90
-          overwrite: ${{ github.run_attempt > 1 }}
-      - uses: actions/upload-artifact@v4
-        if: steps.candidate.outputs.reuse == 'true'
-        with:
-          name: release-source-admitted
-          path: ${{ runner.temp }}/admitted/source/
-          if-no-files-found: error
-          retention-days: 90
-          overwrite: ${{ github.run_attempt > 1 }}
-
-  # Only a verified owner Tag with genuinely unavailable compatible bytes may
-  # call the existing release gate. No new build matrix or publication identity.
-  rebuild_candidate:
-    name: Rebuild missing release candidate
-    needs: verify_release_ref
-    if: needs.verify_release_ref.outputs.rebuild == 'true'
-    permissions:
-      contents: read
-      actions: read
-    uses: ./.github/workflows/release-ready-main.yml
-    with:
-      tag_rebuild: true
-
-  # Explicit manual dry-run only; PRs use the same read-only workflow directly.
-  candidate_artifacts:
-    name: Candidate artifacts
-    if: ${{ github.event_name == 'workflow_dispatch' }}
-    permissions:
-      contents: read
-    uses: ./.github/workflows/release-artifact-ci.yml
-
   # --- Job 3: Publish to PyPI after native crate preflight ---
   # The native preflight validates the locked crate and records its exact bytes.
   # Both registries publish independently only after all artifact smoke gates pass.
   rust_preflight:
     name: Admit exact validated distributions (no compilation)
-    needs: [verify_release_ref, rebuild_candidate]
+    needs: [verify_release_ref]
     if: >-
-      ${{ always() && !cancelled() &&
-          github.event_name == 'push' &&
+      ${{ github.event_name == 'push' &&
           github.ref_type == 'tag' &&
-          startsWith(github.ref, 'refs/tags/v') &&
-          needs.verify_release_ref.result == 'success' &&
-          (needs.verify_release_ref.outputs.reuse == 'true' || needs.verify_release_ref.outputs.reuse == 'false') &&
-          ((needs.verify_release_ref.outputs.rebuild == 'false' && needs.rebuild_candidate.result == 'skipped') ||
-           (needs.verify_release_ref.outputs.rebuild == 'true' && needs.verify_release_ref.outputs.reuse == 'false' && needs.rebuild_candidate.result == 'success')) }}
+          startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-24.04
     environment: crates-io
     permissions:
@@ -208,27 +150,12 @@ jobs:
           CRATES_IO_PUBLISH_ENABLED: ${{ vars.QUPRS_CRATES_IO_PUBLISH_ENABLED }}
         run: |
           if [[ "$CRATES_IO_PUBLISH_ENABLED" != "true" ]]; then exit 1; fi
-      - name: Download already admitted corresponding source
-        if: needs.verify_release_ref.outputs.reuse == 'true'
-        uses: actions/download-artifact@v4
-        with:
-          name: release-source-admitted
-          path: ${{ runner.temp }}/admitted/source
-      - name: Download already admitted native request
-        if: needs.verify_release_ref.outputs.reuse == 'true'
-        uses: actions/download-artifact@v4
-        with:
-          name: release-native-${{ github.sha }}
-          path: ${{ runner.temp }}/admitted/native
-      - name: Admit rebuilt or historical exact bytes
+      - name: Admit exact pre-Tag Release-Ready candidate
         id: admit
-        if: needs.verify_release_ref.outputs.reuse != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          QUPRS_REBUILT_CANDIDATE: ${{ needs.verify_release_ref.outputs.rebuild }}
         run: python3 scripts/prepare_admitted_release.py --stage-tag "$RUNNER_TEMP/admitted"
       - uses: actions/upload-artifact@v4
-        if: needs.verify_release_ref.outputs.reuse != 'true'
         with:
           name: pypi-release-admitted
           path: ${{ runner.temp }}/admitted/python/
@@ -236,7 +163,6 @@ jobs:
           retention-days: 90
           overwrite: ${{ github.run_attempt > 1 }}
       - uses: actions/upload-artifact@v4
-        if: needs.verify_release_ref.outputs.reuse != 'true'
         with:
           name: release-native-${{ github.sha }}
           path: ${{ runner.temp }}/admitted/native/
@@ -244,7 +170,6 @@ jobs:
           retention-days: 90
           overwrite: ${{ github.run_attempt > 1 }}
       - uses: actions/upload-artifact@v4
-        if: needs.verify_release_ref.outputs.reuse != 'true'
         with:
           name: release-source-admitted
           path: ${{ runner.temp }}/admitted/source/
@@ -255,7 +180,7 @@ jobs:
       - name: Publish exact staged corresponding source and verify public readback
         env:
           GH_TOKEN: ${{ github.token }}
-          APPROVAL_SHA256: ${{ needs.verify_release_ref.outputs.approval_sha256 || steps.admit.outputs.approval_sha256 }}
+          APPROVAL_SHA256: ${{ steps.admit.outputs.approval_sha256 }}
         run: python3 scripts/prepare_admitted_release.py --publish-staged-source "$RUNNER_TEMP/admitted" "$APPROVAL_SHA256"
 
 
@@ -474,7 +399,8 @@ jobs:
     if: >-
       ${{ github.event_name == 'push' &&
           github.ref_type == 'tag' &&
-          startsWith(github.ref, 'refs/tags/v') }}
+          startsWith(github.ref, 'refs/tags/v') &&
+          needs.verify_release_ref.outputs.prerelease == 'false' }}
     uses: ./.github/workflows/docs-release-publish.yml
     with:
       tag: ${{ github.ref_name }}
@@ -498,7 +424,7 @@ jobs:
     steps:
       - name: Require every distribution and public readback
         env:
-          COMPLETE: ${{ needs.verify_release_ref.result == 'success' && needs.rust_preflight.result == 'success' && needs.publish.result == 'success' && needs.publish_crates_io.result == 'success' && needs.docker_release.result == 'success' && needs.docker_release.outputs.verified == 'true' && needs.pages_release.result == 'success' && needs.pages_release.outputs.docs_verified == 'true' && needs.pages_release.outputs.browser_verified == 'true' }}
+          COMPLETE: ${{ needs.verify_release_ref.result == 'success' && needs.rust_preflight.result == 'success' && needs.publish.result == 'success' && needs.publish_crates_io.result == 'success' && needs.docker_release.result == 'success' && needs.docker_release.outputs.verified == 'true' && ((needs.verify_release_ref.outputs.prerelease == 'true' && needs.pages_release.result == 'skipped') || (needs.verify_release_ref.outputs.prerelease == 'false' && needs.pages_release.result == 'success' && needs.pages_release.outputs.docs_verified == 'true' && needs.pages_release.outputs.browser_verified == 'true')) }}
         run: test "$COMPLETE" = true
       - uses: actions/checkout@v4
         with:

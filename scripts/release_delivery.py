@@ -12,6 +12,8 @@ import subprocess
 import sys
 import zipfile
 
+from release_version import version_key
+
 def require(ok,msg):
     if not ok:raise ValueError(msg)
 def sha(b):return hashlib.sha256(b).hexdigest()
@@ -374,7 +376,8 @@ def assemble_delivery(history, request_raw, dist, source, relink, offline, teste
     from seal_native_wheel_notices import write_member
     r=json.loads(request_raw)
     version=r["version"];tree=r["engineering_tree"];dev=r["dev_revision"]
-    require(re.fullmatch(r"\d+\.\d+\.\d+",version) and r["status"]=="RELEASE_REQUEST_CANDIDATE_ONLY"
+    version_key(version)
+    require(r["status"]=="RELEASE_REQUEST_CANDIDATE_ONLY"
             and r["distribution_authorized"] is False and r["publication_authorized"] is False,
             "review-only release request")
     require(len(r["wheels"])==4 and {v["platform"] for v in r["wheels"].values()}==PLATFORMS,

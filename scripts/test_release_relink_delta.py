@@ -25,6 +25,16 @@ class RelinkDeltaTests(unittest.TestCase):
                         "provenance/v101-crate-admission.json": sha(b"crate"),
                         "provenance/v101-relink-witness.json": sha(b"relink")}}
 
+    def test_supported_release_order_and_python_names(self):
+        from release_version import version_key, python_from_cargo
+        ordered=["0.18.3","0.18.4-alpha.1","0.18.4-beta.1",
+                 "0.18.4-rc.2","0.18.4-rc.10","0.18.4","0.19.0-alpha.1"]
+        self.assertEqual(sorted(reversed(ordered),key=version_key),ordered)
+        self.assertEqual(python_from_cargo("0.18.4-rc.1"),"0.18.4rc1")
+        for invalid in ("0.18.4-rc","0.18.4-rc.01","0.18.4rc1","0.18.4+build"):
+            with self.subTest(invalid=invalid),self.assertRaises(ValueError):
+                version_key(invalid)
+
     def test_source_delta(self):
         result = source_delta(self.old, self.raw, self.new, "1.0.0", "1.0.1", sha(b"source"))
         self.assertEqual(set(result), {"external/a", "provenance/recipe-receipt.json"})
@@ -657,6 +667,21 @@ class AutoCandidateProducerTests(unittest.TestCase):
             self.assertEqual(result["run_attempt"],2)
             self.assertFalse(result["publication_authorized"])
             self.assertEqual([c.args[1] for c in pin.call_args_list],expected)
+        # GitHub can return an empty pull_requests list after a PR is merged.
+        unlinked={**producer,"pull_requests":[],"status":"completed","conclusion":"success",
+                  "repository":{"id":7,"full_name":"PhysicsQoo/QuPRS"},
+                  "head_repository":{"full_name":"PhysicsQoo/QuPRS"}}
+        with patch("prepare_admitted_release.api",side_effect=[[pr],
+                 {"total_count":1,"workflow_runs":[unlinked]},jobs,earlier,initial]), \
+             patch("prepare_admitted_release.run",return_value=tree.encode()), \
+             patch("prepare_admitted_release.successful_run",return_value=unlinked), \
+             patch("prepare_admitted_release.resolve_artifact_pin",return_value={"run_id":42}):
+            self.assertEqual(discover_candidate("0.18.3",head)["run_attempt"],2)
+        with patch("prepare_admitted_release.api",side_effect=[[pr],
+                 {"total_count":2,"workflow_runs":[unlinked,{**unlinked,"id":43}]}]), \
+             patch("prepare_admitted_release.run",return_value=tree.encode()), \
+             self.assertRaisesRegex(ValueError,"ambiguous unlinked release producer"):
+            discover_candidate("0.18.3",head)
         for prs,trees,exception in (([],[tree,tree],FileNotFoundError),
                                      ([pr,pr],[tree,tree],ValueError),
                                      ([pr],[tree,"d"*40],FileNotFoundError)):
@@ -709,8 +734,7 @@ class AutoCandidateProducerTests(unittest.TestCase):
                 ("0.18.3","0.18.3",None,False),
             ):
                 with self.subTest(base=base_version,anchor=anchor,release=release), \
-                     patch.dict(os.environ,{"GITHUB_EVENT_PATH":str(event),"GITHUB_OUTPUT":str(output),
-                                            "QUPRS_TAG_REBUILD":"false"}), \
+                     patch.dict(os.environ,{"GITHUB_EVENT_PATH":str(event),"GITHUB_OUTPUT":str(output)}), \
                      patch("prepare_release_candidate.identity",return_value=(version,revision,tree)), \
                      patch("prepare_release_candidate.approval",return_value={"version":anchor}), \
                      patch("prepare_release_candidate.git",return_value='[workspace.package]\nversion="'+base_version+'"'), \
@@ -728,8 +752,7 @@ class AutoCandidateProducerTests(unittest.TestCase):
                     else:
                         browser.assert_not_called()
             for bad in ({**official,"tag_name":"source-v"+version}, {**official,"draft":"false"}):
-                with patch.dict(os.environ,{"GITHUB_EVENT_PATH":str(event),"GITHUB_OUTPUT":str(output),
-                                            "QUPRS_TAG_REBUILD":"false"}), \
+                with patch.dict(os.environ,{"GITHUB_EVENT_PATH":str(event),"GITHUB_OUTPUT":str(output)}), \
                      patch("prepare_release_candidate.identity",return_value=(version,revision,tree)), \
                      patch("prepare_release_candidate.approval",return_value={"version":"0.18.2"}), \
                      patch("prepare_release_candidate.git",return_value='[workspace.package]\nversion="0.18.3"'), \
@@ -737,8 +760,7 @@ class AutoCandidateProducerTests(unittest.TestCase):
                      patch("prepare_release_candidate.select_browser") as browser,self.assertRaises(ValueError):
                     plan()
                     browser.assert_not_called()
-            with patch.dict(os.environ,{"GITHUB_EVENT_PATH":str(event),"GITHUB_OUTPUT":str(output),
-                                        "QUPRS_TAG_REBUILD":"false"}), \
+            with patch.dict(os.environ,{"GITHUB_EVENT_PATH":str(event),"GITHUB_OUTPUT":str(output)}), \
                  patch("prepare_release_candidate.identity",return_value=(version,revision,tree)), \
                  patch("prepare_release_candidate.approval",return_value={"version":"0.18.2"}), \
                  patch("prepare_release_candidate.git",return_value='[workspace.package]\nversion="0.18.3"'), \
@@ -747,8 +769,8 @@ class AutoCandidateProducerTests(unittest.TestCase):
                 plan()
                 browser.assert_not_called()
 
-    def test_same_version_promotion_without_delivery_rebuilds_from_tag(self):
-        from prepare_admitted_release import discover_candidate,plan_tag_rebuild,require_release_ready
+    def test_same_version_promotion_without_delivery_blocks_tag(self):
+        from prepare_admitted_release import discover_candidate,stage_tag_candidate,require_release_ready
         head="a"*40;revision="b"*40;tree="c"*40
         branch={"ref":"dev","sha":revision,"repo":{"id":7,"full_name":"PhysicsQoo/QuPRS"}}
         target={"ref":"main","repo":{"id":7,"full_name":"PhysicsQoo/QuPRS"}}
@@ -770,7 +792,8 @@ class AutoCandidateProducerTests(unittest.TestCase):
                  patch("prepare_admitted_release.successful_run",return_value=producer), \
                  patch("prepare_admitted_release.admit_signed_candidate",side_effect=discover), \
                  patch("prepare_admitted_release.resolve_artifact_pin") as pin:
-                self.assertEqual(plan_tag_rebuild({"version":"0.18.2"},"0.18.3",head,out,root),("rebuild",""))
+                with self.assertRaisesRegex(FileNotFoundError,"Release-Ready candidate required before Tag"):
+                    stage_tag_candidate({"version":"0.18.2"},"0.18.3",head,out,root)
                 pin.assert_not_called()
                 self.assertFalse(out.exists())
         r={"producer_run":42,"revision":revision,"browser_producer_run":42,
@@ -784,6 +807,18 @@ class AutoCandidateProducerTests(unittest.TestCase):
                     {"total_count":3,"jobs":[required,delivery]}):
             with self.subTest(bad=bad),self.assertRaises(ValueError):
                 require_release_ready(r,producer,jobs=bad,allow_delivery_skip=True)
+        # The current Required check is the existing final delivery job.
+        matrices={**required,"name":"Release-Ready / Matrices"}
+        summary={"name":"Emit exact review-only Stable Request pins",
+                 "status":"completed","conclusion":"success"}
+        final={**required,"steps":[summary]}
+        self.assertEqual(require_release_ready(r,producer,jobs=inventory(matrices,final)),42)
+        for bad in (inventory(matrices,required),
+                    inventory(matrices,{**final,"steps":[{**summary,"conclusion":"skipped"}]}),
+                    inventory({**matrices,"conclusion":"failure"},final),
+                    inventory(matrices,final,delivery)):
+            with self.subTest(bad=bad),self.assertRaises(ValueError):
+                require_release_ready(r,producer,jobs=bad)
         # Existing strict callers must never admit skipped delivery.
         with self.assertRaises(ValueError):
             require_release_ready(r,producer,jobs=inventory(required,delivery))
@@ -792,9 +827,9 @@ class AutoCandidateProducerTests(unittest.TestCase):
                                   jobs=inventory(required,delivery),allow_delivery_skip=True)
 
     def test_delivery_attempt_preserves_original_execution(self):
-        from prepare_admitted_release import original_delivery_attempt, REBUILD_PREFIX
+        from prepare_admitted_release import original_delivery_attempt
         producer={"id":42,"run_attempt":4}
-        job={"name":REBUILD_PREFIX+"Release-Ready / Delivery candidate","run_id":42,
+        job={"name":"Release-Ready / Delivery candidate","run_id":42,
              "status":"completed","conclusion":"success","run_attempt":4,"id":400,
              "started_at":"2026-12-03T22:41:51Z","completed_at":"2026-12-03T22:49:27Z",
              "runner_name":"runner-1"}
@@ -817,14 +852,14 @@ class AutoCandidateProducerTests(unittest.TestCase):
             api.assert_not_called()
 
     def test_tag_is_authority_not_historical_artifact_availability(self):
-        from prepare_admitted_release import plan_tag_rebuild, CandidateUnavailable
+        from prepare_admitted_release import stage_tag_candidate, CandidateUnavailable
         previous={"version":"0.18.2"}; version="0.18.3"; head="a"*40
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp); out=root/"out"
             with patch("prepare_admitted_release.admit_signed_candidate",return_value=({},{})) as admit, \
                  patch("prepare_admitted_release.write_admitted_metadata",return_value="a"*64), \
                  patch("prepare_admitted_release.ensure_public_source") as public:
-                self.assertEqual(plan_tag_rebuild(previous,version,head,out,root),("reuse","a"*64))
+                self.assertEqual(stage_tag_candidate(previous,version,head,out,root),"a"*64)
                 admit.assert_called_once_with(previous,version,head,out,root)
                 public.assert_not_called()
             for reason in ("no promotion","different tree","missing","expired","download digest mismatch"):
@@ -835,17 +870,21 @@ class AutoCandidateProducerTests(unittest.TestCase):
                 with self.subTest(reason=reason), \
                      patch("prepare_admitted_release.admit_signed_candidate",side_effect=missing), \
                      patch("prepare_admitted_release.ensure_public_source") as public:
-                    self.assertEqual(plan_tag_rebuild(previous,version,head,out,root),("rebuild",""))
-                    self.assertFalse(out.exists())
+                    with self.assertRaisesRegex(CandidateUnavailable,"Release-Ready candidate required before Tag"):
+                        stage_tag_candidate(previous,version,head,out,root)
+                    (out/"partial").unlink()
+                    out.rmdir()
                     public.assert_not_called()
             for error in (ValueError("contradictory metadata"),OSError("network"),FileNotFoundError("gh executable")):
                 with patch("prepare_admitted_release.admit_signed_candidate",side_effect=error), \
                      self.assertRaises(type(error)):
-                    plan_tag_rebuild(previous,version,head,out,root)
+                    stage_tag_candidate(previous,version,head,out,root)
             with patch("prepare_admitted_release.admit_signed_candidate",side_effect=ValueError("invalid signed Tag")), \
                  self.assertRaises(ValueError):
-                plan_tag_rebuild(previous,version,head,out,root)
-            self.assertEqual(plan_tag_rebuild(previous,previous["version"],head,out,root),("legacy",""))
+                stage_tag_candidate(previous,version,head,out,root)
+            with patch("prepare_admitted_release.prepare",return_value="b"*64) as legacy:
+                self.assertEqual(stage_tag_candidate(previous,previous["version"],head,out,root),"b"*64)
+                legacy.assert_called_once_with(previous,out,root,stage_only=True)
 
     def test_archive_retries_and_classifies_real_cache_misses(self):
         from prepare_admitted_release import archive, CandidateUnavailable
@@ -894,34 +933,6 @@ class AutoCandidateProducerTests(unittest.TestCase):
                 with archive(pin,root,"fixture") as z:
                     self.assertEqual(z.read("fixture"),b"verified")
             self.assertEqual(download.call_count,2)
-
-    def test_current_tag_rebuild_requires_exact_run_and_both_successful_gates(self):
-        import os
-        from prepare_admitted_release import current_rebuild_run, require_release_ready, REBUILD_PREFIX
-        head="a"*40
-        repo={"full_name":"PhysicsQoo/QuPRS"}
-        producer={"id":42,"path":".github/workflows/python-publish.yml","event":"push",
-                  "status":"in_progress","head_sha":head,"head_branch":"v0.18.3",
-                  "repository":repo,"head_repository":repo}
-        request={"producer_run":42,"revision":head,"browser_producer_run":42,
-                 "source_relink_run":42,"final_smoke_run":42}
-        jobs=[{"name":REBUILD_PREFIX+name,"status":"completed","conclusion":"success","run_id":42}
-              for name in ("Release-Ready / Required","Release-Ready / Delivery candidate")]
-        inventory={"total_count":2,"jobs":jobs}
-        with patch.dict(os.environ,{"GITHUB_RUN_ID":"42","GITHUB_SHA":head,
-                       "GITHUB_EVENT_NAME":"push","GITHUB_REF":"refs/tags/v0.18.3"}):
-            self.assertEqual(current_rebuild_run(producer,head),42)
-            self.assertEqual(require_release_ready(request,producer,rebuilt=True,jobs=inventory),42)
-            for bad in ({**producer,"id":41},{**producer,"head_sha":"b"*40},
-                        {**producer,"event":"workflow_dispatch"},{**producer,"head_branch":"dev"},
-                        {**producer,"path":".github/workflows/release-ready-main.yml"}):
-                with self.assertRaises(ValueError):
-                    current_rebuild_run(bad,head)
-            for bad in ({"total_count":1,"jobs":jobs[:1]},
-                        {"total_count":2,"jobs":[jobs[0],{**jobs[1],"conclusion":"failure"}]},
-                        {"total_count":2,"jobs":[jobs[0],{**jobs[1],"run_id":41}]}):
-                with self.assertRaises(ValueError):
-                    require_release_ready(request,producer,rebuilt=True,jobs=bad)
 
     def test_github_release_only_missing_assets_and_rejects_conflicts(self):
         from prepare_admitted_release import reconcile_github_release_assets

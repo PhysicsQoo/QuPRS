@@ -19,17 +19,20 @@ class PrereleasePolicyTests(unittest.TestCase):
         self.assertIn("python_from_cargo(workspace_version)", publisher)
         preflight = artifact.split("\n  verify_release_ref:\n", 1)[1].split("\n  platform_wheels:", 1)[0]
         self.assertIn("run: python3 scripts/release_version.py --kind python", preflight)
-        self.assertRegex(publisher, r"(?ms)^  candidate_artifacts:\n(?:(?!^  \w+:).)*?^    uses: \./\.github/workflows/release-artifact-ci\.yml$")
+        self.assertNotIn("uses: ./.github/workflows/release-artifact-ci.yml", publisher)
+        self.assertRegex(artifact, r"(?m)^  workflow_dispatch:$")
         self.assertNotRegex(publisher, r"(?m)^  pull_request:$")
-        self.assertRegex(artifact, r"(?m)^  pull_request:\n    branches: \[dev\]$")
+        self.assertNotRegex(artifact, r"(?m)^  (?:pull_request|pull_request_target|push):$")
 
-    def test_github_release_requires_stable_signed_tag(self):
+    def test_github_release_requires_signed_versioned_tag(self):
         source = PUBLISH.read_text()
         self.assertIn("scripts/prepare_admitted_release.py --publish-github-release", source)
-        self.assertIn('[[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\\.[0-9]+\\.[0-9]+$ ]]', source)
+        self.assertIn('test "$GITHUB_REF_NAME" = "$(python3 scripts/release_version.py --kind tag)"', source)
         self.assertNotIn("recover_github_release:", source)
         admission = (ROOT / "scripts" / "prepare_admitted_release.py").read_text()
-        self.assertIn('re.fullmatch(r"v\\d+\\.\\d+\\.\\d+",tag)', admission)
+        self.assertIn('version_key(tag[1:])', admission)
+        self.assertIn('["--prerelease","--latest=false"] if prerelease else ["--latest"]', admission)
+        self.assertIn("needs.verify_release_ref.outputs.prerelease == 'false'", source)
         self.assertIn("needs: [verify_release_ref, rust_preflight, publish, publish_crates_io, docker_release, pages_release]", source)
 
     def test_docker_installs_exact_locally_built_wheel(self):
@@ -44,6 +47,9 @@ class PrereleasePolicyTests(unittest.TestCase):
         self.assertNotIn('pip install --no-cache-dir "${1}[dev]"', docker)
         self.assertNotIn('pytest /app/test', docker)
         self.assertNotIn('pip install', final)
+        workflow=(ROOT / ".github" / "workflows" / "docker-build.yml").read_text()
+        self.assertIn('if [[ "$RELEASE_TAG" != *-* ]]; then tags+=(latest); fi', workflow)
+        self.assertEqual(workflow.count('for tag in "${tags[@]}"; do'), 2)
         self.assertNotIn('pip install --no-cache-dir --find-links=/wheels QuPRS', docker)
         self.assertNotIn('pip install --no-cache-dir --find-links=/wheels "QuPRS[dev]"', docker)
 

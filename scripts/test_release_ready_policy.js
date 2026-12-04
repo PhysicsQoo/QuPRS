@@ -48,7 +48,6 @@ async function simulate(scenario) {
     SOURCE_RESULT:scenario.sourceResult||"success",
     SOURCE_REUSED_RUN:scenario.reused||"",
     ARTIFACT_RESULT:scenario.artifactResult||"success",
-    TAG_REBUILD:scenario.tagRebuild ? "true" : "false",
   }};
   await evaluate(github,context,core,processMock);
   return failures;
@@ -58,16 +57,7 @@ async function main() {
   const reusedJobs = base.filter(j=>!j.name.startsWith("Source correctness / build ("));
   const skippedParent = {...job("Source correctness / build"), conclusion:"skipped"};
   const skippedMatrix = base.map(j=>j.name.startsWith("Source correctness / build (")?{...j,conclusion:"skipped"}:j);
-  const rebuildJobs = base.map(j=>({...j,name:"Rebuild missing release candidate / "+j.name}));
-  const rebuild = {eventName:"push",tagRebuild:true,jobs:rebuildJobs};
   const cases = [
-    ["valid signed-Tag rebuild gate",rebuild,false],
-    ["reject rebuild from branch",{...rebuild,ref:"refs/heads/main"},true],
-    ["reject rebuild from PR",{...rebuild,eventName:"pull_request"},true],
-    ["reject rebuild with unprefixed borrowed jobs",{...rebuild,jobs:base},true],
-    ["reject rebuild missing wheel smoke",{...rebuild,jobs:rebuildJobs.filter(j=>!j.name.endsWith("Wheel smoke (macos-15, py3.14)"))},true],
-    ["reject rebuild with failed source gate",{...rebuild,sourceResult:"failure"},true],
-    ["reject rebuild claiming PR source reuse",{...rebuild,reused:"42"},true],
     ["valid dev-to-main promotion",{},false],
     ["valid feature-to-dev integration",{target:"dev",source:"feat/feature"},false],
     ["reject feature-to-main",{source:"feat/unreviewed"},true],
@@ -112,10 +102,9 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
   const publish = fs.readFileSync(".github/workflows/python-publish.yml", "utf8");
   const release = fs.readFileSync(".github/workflows/release-ready-main.yml", "utf8");
   const artifact = fs.readFileSync(".github/workflows/release-artifact-ci.yml", "utf8");
-  const prClause = artifact.split(/^  pull_request:/m)[1]?.split(/^\S/m)[0] || "";
   assert.doesNotMatch(publish, /^  pull_request:/m, "Publisher must not own a PR matrix");
-  assert.match(prClause, /\n    branches: \[dev\]/,
-    "Read-only packaging PR CI must be scoped to dev, not main release PRs");
+  assert.doesNotMatch(artifact, /^  (?:pull_request|pull_request_target|push):/m,
+    "Read-only packaging matrix must not have independent automatic triggers");
   assert.match(publish, /\n  push:\n    tags:\n      - 'v\*'/,
     "Tagged publishing trigger must be preserved");
   assert.match(release, /uses: \.\/\.github\/workflows\/release-artifact-ci\.yml/,
@@ -163,7 +152,7 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.match(text, /python-version: \["3\.11", "3\.12", "3\.13", "3\.14"\]/);
   };
   check(common);
-  assert.match(publisher, /uses: \.\/\.github\/workflows\/release-artifact-ci\.yml/);
+  assert.doesNotMatch(publisher, /uses: \.\/\.github\/workflows\/release-artifact-ci\.yml/);
   assert.match(candidate, /Verify reproducible locked native crate archives without uploading/);
   assert.match(candidate, /cmp "\$RUNNER_TEMP\/quprs-package-first[\s\S]*?Retain verified native crate candidate[\s\S]*?cp "\$RUNNER_TEMP\/quprs-package-first\/target\/package\/quprs-\$version\.crate"/);
   assert.match(candidate, /"status": "CRATE_ADMISSION_PASS"/);
@@ -211,17 +200,12 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     "release-source-admitted"
   ]
 };
-  const check = (source, names, publisher = false) => {
+  const check = (source, names) => {
     const lines = source.split("\n");
     for (const name of names) {
       const hits = lines.map((line,i) => line === "          name: " + name &&
         lines.slice(Math.max(i-5,0),i).some(x => x.includes("actions/upload-artifact@v4")) ? i : -1).filter(i=>i>=0);
-      assert.equal(hits.length, publisher ? 2 : 1, "Missing route-specific stable-name upload: " + name);
-      if (publisher) {
-        const guards = hits.map(i=>lines.slice(i-5,i).filter(x=>x.includes("        if: ")).at(-1));
-        assert.deepEqual(guards, ["        if: steps.candidate.outputs.reuse == 'true'",
-                                  "        if: needs.verify_release_ref.outputs.reuse != 'true'"]);
-      }
+      assert.equal(hits.length, 1, "Missing or duplicate stable-name upload: " + name);
       for (const hit of hits) {
         const block = [];
         for(let i=hit+1; i<lines.length && /^ {10,}\S/.test(lines[i]); i++) block.push(lines[i]);
@@ -232,10 +216,8 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
   };
   for (const [file, names] of Object.entries(expected)) {
     const source = fs.readFileSync(".github/workflows/" + file, "utf8");
-    const publisher = file === "python-publish.yml";
-    check(source, names, publisher);
-    assert.throws(() => check(source.replace("          overwrite: ${{ github.run_attempt > 1 }}", "          overwrite: true"), names, publisher));
-    if (publisher) assert.throws(() => check(source.replace("if: steps.candidate.outputs.reuse == 'true'", "if: true"), names, true));
+    check(source, names);
+    assert.throws(() => check(source.replace("          overwrite: ${{ github.run_attempt > 1 }}", "          overwrite: true"), names));
   }
   assert.doesNotMatch(fs.readFileSync(".github/workflows/platform-wheel-ci.yml","utf8"), /name: pypi-release-wheels-/);
   console.log("Stable artifact rerun controls PASS");
@@ -266,33 +248,22 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     };
     for (const block of [preflight, python, rust, release]) tagOnly(block);
 
-    assert.match(preflight, /needs: \[verify_release_ref, rebuild_candidate\]/);
-    assert.match(preflight, /needs\.verify_release_ref\.result == 'success'/);
-    assert.match(preflight, /needs\.verify_release_ref\.outputs\.rebuild == 'false' && needs\.rebuild_candidate\.result == 'skipped'/);
-    assert.match(preflight, /needs\.verify_release_ref\.outputs\.rebuild == 'true' && needs\.verify_release_ref\.outputs\.reuse == 'false' && needs\.rebuild_candidate\.result == 'success'/);
-    assert.match(preflight, /QUPRS_REBUILT_CANDIDATE: \$\{\{ needs\.verify_release_ref\.outputs\.rebuild \}\}/);
-    const rebuild = getJob(yaml, "rebuild_candidate");
-    assert.match(rebuild, /needs: verify_release_ref/);
-    assert.match(rebuild, /if: needs\.verify_release_ref\.outputs\.rebuild == 'true'/);
-    assert.match(rebuild, /uses: \.\/\.github\/workflows\/release-ready-main\.yml/);
-    assert.match(rebuild, /tag_rebuild: true/);
-    assert.doesNotMatch(rebuild, /contents: write|id-token: write/);
+    assert.match(preflight, /needs: \[verify_release_ref\]/);
+    assert.doesNotMatch(preflight, /always\(\)/);
     assert.match(preflight, /environment: crates-io/);
     assert.doesNotMatch(preflight, /id-token: write/, "Preflight must not request publishing credentials");
     assert.match(preflight, /CRATES_IO_PUBLISH_ENABLED: \$\{\{ vars\.QUPRS_CRATES_IO_PUBLISH_ENABLED \}\}/);
     assert.match(preflight, /CRATES_IO_PUBLISH_ENABLED" != "true"/);
     assert.match(preflight, /scripts\/prepare_admitted_release\.py --stage-tag/);
     assert.match(preflight, /scripts\/prepare_admitted_release\.py --publish-staged-source/);
-    assert.match(preflight, /APPROVAL_SHA256: \$\{\{ needs\.verify_release_ref\.outputs\.approval_sha256 \|\| steps\.admit\.outputs\.approval_sha256 \}\}/);
+    assert.match(preflight, /APPROVAL_SHA256: \$\{\{ steps\.admit\.outputs\.approval_sha256 \}\}/);
     assert.ok(preflight.lastIndexOf("actions/upload-artifact@v4") < preflight.indexOf("--publish-staged-source"),
       "Preserve admitted bytes before first source publication");
     assert.match(preflight, /contents: write/, "Only the approved source-only delivery uses this permission");
     assert.doesNotMatch(preflight, /cargo (?:package|publish)|maturin|cibuildwheel/);
-    const candidate = getJob(yaml, "candidate_artifacts");
-    assert.match(candidate, /if: \$\{\{ github\.event_name == 'workflow_dispatch' \}\}/,
-      "Only an explicit manual dry-run may invoke the package matrix from Publisher");
-    assert.match(candidate, /uses: \.\/\.github\/workflows\/release-artifact-ci\.yml/);
-    for (const name of ["platform_wheels", "build_sdist", "sdist_install"]) {
+    assert.doesNotMatch(yaml, /^  workflow_dispatch:/m);
+    assert.doesNotMatch(yaml, /uses: \.\/\.github\/workflows\/(?:release-artifact-ci|release-ready-main|pytest)\.yml/);
+    for (const name of ["platform_wheels", "build_sdist", "sdist_install", "rebuild_candidate", "candidate_artifacts"]) {
       assert.doesNotMatch(yaml, new RegExp("^  " + name + ":$", "m"));
     }
     const tagVerify = getJob(yaml, "verify_release_ref");
@@ -309,13 +280,13 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.match(tagVerify, /git\/tags\/\$tag_obj/);
     assert.match(tagVerify, /\.object\.sha == \$head and \.verification\.verified == true/);
     assert.doesNotMatch(tagVerify, /cargo package/);
-    assert.match(tagVerify, /scripts\/prepare_admitted_release\.py --plan-tag-rebuild "\$RUNNER_TEMP\/admitted"/);
     assert.doesNotMatch(tagVerify, /contents: write|id-token: write|--publish-staged-source/);
     assert.match(preflight, /actions\/upload-artifact@v4/);
-    for (const owner of [tagVerify, preflight]) {
+    assert.doesNotMatch(tagVerify, /actions\/upload-artifact@v4/);
+    for (const owner of [preflight]) {
       const uploads = owner.split(/(?=^      - uses: actions\/upload-artifact@v4$)/m)
         .filter(block => block.startsWith("      - uses: actions/upload-artifact@v4"));
-      assert.equal(uploads.length, 3, "Exactly three admitted artifact handoffs per exclusive route");
+      assert.equal(uploads.length, 3, "Exactly three admitted artifact handoffs");
       for (const name of ["pypi-release-admitted", "release-native-${{ github.sha }}", "release-source-admitted"]) {
         const blocks = uploads.filter(block => block.includes("          name: " + name + "\n"));
         assert.equal(blocks.length, 1, "Missing or duplicate admitted artifact " + name);
@@ -414,6 +385,9 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     }
     assert.match(getJob(yaml, "docker_release"), /uses: \.\/\.github\/workflows\/docker-build\.yml/);
     assert.match(getJob(yaml, "pages_release"), /uses: \.\/\.github\/workflows\/docs-release-publish\.yml/);
+    assert.match(getJob(yaml, "pages_release"), /needs\.verify_release_ref\.outputs\.prerelease == 'false'/);
+    assert.match(release,/needs\.verify_release_ref\.outputs\.prerelease == 'true' && needs\.pages_release\.result == 'skipped'/);
+    assert.match(release,/needs\.verify_release_ref\.outputs\.prerelease == 'false' && needs\.pages_release\.result == 'success'/);
     for (const name of ["verify_release_ref","rust_preflight","publish","publish_crates_io","docker_release","pages_release"])
       assert.ok(release.includes("needs." + name + ".result == 'success'"), "missing required result " + name);
     for (const name of ["docker_release.outputs.verified","pages_release.outputs.docs_verified","pages_release.outputs.browser_verified"])
@@ -444,6 +418,7 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     const complete = new Function("needs", "return (" + predicate + ")");
     const good = Object.fromEntries(["verify_release_ref","rust_preflight","publish",
       "publish_crates_io","docker_release","pages_release"].map(n => [n,{result:"success",outputs:{}}]));
+    good.verify_release_ref.outputs.prerelease = "false";
     good.docker_release.outputs.verified = "true";
     Object.assign(good.pages_release.outputs,{docs_verified:"true",browser_verified:"true"});
     const admitted = needs => require("node:child_process").spawnSync("bash",["-c",guard],
@@ -468,7 +443,21 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.equal(admitted(retry),false);
     retry.pages_release.outputs.browser_verified="true";
     assert.equal(admitted(retry),true);
-    console.log("Release-last failure/skip/cancel/readback/recovery guard PASS");
+    const rc=structuredClone(good);
+    rc.verify_release_ref.outputs.prerelease="true";
+    rc.pages_release={result:"skipped",outputs:{}};
+    assert.equal(admitted(rc),true);
+    for (const name of ["verify_release_ref","rust_preflight","publish","publish_crates_io","docker_release"]) {
+      const bad=structuredClone(rc);bad[name].result="failure";
+      assert.equal(admitted(bad),false,"RC "+name);
+    }
+    for (const value of ["success","failure","cancelled"]) {
+      const bad=structuredClone(rc);bad.pages_release.result=value;
+      assert.equal(admitted(bad),false,"RC unexpected Pages "+value);
+    }
+    const unknown=structuredClone(rc);delete unknown.verify_release_ref.outputs.prerelease;
+    assert.equal(admitted(unknown),false,"missing release classification");
+    console.log("Release-last stable and prerelease failure/skip/cancel/readback guard PASS");
   }
   for (const [name, mutation] of [
     ["implicit event checkout may peel annotated tag", x => x.replace(
@@ -491,12 +480,8 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
       /(name: release-source-admitted[\s\S]*?retention-days: )90/, (_match, prefix) => prefix + "7")],
     ["preflight skips exact artifact admission", x => x.replace(
       "scripts/prepare_admitted_release.py --publish-staged-source", "scripts/unchecked.py --publish-staged-source")],
-    ["rebuild always allocates runners", x => x.replace(
-      "if: needs.verify_release_ref.outputs.rebuild == 'true'", "if: true")],
-    ["failed rebuild authorizes publishing", x => x.replace(
-      "needs.rebuild_candidate.result == 'success'", "needs.rebuild_candidate.result == 'failure'")],
-    ["preflight permits Tag wheel build", x => x.replace(
-      "if: ${{ github.event_name == 'workflow_dispatch' }}", "if: true")],
+    ["publisher reintroduces the release matrix", x => x + "\n  rebuild_candidate:\n    uses: ./.github/workflows/release-ready-main.yml\n"],
+    ["publisher manual build route", x => x.replace("on:\n", "on:\n  workflow_dispatch:\n")],
     ["Rust publish recompiles admitted crate", x => x.replace(
       'cargo publish --manifest-path "$RUNNER_TEMP/quprs-crate/Cargo.toml" --registry crates-io --locked --no-verify',
       'cargo publish --manifest-path "$RUNNER_TEMP/quprs-crate/Cargo.toml" --registry crates-io --locked')],
@@ -612,28 +597,17 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
   console.log("Workflow inventory limit and retained research source PASS");
 }
 
-// Publisher policy and real packaging inputs have different PR owners.
+// Release-Ready owns automatic package acceptance; ordinary dev PRs use Dev Fast.
 {
   const publish = fs.readFileSync(".github/workflows/python-publish.yml", "utf8");
   const artifact = fs.readFileSync(".github/workflows/release-artifact-ci.yml", "utf8");
   const fast = fs.readFileSync(".github/workflows/dev-fast.yml", "utf8");
   const verifyRouting = (pub, pkg, dev) => {
-    const pr = pkg.split(/^  pull_request:/m)[1]?.split(/^\S/m)[0] || "";
     assert.doesNotMatch(pub, /^  pull_request:/m, "Publisher must not run on PRs");
-    assert.match(pr, /\n    branches: \[dev\]/);
-    assert.doesNotMatch(pr, /^      - '(?:scripts\/test_release_ready_policy\.js|\.github\/workflows\/python-publish\.yml|scripts\/prepare_admitted_release\.py|scripts\/prepare_release_candidate\.py)'$/m,
-      "Publication-only edits must not schedule the complete package build matrix");
-    for (const path of [".github/workflows/release-artifact-ci.yml",
-        ".github/workflows/platform-wheel-ci.yml", "scripts/release_artifact_smoke.py",
-        "scripts/stage_native_wheel_source.py", "scripts/stage_rust_crate_candidate.py",
-        "scripts/seal_sdist_lock.py", "scripts/seal_native_wheel_notices.py",
-        "scripts/inspect_native_wheel.py", "scripts/check_installed_typing.py",
-        "src/QuPRS/py.typed", "scripts/verify_macos_wheel_support.py",
-        "test/test_macos_wheel_support.py", "rust/Cargo.toml", "src/QuPRS/_version.py",
-        "pyproject.toml", "MANIFEST.in", "scripts/release_version.py",
-        "scripts/fetch_gpmc_wheel_source.sh", "scripts/install_linux_deps.sh"]) {
-      assert.ok(pr.includes("      - '" + path + "'\n"), "Missing package PR trigger " + path);
-    }
+    assert.doesNotMatch(pkg, /^  (?:pull_request|pull_request_target|push):/m,
+      "Release-Ready owns automatic package matrix execution");
+    assert.match(pkg, /^  workflow_call:$/m);
+    assert.match(pkg, /^  workflow_dispatch:$/m);
     for (const path of [".github/workflows/python-publish.yml",
         "scripts/test_release_ready_policy.js", "scripts/prepare_admitted_release.py",
         "scripts/prepare_release_candidate.py", "scripts/verify_release_artifact_workflow_parity.py",
@@ -641,18 +615,15 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
       assert.ok(dev.includes("      - '" + path + "'\n"), "Missing Dev Fast policy trigger " + path);
     }
     assert.match(dev, /^        run: node scripts\/test_release_ready_policy\.js$/m,
-      "Dev Fast must execute the policy negative suite");
+      "Dev Fast must execute the policy suite");
     assert.match(pub, /^  push:\n    tags:\n      - 'v\*'$/m);
-    assert.match(pkg, /^  workflow_call:$/m);
-    assert.match(pkg, /cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' && github\.event\.pull_request\.base\.ref == 'dev' \}\}/);
   };
   verifyRouting(publish, artifact, fast);
-  assert.throws(() => verifyRouting(publish.replace("  workflow_dispatch:", "  pull_request:\n  workflow_dispatch:"), artifact, fast), undefined, "Publisher PR trigger");
-  assert.throws(() => verifyRouting(publish, artifact.replace("      - 'scripts/release_artifact_smoke.py'\n", "      - 'scripts/release_artifact_smoke.py'\n      - '.github/workflows/python-publish.yml'\n"), fast), undefined, "Duplicate heavy matrix on publisher-only change");
-  assert.throws(() => verifyRouting(publish, artifact.replace("      - 'scripts/release_artifact_smoke.py'\n", ""), fast), undefined, "Lost real package input");
+  assert.throws(() => verifyRouting(publish.replace("on:\n", "on:\n  pull_request:\n"), artifact, fast), undefined, "Publisher PR trigger");
+  assert.throws(() => verifyRouting(publish, artifact.replace("on:\n", "on:\n  pull_request:\n"), fast), undefined, "Duplicate package PR matrix");
   assert.throws(() => verifyRouting(publish, artifact, fast.replace("      - '.github/workflows/python-publish.yml'\n", "")), undefined, "Publisher policy change must still trigger CI");
   assert.throws(() => verifyRouting(publish, artifact, fast.replace("run: node scripts/test_release_ready_policy.js", "run: echo skipped")), undefined, "Policy test must never be replaced with a no-op");
-  console.log("Release policy-only PR routing budget and negative controls PASS");
+  console.log("Single release package matrix owner and policy routing PASS");
 }
 
 
@@ -783,12 +754,21 @@ require("node:child_process").execFileSync("python3", ["scripts/test_release_rel
 {
   const release=fs.readFileSync(".github/workflows/release-ready-main.yml","utf8");
   const producer=fs.readFileSync("scripts/prepare_release_candidate.py","utf8");
-  assert.match(release,/needs: \[release-ready, browser-fallback\]/);
+  assert.match(release,/delivery-candidate:\n    name: Release-Ready \/ Required\n    if: \$\{\{ always\(\) \}\}\n    needs: \[release-ready, browser-fallback\]/);
+  assert.match(release,/release-ready:\n    name: Release-Ready \/ Matrices/);
+  const delivery=release.split(/^  delivery-candidate:/m)[1];
+  assert.match(delivery,/test "\$MATRIX_RESULT" = success/);
+  assert.match(delivery,/case "\$DELIVERY_REQUIRED" in true\|false\)/);
+  assert.match(delivery,/test "\$FALLBACK_RESULT" = success/);
+  for (const step of ["Generate exact release request and final delivery (no release build)",
+      "Emit exact review-only Stable Request pins"]) {
+    assert.ok(delivery.includes("- name: "+step+"\n        if: needs.release-ready.outputs.delivery == 'true'"));
+  }
   assert.match(release,/needs\.release-ready\.outputs\.delivery == 'true'/);
   assert.match(release,/needs\.release-ready\.outputs\.browser_run == ''/);
-  assert.match(release,/workflow_call:\n    inputs:\n      tag_rebuild:/);
-  assert.match(release,/tag_rebuild: \$\{\{ inputs\.tag_rebuild \|\| false \}\}/);
-  assert.match(release,/allow_dev_reuse: \$\{\{ !inputs\.tag_rebuild \}\}/);
+  assert.doesNotMatch(release,/^  workflow_call:/m);
+  assert.doesNotMatch(release,/tag_rebuild|TAG_REBUILD/);
+  assert.match(release,/allow_dev_reuse: true/);
   assert.match(release,/prepare_release_candidate\.py stage/);
   assert.match(release,/prepare_release_candidate\.py finalize/);
   assert.doesNotMatch(release,/contents: write|id-token: write|cargo publish|twine upload/);

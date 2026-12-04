@@ -84,7 +84,7 @@ jobs:
           test "$GITHUB_EVENT_NAME" = push
           test "$GITHUB_REF" = "refs/tags/$RELEASE_TAG"
           test "$GITHUB_WORKFLOW_REF" = "$GITHUB_REPOSITORY/.github/workflows/python-publish.yml@refs/tags/$RELEASE_TAG"
-          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]]
           [[ "$RELEASE_SHA" =~ ^[a-f0-9]{40}$ ]]
           tag_obj="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq 'select(.object.type == "tag") | .object.sha')"
           [[ "$tag_obj" =~ ^[a-f0-9]{40}$ ]]
@@ -373,10 +373,11 @@ jobs:
             fi
             expected="$candidate"
           done
-          # Docker tags are mutable references. Publish the verified source
-          # directly, whether a tag is new or is being repushed.
+          # Pre-releases publish their own version and SHA, never latest.
+          tags=("${RELEASE_TAG#v}" "sha-${RELEASE_SHA:0:7}")
+          if [[ "$RELEASE_TAG" != *-* ]]; then tags+=(latest); fi
           for repo in "$GHCR_REPO" "$DH_REPO"; do
-            for tag in "${RELEASE_TAG#v}" "sha-${RELEASE_SHA:0:7}" latest; do
+            for tag in "${tags[@]}"; do
               docker buildx imagetools create -t "$repo:$tag" \
                 "$repo:$RELEASE_SHA-amd64" "$repo:$RELEASE_SHA-arm64"
             done
@@ -386,7 +387,7 @@ jobs:
           docker logout ghcr.io
           docker logout
           for repo in "$GHCR_REPO" "$DH_REPO"; do
-            for tag in "${RELEASE_TAG#v}" "sha-${RELEASE_SHA:0:7}" latest; do
+            for tag in "${tags[@]}"; do
               matched=false
               for attempt in 1 2 3 4 5; do
                 if actual="$(docker buildx imagetools inspect --raw "$repo:$tag")"; then

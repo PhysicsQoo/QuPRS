@@ -123,6 +123,16 @@ images, the stable documentation and Browser Playground, and the exact
 corresponding-source delivery. A failed or skipped required lane must not be
 reported as a completed version or promoted to the official GitHub Latest Release.
 
+The signed Tag publisher consumes the completed Release-Ready delivery
+candidate; it never invokes a source or package test matrix. If required
+artifacts are missing or expired, repair the pre-Tag candidate rather than
+rebuilding from the publisher. Manual package validation uses the existing
+read-only Release Artifact Validation workflow. It has no independent PR or
+push trigger; Release-Ready is the automatic package acceptance owner.
+The existing `Release-Ready / Required` check now runs last: for an
+unpublished version it includes the required delivery candidate. No new
+required status context is needed. Do not merge until it succeeds.
+
 The signed Tag publisher calls the existing Docker workflow after the exact
 corresponding source is publicly verified, in parallel with Python/Rust
 publication. Stable Pages follows the package registries. The Docker final
@@ -159,6 +169,63 @@ justify the distinct necessary responsibility and check whether an existing
 mechanism can replace it. Remove superseded logic rather than keeping both.
 Use actual CI evidence to evaluate reliability and total cost; never trade away
 required correctness or release completion checks merely to reduce runtime.
+
+Consolidate related fixes for the same engineering objective in one existing
+pull request whenever they can be safely reviewed and validated together.
+Do not open a new PR for each small follow-up or CI failure. Update the
+existing PR branch and acceptance evidence instead. Split only when the work
+has a genuinely independent scope, incompatible review or release timing,
+or a concrete risk that warrants separate isolation.
+
+
+### Release candidate for high-risk delivery changes
+
+For v0.18.4, the next publication is `v0.18.4-rc.1` (Python
+`0.18.4rc1`), not the final stable version. Prove the actual Tag-driven
+publication and public readbacks before promoting `v0.18.4`. If a defect
+requires another candidate, increment the RC number; do not overwrite
+immutable published archives. Keep RC releases marked prerelease, never
+promote them to GitHub Latest, Docker `latest`, or stable Pages/Browser.
+Use the existing publisher and acceptance owners rather than a parallel
+RC-only release architecture. Verify the equivalent versioned channels
+and explicitly distinguish stable-only alias promotion from RC evidence.
+Before the stable promotion, review the complete RC-to-stable diff as well
+as the cumulative diff against the last stable release, and resolve material
+regressions. No RC tag may be pushed until version normalization, source
+review/admission and prerelease publication behavior are compatible.
+
+### Pre-main version impact review (required for every promotion)
+
+Before merging a version into main, review the complete proposed release
+against the current main tree and the last published stable version. Do not
+limit the review to the last PR, recent commits, or passing CI statuses.
+Pin the current main and exact promotion candidate commit/tree. Inspect the
+full changed-file inventory and each file's diff, including added, deleted,
+renamed, generated, dependency, configuration, CI and documentation files.
+For generated or binary changes, inspect provenance, inventory and the
+corresponding source changes instead of pretending a textual diff is useful.
+Reconcile the complete change set with the original version goals and
+release notes; explain unexpected changes and remove unnecessary ones.
+
+Assess functional/numerical correctness, API and platform compatibility,
+dependencies and packaging, performance/resources, CI trigger and job
+count, end-to-end release latency, first-attempt reliability, recovery and
+maintenance cost. Compare like-for-like with the previous working version
+using existing tests, benchmark and workflow evidence. Distinguish measured
+results from estimates or untested impacts; use targeted existing tests
+only where evidence is missing. For every material regression, identify its
+cause and necessity, prefer eliminating or correcting the responsible change,
+and re-evaluate the candidate. Do not accept an unexplained regression or
+publish with unresolved material defects. A justified intentional trade-off
+requires explicit owner acceptance with evidence.
+
+Record the reviewed main/candidate SHAs, complete diff scope, impact and
+regression findings, evidence and disposition in the existing promotion PR.
+If the candidate or main changes, refresh the affected review and confirm
+the actual validated merge tree before merging. This is a responsibility of
+the existing pre-merge review, not a new workflow, receipt, approval layer,
+or reason to repeat an already successful test matrix.
+
 
 See [the current v0.15.0 upgrade preview](docs/development/v0150-migration.md)
 for planned compatibility boundaries; it is not a published release.

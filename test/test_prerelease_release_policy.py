@@ -33,7 +33,7 @@ class PrereleasePolicyTests(unittest.TestCase):
         self.assertIn("make_latest: ${{ contains(inputs.recover_tag, '-') && 'false' || 'true' }}", source)
         admission = (ROOT / "scripts" / "prepare_admitted_release.py").read_text()
         self.assertIn('re.fullmatch(r"v\\d+\\.\\d+\\.\\d+",tag)', admission)
-        self.assertIn("needs: [verify_release_ref, rust_preflight, publish, publish_crates_io]", source)
+        self.assertIn("needs: [verify_release_ref, rust_preflight, publish, publish_crates_io, docker_release, pages_release]", source)
 
     def test_docker_installs_exact_locally_built_wheel(self):
         docker = (ROOT / "Dockerfile").read_text()

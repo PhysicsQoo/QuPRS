@@ -20,6 +20,9 @@ on:
         required: false
         type: string
         default: ''
+    outputs:
+      verified:
+        value: ${{ jobs.publish.outputs.verified }}
   workflow_dispatch:
     inputs:
       target:
@@ -68,6 +71,8 @@ jobs:
     if: ${{ inputs.target == 'playground-stable' && needs.policy.result == 'success' && needs.policy.outputs.artifact_mode == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      browser_source_sha: ${{ steps.stage.outputs.browser_source_sha }}
     permissions:
       contents: read
       actions: read
@@ -88,19 +93,29 @@ jobs:
           run-id: ${{ needs.policy.outputs.publisher_run }}
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/release-admission
+      - uses: actions/download-artifact@v4
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        with:
+          name: release-source-admitted
+          path: ${{ runner.temp }}/release-delivery
       - name: Verify and stage exact released Browser artifact (no build)
+        id: stage
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/release-delivery"
-          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/release-delivery" --pattern 'release-request.json' --pattern 'final-delivery-candidate.json' --pattern 'quprs-*-browser-delivery-candidate.zip'
+          if [[ "$GITHUB_EVENT_NAME" != push || "$GITHUB_REF" != "refs/tags/$RELEASE_TAG" ]]; then
+            mkdir -p "$RUNNER_TEMP/release-delivery"
+            gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/release-delivery" --pattern 'release-request.json' --pattern 'final-delivery-candidate.json' --pattern 'quprs-*-browser-delivery-candidate.zip'
+          fi
           if [[ "$AUTO_ADMISSION" == true ]]; then
             python3 scripts/release_delivery.py "$RUNNER_TEMP/release-delivery" "$RUNNER_TEMP/browser-site" "$RUNNER_TEMP/release-admission/stable-request.json"
           else
             python3 scripts/release_delivery.py "$RUNNER_TEMP/release-delivery" "$RUNNER_TEMP/browser-site"
           fi
+          echo "browser_source_sha=$(tr -d '\r\n' < "$RUNNER_TEMP/browser-site/source-sha.txt")" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
-          name: tested-browser-site
+          name: tested-stable-browser-site
+          overwrite: ${{ github.run_attempt > 1 }}
           path: ${{ runner.temp }}/browser-site/
           if-no-files-found: error
           retention-days: 90
@@ -124,12 +139,6 @@ jobs:
       TARGET: ${{ inputs.target }}
       RELEASE_TAG: ${{ inputs.release_tag }}
       GH_TOKEN: ${{ github.token }}
-      SOURCE_RUN_SHA: ${{ github.event.workflow_run.head_sha }}
-      SOURCE_RUN_REF: ${{ github.event.workflow_run.head_branch }}
-      SOURCE_RUN_EVENT: ${{ github.event.workflow_run.event }}
-      SOURCE_RUN_REPO: ${{ github.event.workflow_run.repository.full_name }}
-      SOURCE_RUN_PATH: ${{ github.event.workflow_run.path }}
-      SOURCE_RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
     outputs:
       source_sha: ${{ steps.gate.outputs.source_sha }}
       artifact_mode: ${{ steps.gate.outputs.artifact_mode }}
@@ -147,29 +156,35 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$TARGET" == playground-stable ]]; then
-            test "$GITHUB_REF" = refs/heads/main
             case "$GITHUB_EVENT_NAME" in
-              workflow_run)
-                test "$SOURCE_RUN_EVENT" = push
-                test "$SOURCE_RUN_REPO" = "$GITHUB_REPOSITORY"
-                test "$SOURCE_RUN_PATH" = .github/workflows/python-publish.yml
-                test "$SOURCE_RUN_CONCLUSION" = success
-                test "$SOURCE_RUN_REF" = "$RELEASE_TAG"
+              push)
+                test "$GITHUB_REF" = "refs/tags/$RELEASE_TAG"
+                test "$GITHUB_WORKFLOW_REF" = "$GITHUB_REPOSITORY/.github/workflows/python-publish.yml@refs/tags/$RELEASE_TAG"
                 ;;
-              push|workflow_dispatch) ;;
+              workflow_dispatch) test "$GITHUB_REF" = refs/heads/main ;;
               *) echo "::error::Unsupported stable release event"; exit 1 ;;
             esac
             [[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
             git fetch --no-tags origin "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG"
             source_sha="$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")"
-            if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
-              test "$SOURCE_RUN_SHA" = "$source_sha"
+            if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+              test "$GITHUB_SHA" = "$source_sha"
             fi
             test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq .object.type)" = tag
             tag_object="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq .object.sha)"
             test "$(git rev-parse "refs/tags/$RELEASE_TAG")" = "$tag_object"
             test "$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_object" --jq .object.sha)" = "$source_sha"
             test "$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_object" --jq .verification.verified)" = true
+            if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+              # The same signed Tag caller has already admitted the exact bytes.
+              {
+                echo "publisher_run=$GITHUB_RUN_ID"
+                echo "source_sha=$source_sha"
+                echo "auto_admission=true"
+                echo "artifact_mode=true"
+              } >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             release_state="$(gh release view "$RELEASE_TAG" --json isDraft,isPrerelease --jq '[.isDraft,.isPrerelease] | tostring')"
             test "$release_state" = '[false,false]'
             publisher_run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$source_sha&per_page=100" |
@@ -254,6 +269,8 @@ jobs:
               needs.browser-stable-validation.result == 'success' && needs.browser-stable-artifact.result == 'skipped')))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    outputs:
+      verified: ${{ steps.stable_readback.outputs.verified }}
     concurrency:
       group: quprs-gh-pages-publish
       cancel-in-progress: false
@@ -265,7 +282,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       TARGET: ${{ inputs.target }}
       RELEASE_TAG: ${{ inputs.release_tag }}
-      SOURCE_SHA: ${{ needs.policy.outputs.browser_source_sha }}
+      SOURCE_SHA: ${{ needs.browser-stable-artifact.outputs.browser_source_sha || needs.policy.outputs.browser_source_sha }}
       RELEASE_SHA: ${{ needs.policy.outputs.source_sha }}
       ARTIFACT_MODE: ${{ needs.policy.outputs.artifact_mode }}
     steps:
@@ -288,7 +305,7 @@ jobs:
       - uses: actions/download-artifact@v4
         if: ${{ inputs.target == 'playground' || inputs.target == 'playground-stable' }}
         with:
-          name: tested-browser-site
+          name: ${{ inputs.target == 'playground-stable' && needs.policy.outputs.artifact_mode == 'true' && 'tested-stable-browser-site' || 'tested-browser-site' }}
           path: browser-site
 
       - name: Confirm the existing GitHub Pages branch source
@@ -464,6 +481,7 @@ jobs:
           fi
 
       - name: Publish immutable release and stable alias
+        id: stable_readback
         if: ${{ inputs.target == 'playground-stable' }}
         run: |
           set -euo pipefail
@@ -473,3 +491,4 @@ jobs:
           else
             bash policy/scripts/web/publish-stable-pages.sh browser-site pages "$RELEASE_TAG" "$SOURCE_SHA"
           fi
+          echo "verified=true" >> "$GITHUB_OUTPUT"

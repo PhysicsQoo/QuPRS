@@ -77,6 +77,12 @@ class ReplayTests(unittest.TestCase):
                    event="workflow_dispatch", status="completed")
         job = dict(name=artifact.BUILD_JOB, conclusion="success", run_id=123, run_attempt=1)
         artifact.validate_origin(meta, run, [job], self.m, 42)
+        tag_run = dict(run, path=".github/workflows/python-publish.yml", event="push",
+                       head_branch=self.m["tag"], head_sha=self.m["source_sha"])
+        nested_job = dict(job, name="Publish and verify stable documentation and Browser / " + artifact.BUILD_JOB)
+        artifact.validate_origin(meta, tag_run, [nested_job], self.m, 42)
+        with self.assertRaises(ValueError):
+            artifact.validate_origin(meta, dict(tag_run, head_sha="b"*40), [nested_job], self.m, 42)
         for changed_meta, changed_run, changed_job in (
             ({**meta, "id":43}, run, job),
             ({**meta, "expired":True}, run, job),

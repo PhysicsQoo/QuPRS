@@ -675,6 +675,50 @@ class AutoCandidateProducerTests(unittest.TestCase):
 
 
 
+    def test_same_version_promotion_without_delivery_rebuilds_from_tag(self):
+        from prepare_admitted_release import discover_candidate,plan_tag_rebuild,require_release_ready
+        head="a"*40;revision="b"*40;tree="c"*40
+        branch={"ref":"dev","sha":revision,"repo":{"id":7,"full_name":"PhysicsQoo/QuPRS"}}
+        target={"ref":"main","repo":{"id":7,"full_name":"PhysicsQoo/QuPRS"}}
+        pr={"number":377,"merged_at":"2026-12-04","merge_commit_sha":head,"head":branch,"base":target}
+        producer={"id":42,"path":".github/workflows/release-ready-main.yml","event":"pull_request",
+                  "head_branch":"dev","head_sha":revision,"repository":{"id":7},
+                  "pull_requests":[pr],"run_attempt":1,"status":"completed","conclusion":"success"}
+        found={"total_count":1,"workflow_runs":[producer]}
+        required={"name":"Release-Ready / Required","status":"completed","conclusion":"success","run_id":42}
+        delivery={"name":"Release-Ready / Delivery candidate","status":"completed","conclusion":"skipped","run_id":42}
+        def inventory(*rows):
+            return {"total_count":len(rows),"jobs":list(rows)}
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);out=root/"out"
+            def discover(*args):
+                return discover_candidate("0.18.3",head)
+            with patch("prepare_admitted_release.api",side_effect=[[pr],found,inventory(required,delivery)]), \
+                 patch("prepare_admitted_release.run",return_value=tree.encode()), \
+                 patch("prepare_admitted_release.successful_run",return_value=producer), \
+                 patch("prepare_admitted_release.admit_signed_candidate",side_effect=discover), \
+                 patch("prepare_admitted_release.resolve_artifact_pin") as pin:
+                self.assertEqual(plan_tag_rebuild({"version":"0.18.2"},"0.18.3",head,out,root),("rebuild",""))
+                pin.assert_not_called()
+                self.assertFalse(out.exists())
+        r={"producer_run":42,"revision":revision,"browser_producer_run":42,
+           "source_relink_run":42,"final_smoke_run":42}
+        for bad in (inventory(required,{**delivery,"conclusion":"failure"}),
+                    inventory(required,{**delivery,"conclusion":"cancelled"}),
+                    inventory(required,{**delivery,"status":"in_progress"}),
+                    inventory(required,{**delivery,"run_id":41}),
+                    inventory({**required,"conclusion":"failure"},delivery),
+                    inventory(required),inventory(required,delivery,delivery),
+                    {"total_count":3,"jobs":[required,delivery]}):
+            with self.subTest(bad=bad),self.assertRaises(ValueError):
+                require_release_ready(r,producer,jobs=bad,allow_delivery_skip=True)
+        # Existing strict callers must never admit skipped delivery.
+        with self.assertRaises(ValueError):
+            require_release_ready(r,producer,jobs=inventory(required,delivery))
+        with self.assertRaises(ValueError):
+            require_release_ready(r,{**producer,"conclusion":"failure"},
+                                  jobs=inventory(required,delivery),allow_delivery_skip=True)
+
     def test_delivery_attempt_preserves_original_execution(self):
         from prepare_admitted_release import original_delivery_attempt, REBUILD_PREFIX
         producer={"id":42,"run_attempt":4}

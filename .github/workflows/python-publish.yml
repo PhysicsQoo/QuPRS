@@ -4,7 +4,8 @@ name: Build and Publish Python Package
 
 # Workflow Triggers:
 # 1. Push a v* tag: validate immutable source and both packages, publish to
-#    PyPI and crates.io in parallel, then create GitHub Release after both succeed.
+#    PyPI and crates.io in parallel, then publish Docker and stable Pages.
+#    Publish the official GitHub Release only after every required readback.
 # 2. workflow_dispatch without recover_tag: packaging dry-run, never publish.
 #    With recover_tag: recover a signed existing tag from original build assets;
 #    perform_publish defaults to false and must be explicitly enabled.
@@ -471,17 +472,57 @@ jobs:
           curl --fail --silent --show-error --retry 5 --retry-all-errors --retry-delay 3 "https://static.crates.io/crates/quprs/quprs-$version.crate" -o "$RUNNER_TEMP/published.crate"
           echo "$expected  $RUNNER_TEMP/published.crate" | sha256sum -c -
 
-  github_release:
-    name: Create GitHub Release after both registries publish
+  docker_release:
+    name: Publish and verify Docker images
     needs: [verify_release_ref, rust_preflight, publish, publish_crates_io]
     if: >-
       ${{ github.event_name == 'push' &&
+          github.ref_type == 'tag' &&
+          startsWith(github.ref, 'refs/tags/v') }}
+    uses: ./.github/workflows/docker-build.yml
+    with:
+      release_tag: ${{ github.ref_name }}
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      packages: write
+
+  pages_release:
+    name: Publish and verify stable documentation and Browser
+    needs: [verify_release_ref, rust_preflight, publish, publish_crates_io]
+    if: >-
+      ${{ github.event_name == 'push' &&
+          github.ref_type == 'tag' &&
+          startsWith(github.ref, 'refs/tags/v') }}
+    uses: ./.github/workflows/docs-release-publish.yml
+    with:
+      tag: ${{ github.ref_name }}
+      publish: true
+    permissions:
+      contents: write
+      actions: read
+      pages: write
+
+  github_release:
+    name: Create GitHub Release after all required public readbacks
+    needs: [verify_release_ref, rust_preflight, publish, publish_crates_io, docker_release, pages_release]
+    if: >-
+      ${{ always() && !cancelled() &&
+          github.event_name == 'push' &&
           github.ref_type == 'tag' &&
           startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - name: Require every distribution and public readback
+        env:
+          COMPLETE: ${{ needs.verify_release_ref.result == 'success' && needs.rust_preflight.result == 'success' && needs.publish.result == 'success' && needs.publish_crates_io.result == 'success' && needs.docker_release.result == 'success' && needs.docker_release.outputs.verified == 'true' && needs.pages_release.result == 'success' && needs.pages_release.outputs.docs_verified == 'true' && needs.pages_release.outputs.browser_verified == 'true' }}
+        run: test "$COMPLETE" = true
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -592,6 +633,8 @@ jobs:
           import json
           import sys
           run = json.loads(sys.argv[3])
+          if tuple(map(int,sys.argv[1][1:].split("-")[0].split("."))) >= (0,18,3):
+              raise SystemExit("Use the original signed Tag publisher rerun for v0.18.3 and later")
           if (run.get("event") != "push" or run.get("head_branch") != sys.argv[1]
                   or run.get("head_sha") != sys.argv[2]
                   or run.get("path") != ".github/workflows/python-publish.yml"):

@@ -1145,19 +1145,23 @@ jobs:
 
 
   candidate-pilot:
-    name: Bounded SAME-SHA candidate screening (manual only)
+    name: Bounded CPR on/off E2E Simulation (manual only)
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.pilot_only }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 18
     env:
       HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-      BINARY_DIR: src/QuPRS/utils
       QUPRS_SOLVER_PROVISION: external
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           submodules: recursive
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 57ea6f5f81deb12ec4fd4ca938894c1405d545b3
+          path: cpr-runtime
           persist-credentials: false
       - name: Prepare pinned CodSpeed tools before compilation
         uses: ./.github/actions/prepare-codspeed
@@ -1168,21 +1172,21 @@ jobs:
         with:
           python-version: '3.12'
       - uses: dtolnay/rust-toolchain@stable
-      - name: Build locked native family pilot
+      - name: Build one locked binary for both CPR modes
         shell: bash
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$HEAD_SHA"
           sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT sh scripts/install_linux_deps.sh --apt-packages-no-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev m4 make gcc g++
-          python scripts/web/rawmocs-release.py check
           python scripts/install_gpmc_release.py --dest "$RUNNER_TEMP/gpmc" > "$RUNNER_TEMP/gpmc-provenance.json"
           echo "QUPRS_GPMC_PATH=$RUNNER_TEMP/gpmc" >> "$GITHUB_ENV"
-          cargo build --locked --release --manifest-path rust/Cargo.toml -p quprs --features rawmocs-native --example codspeed_solver_native
-      - name: Qualify cases natively and generate E2E configuration
-        run: python benchmarks/codspeed/family_coverage_experiment.py prepare
-      - name: Measure four families with native E2E Simulation
-        id: family_simulation
-        timeout-minutes: 6
+          install -m 0644 benchmarks/codspeed/cpr_toggle_e2e.rs cpr-runtime/rust/quprs/examples/cpr_toggle_e2e.rs
+          cargo build --locked --release --manifest-path cpr-runtime/rust/Cargo.toml -p quprs --features experimental-cpr --example cpr_toggle_e2e
+      - name: Verify frozen circuit hashes and generate E2E cases
+        run: python benchmarks/codspeed/cpr_toggle_e2e.py prepare
+      - name: Measure CPR on and off for both circuits
+        id: cpr_simulation
+        timeout-minutes: 8
         uses: ./.github/actions/run-codspeed
         with:
           gh-matrix: ${{ toJson(matrix) }}
@@ -1191,23 +1195,20 @@ jobs:
           cycle-estimation: 'true'
           exclude-allocations: 'false'
           simulation-track-subprocess: 'true'
-          config: codspeed-family.generated.yml
-      - name: Audit E2E Simulation verdicts and record same-SHA evidence
+          config: codspeed-cpr-toggle.generated.yml
+      - name: Audit E2E verdicts, stops and solver invocation
+        if: ${{ !cancelled() && steps.cpr_simulation.outcome != 'skipped' }}
         env:
-          CODSPEED_RUN_ID: ${{ steps.family_simulation.outputs.run-id }}
-        run: |
-          python benchmarks/codspeed/family_coverage_experiment.py audit
-          python scripts/write_codspeed_sha_manifest.py --sha "$HEAD_SHA" \
-            --family candidate-pilot --instrument simulation --output "$RUNNER_TEMP/manifest.json"
+          CODSPEED_RUN_ID: ${{ steps.cpr_simulation.outputs.run-id }}
+        run: python benchmarks/codspeed/cpr_toggle_e2e.py audit
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: quprs-codspeed-family-e2e-simulation
+          name: quprs-cpr-toggle-e2e-simulation
           path: |
-            codspeed-family.generated.yml
-            .family-e2e-simulation/evidence.json
-            .family-e2e-simulation/*.simulation.stdout
-            ${{ runner.temp }}/manifest.json
+            codspeed-cpr-toggle.generated.yml
+            .cpr-toggle-e2e/evidence.json
+            .cpr-toggle-e2e/*.stdout
             ${{ runner.temp }}/gpmc-provenance.json
           include-hidden-files: true
           if-no-files-found: error

@@ -178,6 +178,22 @@ has a genuinely independent scope, incompatible review or release timing,
 or a concrete risk that warrants separate isolation.
 
 
+### Release candidate for high-risk delivery changes
+
+For v0.18.4, the next publication is `v0.18.4-rc.1` (Python
+`0.18.4rc1`), not the final stable version. Prove the actual Tag-driven
+publication and public readbacks before promoting `v0.18.4`. If a defect
+requires another candidate, increment the RC number; do not overwrite
+immutable published archives. Keep RC releases marked prerelease, never
+promote them to GitHub Latest, Docker `latest`, or stable Pages/Browser.
+Use the existing publisher and acceptance owners rather than a parallel
+RC-only release architecture. Verify the equivalent versioned channels
+and explicitly distinguish stable-only alias promotion from RC evidence.
+Before the stable promotion, review the complete RC-to-stable diff as well
+as the cumulative diff against the last stable release, and resolve material
+regressions. No RC tag may be pushed until version normalization, source
+review/admission and prerelease publication behavior are compatible.
+
 ### Pre-main version impact review (required for every promotion)
 
 Before merging a version into main, review the complete proposed release

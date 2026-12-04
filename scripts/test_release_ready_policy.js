@@ -469,6 +469,36 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.equal(admitted(retry),true);
     console.log("Release-last failure/skip/cancel/readback/recovery guard PASS");
   }
+  // Execute the actual Buildx absence classifier from the publishing step.
+  // Buildx can report "ERROR: <fully-qualified-image>: not found", not
+  // necessarily "manifest unknown". Authentication and other references
+  // must never be treated as a missing immutable version.
+  {
+    const docker = fs.readFileSync(".github/workflows/docker-build.yml", "utf8");
+    const fn = docker.match(/^ {10}manifest_missing\(\) \{\n[\s\S]*?^ {10}\}/m);
+    assert.ok(fn, "Missing Docker manifest absence classifier");
+    const shell = fn[0].split("\n").map(line => line.slice(10)).join("\n");
+    const ghcr = "ghcr.io/example/quprs:0.18.3";
+    const hub = "example/quprs:0.18.3";
+    for (const [ref, error, expected] of [
+      [ghcr, "ERROR: " + ghcr + ": not found", true],
+      [hub, "ERROR: docker.io/" + hub + ": not found", true],
+      [hub, "ERROR: " + hub + ": not found", true],
+      [ghcr, "ERROR: manifest unknown: manifest unknown", true],
+      [ghcr, "ERROR: MANIFEST_UNKNOWN", true],
+      [ghcr, "ERROR: ghcr.io/example/quprs:other: not found", false],
+      [ghcr, "ERROR: unauthorized: manifest unknown", false],
+      [ghcr, "ERROR: denied: requested access to the resource is denied", false],
+      [ghcr, "ERROR: HTTP 429: manifest unknown", false],
+      [ghcr, "ERROR: context deadline exceeded", false],
+      [ghcr, "", false],
+    ]) {
+      const result = require("node:child_process").spawnSync("bash",
+        ["-c", shell + '\nmanifest_missing "$1" "$2"', "_", ref, error]);
+      assert.equal(result.status === 0, expected, error);
+    }
+    console.log("Docker manifest absence classification PASS");
+  }
   for (const [name, mutation] of [
     ["implicit event checkout may peel annotated tag", x => x.replace(
       "          ref: ${{ github.sha }}\n          fetch-depth: 0", "          fetch-depth: 0")],

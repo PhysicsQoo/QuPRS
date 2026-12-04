@@ -657,6 +657,21 @@ class AutoCandidateProducerTests(unittest.TestCase):
             self.assertEqual(result["run_attempt"],2)
             self.assertFalse(result["publication_authorized"])
             self.assertEqual([c.args[1] for c in pin.call_args_list],expected)
+        # GitHub can return an empty pull_requests list after a PR is merged.
+        unlinked={**producer,"pull_requests":[],"status":"completed","conclusion":"success",
+                  "repository":{"id":7,"full_name":"PhysicsQoo/QuPRS"},
+                  "head_repository":{"full_name":"PhysicsQoo/QuPRS"}}
+        with patch("prepare_admitted_release.api",side_effect=[[pr],
+                 {"total_count":1,"workflow_runs":[unlinked]},jobs,earlier,initial]), \
+             patch("prepare_admitted_release.run",return_value=tree.encode()), \
+             patch("prepare_admitted_release.successful_run",return_value=unlinked), \
+             patch("prepare_admitted_release.resolve_artifact_pin",return_value={"run_id":42}):
+            self.assertEqual(discover_candidate("0.18.3",head)["run_attempt"],2)
+        with patch("prepare_admitted_release.api",side_effect=[[pr],
+                 {"total_count":2,"workflow_runs":[unlinked,{**unlinked,"id":43}]}]), \
+             patch("prepare_admitted_release.run",return_value=tree.encode()), \
+             self.assertRaisesRegex(ValueError,"ambiguous unlinked release producer"):
+            discover_candidate("0.18.3",head)
         for prs,trees,exception in (([],[tree,tree],FileNotFoundError),
                                      ([pr,pr],[tree,tree],ValueError),
                                      ([pr],[tree,"d"*40],FileNotFoundError)):
@@ -747,8 +762,8 @@ class AutoCandidateProducerTests(unittest.TestCase):
                 plan()
                 browser.assert_not_called()
 
-    def test_same_version_promotion_without_delivery_rebuilds_from_tag(self):
-        from prepare_admitted_release import discover_candidate,plan_tag_rebuild,require_release_ready
+    def test_same_version_promotion_without_delivery_blocks_tag(self):
+        from prepare_admitted_release import discover_candidate,stage_tag_candidate,require_release_ready
         head="a"*40;revision="b"*40;tree="c"*40
         branch={"ref":"dev","sha":revision,"repo":{"id":7,"full_name":"PhysicsQoo/QuPRS"}}
         target={"ref":"main","repo":{"id":7,"full_name":"PhysicsQoo/QuPRS"}}
@@ -770,7 +785,8 @@ class AutoCandidateProducerTests(unittest.TestCase):
                  patch("prepare_admitted_release.successful_run",return_value=producer), \
                  patch("prepare_admitted_release.admit_signed_candidate",side_effect=discover), \
                  patch("prepare_admitted_release.resolve_artifact_pin") as pin:
-                self.assertEqual(plan_tag_rebuild({"version":"0.18.2"},"0.18.3",head,out,root),("rebuild",""))
+                with self.assertRaisesRegex(FileNotFoundError,"Release-Ready candidate required before Tag"):
+                    stage_tag_candidate({"version":"0.18.2"},"0.18.3",head,out,root)
                 pin.assert_not_called()
                 self.assertFalse(out.exists())
         r={"producer_run":42,"revision":revision,"browser_producer_run":42,
@@ -817,14 +833,14 @@ class AutoCandidateProducerTests(unittest.TestCase):
             api.assert_not_called()
 
     def test_tag_is_authority_not_historical_artifact_availability(self):
-        from prepare_admitted_release import plan_tag_rebuild, CandidateUnavailable
+        from prepare_admitted_release import stage_tag_candidate, CandidateUnavailable
         previous={"version":"0.18.2"}; version="0.18.3"; head="a"*40
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp); out=root/"out"
             with patch("prepare_admitted_release.admit_signed_candidate",return_value=({},{})) as admit, \
                  patch("prepare_admitted_release.write_admitted_metadata",return_value="a"*64), \
                  patch("prepare_admitted_release.ensure_public_source") as public:
-                self.assertEqual(plan_tag_rebuild(previous,version,head,out,root),("reuse","a"*64))
+                self.assertEqual(stage_tag_candidate(previous,version,head,out,root),"a"*64)
                 admit.assert_called_once_with(previous,version,head,out,root)
                 public.assert_not_called()
             for reason in ("no promotion","different tree","missing","expired","download digest mismatch"):
@@ -835,17 +851,21 @@ class AutoCandidateProducerTests(unittest.TestCase):
                 with self.subTest(reason=reason), \
                      patch("prepare_admitted_release.admit_signed_candidate",side_effect=missing), \
                      patch("prepare_admitted_release.ensure_public_source") as public:
-                    self.assertEqual(plan_tag_rebuild(previous,version,head,out,root),("rebuild",""))
-                    self.assertFalse(out.exists())
+                    with self.assertRaisesRegex(CandidateUnavailable,"Release-Ready candidate required before Tag"):
+                        stage_tag_candidate(previous,version,head,out,root)
+                    (out/"partial").unlink()
+                    out.rmdir()
                     public.assert_not_called()
             for error in (ValueError("contradictory metadata"),OSError("network"),FileNotFoundError("gh executable")):
                 with patch("prepare_admitted_release.admit_signed_candidate",side_effect=error), \
                      self.assertRaises(type(error)):
-                    plan_tag_rebuild(previous,version,head,out,root)
+                    stage_tag_candidate(previous,version,head,out,root)
             with patch("prepare_admitted_release.admit_signed_candidate",side_effect=ValueError("invalid signed Tag")), \
                  self.assertRaises(ValueError):
-                plan_tag_rebuild(previous,version,head,out,root)
-            self.assertEqual(plan_tag_rebuild(previous,previous["version"],head,out,root),("legacy",""))
+                stage_tag_candidate(previous,version,head,out,root)
+            with patch("prepare_admitted_release.prepare",return_value="b"*64) as legacy:
+                self.assertEqual(stage_tag_candidate(previous,previous["version"],head,out,root),"b"*64)
+                legacy.assert_called_once_with(previous,out,root,stage_only=True)
 
     def test_archive_retries_and_classifies_real_cache_misses(self):
         from prepare_admitted_release import archive, CandidateUnavailable

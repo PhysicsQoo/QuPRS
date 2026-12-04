@@ -123,6 +123,13 @@ images, the stable documentation and Browser Playground, and the exact
 corresponding-source delivery. A failed or skipped required lane must not be
 reported as a completed version or promoted to the official GitHub Latest Release.
 
+The signed Tag publisher consumes the completed Release-Ready delivery
+candidate; it never invokes a source or package test matrix. If required
+artifacts are missing or expired, repair the pre-Tag candidate rather than
+rebuilding from the publisher. Manual package validation uses the existing
+read-only Release Artifact Validation workflow. Complete delivery acceptance
+before tagging; a successful Required check alone does not prove delivery.
+
 The signed Tag publisher calls the existing Docker workflow after the exact
 corresponding source is publicly verified, in parallel with Python/Rust
 publication. Stable Pages follows the package registries. The Docker final

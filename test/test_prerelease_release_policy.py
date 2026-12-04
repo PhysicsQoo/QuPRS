@@ -19,7 +19,8 @@ class PrereleasePolicyTests(unittest.TestCase):
         self.assertIn("python_from_cargo(workspace_version)", publisher)
         preflight = artifact.split("\n  verify_release_ref:\n", 1)[1].split("\n  platform_wheels:", 1)[0]
         self.assertIn("run: python3 scripts/release_version.py --kind python", preflight)
-        self.assertRegex(publisher, r"(?ms)^  candidate_artifacts:\n(?:(?!^  \w+:).)*?^    uses: \./\.github/workflows/release-artifact-ci\.yml$")
+        self.assertNotIn("uses: ./.github/workflows/release-artifact-ci.yml", publisher)
+        self.assertRegex(artifact, r"(?m)^  workflow_dispatch:$")
         self.assertNotRegex(publisher, r"(?m)^  pull_request:$")
         self.assertRegex(artifact, r"(?m)^  pull_request:\n    branches: \[dev\]$")
 

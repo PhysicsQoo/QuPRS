@@ -5,7 +5,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -138,7 +137,7 @@ def current_rebuild_run(producer,revision):
     return run_id
 
 
-def require_release_ready(r,producer,*,rebuilt=False,jobs=None,allow_delivery_skip=False):
+def require_release_ready(r,producer,*,rebuilt=False,jobs=None,allow_delivery_skip=False,exact_promotion=False):
     run_id=r["producer_run"]
     require(type(run_id) is int and run_id>0 and producer["id"]==run_id
             and producer["head_sha"]==r["revision"],"untrusted package producer")
@@ -152,11 +151,14 @@ def require_release_ready(r,producer,*,rebuilt=False,jobs=None,allow_delivery_sk
                 "untrusted package producer")
         repo_id=producer["repository"]["id"]
         pulls=producer.get("pull_requests") or []
-        require(len(pulls)==1 and pulls[0]["base"]["ref"]=="main"
-                and pulls[0]["head"]["ref"]=="dev"
-                and pulls[0]["head"]["sha"]==r["revision"]
-                and pulls[0]["head"]["repo"]["id"]==repo_id
-                and pulls[0]["base"]["repo"]["id"]==repo_id,"package producer PR provenance")
+        require((exact_promotion and not pulls and
+                 producer["repository"]["full_name"]==producer["head_repository"]["full_name"]==REPO
+                 and producer["status"]=="completed" and producer["conclusion"]=="success") or
+                (len(pulls)==1 and pulls[0]["base"]["ref"]=="main"
+                 and pulls[0]["head"]["ref"]=="dev"
+                 and pulls[0]["head"]["sha"]==r["revision"]
+                 and pulls[0]["head"]["repo"]["id"]==repo_id
+                 and pulls[0]["base"]["repo"]["id"]==repo_id),"package producer PR provenance")
     if jobs is None:
         jobs=api(f"actions/runs/{run_id}/jobs?filter=latest&per_page=100")
     required=[j for j in jobs["jobs"] if j["name"]==prefix+"Release-Ready / Required"]
@@ -170,10 +172,10 @@ def require_release_ready(r,producer,*,rebuilt=False,jobs=None,allow_delivery_sk
                 "release delivery producer required check")
         # A same-version promotion may intentionally skip delivery even when
         # the protected Required gate and the entire producer run succeeded.
-        # This never authorizes reuse: rebuild from the verified signed Tag.
+        # This never authorizes reuse; prepare delivery before publication.
         if (allow_delivery_skip and not rebuilt and producer.get("status")=="completed"
                 and producer.get("conclusion")=="success" and delivery[0]["conclusion"]=="skipped"):
-            raise CandidateUnavailable("successful promotion did not prepare delivery; use the signed Tag")
+            raise CandidateUnavailable("successful promotion did not prepare delivery")
         require(delivery[0]["conclusion"]=="success","release delivery producer required check")
     return run_id
 
@@ -251,7 +253,7 @@ def discover_candidate(version,head):
              and p["base"]["repo"]["full_name"]==p["head"]["repo"]["full_name"]==REPO]
     require(len(matches)<=1,"ambiguous release promotion")
     if not matches:
-        raise CandidateUnavailable("no reusable dev-to-main release promotion; use the signed Tag")
+        raise CandidateUnavailable("no reusable dev-to-main release promotion")
     pr=matches[0];revision=pr["head"]["sha"]
     require(re.fullmatch(r"[a-f0-9]{40}",revision) is not None,"release promotion revision")
     tree=run("git","rev-parse",head+"^{tree}").decode().strip()
@@ -262,16 +264,25 @@ def discover_candidate(version,head):
     require(found["total_count"]==len(found["workflow_runs"]),"incomplete release producer inventory")
     candidates=[x for x in found["workflow_runs"]
                 if any(p["number"]==pr["number"] for p in x.get("pull_requests") or [])]
-    if not candidates:
-        raise CandidateUnavailable("no successful Release-Ready run for the promotion")
-    selected=max(candidates,key=lambda x:x["id"])
+    if candidates:
+        selected=max(candidates,key=lambda x:x["id"])
+    else:
+        # GitHub may omit pull_requests on a completed merged PR run.
+        # The exact merged dev revision/tree and main-only workflow are known.
+        unlinked=[x for x in found["workflow_runs"] if not x.get("pull_requests")]
+        require(len(unlinked)<=1,"ambiguous unlinked release producer")
+        if not unlinked:
+            raise CandidateUnavailable("no successful Release-Ready run for the promotion")
+        selected=unlinked[0]
     producer=successful_run(selected["id"],revision)
-    require(producer["pull_requests"][0]["number"]==pr["number"],"release producer PR mismatch")
+    require(not producer.get("pull_requests") or
+            (len(producer["pull_requests"])==1 and producer["pull_requests"][0]["number"]==pr["number"]),
+            "release producer PR mismatch")
     run_id=producer["id"]
     jobs=api(f"actions/runs/{run_id}/jobs?filter=latest&per_page=100")
     require_release_ready({"producer_run":run_id,"revision":revision,
                            "browser_producer_run":run_id,"source_relink_run":run_id,
-                           "final_smoke_run":run_id},producer,jobs=jobs,allow_delivery_skip=True)
+                           "final_smoke_run":run_id},producer,jobs=jobs,allow_delivery_skip=True,exact_promotion=True)
     delivery=next(j for j in jobs["jobs"] if j["name"]=="Release-Ready / Delivery candidate")
     attempt=original_delivery_attempt(producer,delivery)
     return candidate_pins(version,revision,tree,run_id,attempt)
@@ -542,7 +553,7 @@ def collect_inputs(a,r,out,root,*,candidate_pins=None,rebuilt=False):
             set(pins) in ({"binding","source","relink","sdist"},{"binding","source","relink"}),"request input set")
     pins={k:{**v,"run_id":a["input_runs"][k]} for k,v in pins.items()}
     require(pins["source"]["run_id"]==pins["relink"]["run_id"]==r["source_relink_run"],"producer run mapping")
-    verified_run=require_release_ready(r,producer,rebuilt=True) if rebuilt else (require_release_ready(r,producer) if "sdist" not in pins else None)
+    verified_run=require_release_ready(r,producer,rebuilt=True) if rebuilt else (require_release_ready(r,producer,exact_promotion=candidate_pins is not None) if "sdist" not in pins else None)
     if "sdist" in pins:
         require(pins["sdist"]["run_id"]==r["producer_run"],"sdist producer run mapping")
     else:
@@ -728,21 +739,17 @@ def signed_review_scope(previous,version,head):
     return obj,tag,anchor
 
 
-def plan_tag_rebuild(previous,version,head,out,root):
-    """Resolve real reusable bytes before choosing the existing rebuild gate."""
+def stage_tag_candidate(previous,version,head,out,root):
+    """Consume admitted pre-Tag bytes. Never allocate another test matrix."""
     require(not out.exists(),"admission staging path already exists")
     if version==previous["version"]:
-        return "legacy", ""
+        return prepare(previous,out,root,stage_only=True)
     try:
         a,r=admit_signed_candidate(previous,version,head,out,root)
     except CandidateUnavailable as exc:
-        print("TAG_CANDIDATE_UNAVAILABLE",str(exc),flush=True)
-        # Only a positively identified cache miss selects a build. API,
-        # authorization and receipt/provenance failures remain fail-closed.
-        if out.exists():
-            shutil.rmtree(out)
-        return "rebuild", ""
-    return "reuse", write_admitted_metadata(a,r,out)
+        raise CandidateUnavailable(
+            "Release-Ready candidate required before Tag publication: "+str(exc)) from exc
+    return write_admitted_metadata(a,r,out)
 
 
 def admit_signed_candidate(previous,version,head,out,root,*,rebuilt=False):
@@ -825,30 +832,16 @@ def main():
     if len(sys.argv)==4 and sys.argv[1]=="--publish-staged-source":
         publish_staged_source(Path(sys.argv[2]).resolve(),sys.argv[3])
         return
-    if len(sys.argv)==3 and sys.argv[1] in {"--plan-tag-rebuild","--stage-tag"}:
+    if len(sys.argv)==3 and sys.argv[1]=="--stage-tag":
         from release_version import verify_source
         version,_=verify_source()
         head=run("git","rev-parse","HEAD").decode().strip()
         previous=approval(REQUEST_PATH)
         out=Path(sys.argv[2]).resolve()
         with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp)
-            if sys.argv[1]=="--plan-tag-rebuild":
-                route,digest=plan_tag_rebuild(previous,version,head,out,root)
-                with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
-                    output.write(f"rebuild={str(route=='rebuild').lower()}\nreuse={str(route=='reuse').lower()}\n")
-                    output.write("approval_sha256="+digest+"\n")
-                print("TAG_CANDIDATE_ROUTE",route,flush=True)
-            else:
-                require(not out.exists(),"admission staging path already exists")
-                if version==previous["version"]:
-                    digest=prepare(previous,out,root,stage_only=True)
-                else:
-                    require(os.environ.get("QUPRS_REBUILT_CANDIDATE")=="true","Tag rebuild route required")
-                    a,r=admit_signed_candidate(previous,version,head,out,root,rebuilt=True)
-                    digest=write_admitted_metadata(a,r,out)
-                with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
-                    output.write("approval_sha256="+digest+"\n")
+            digest=stage_tag_candidate(previous,version,head,out,Path(tmp))
+        with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
+            output.write("approval_sha256="+digest+"\n")
         return
     if sys.argv[1:]==["--discover"] or (len(sys.argv)==3 and sys.argv[1]=="--replay-candidate"):
         from release_version import verify_source

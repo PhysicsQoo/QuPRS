@@ -4,6 +4,7 @@
 name: Release Artifact Validation
 
 on:
+  workflow_dispatch:
   workflow_call:
     inputs:
       tag_rebuild:

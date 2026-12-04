@@ -129,8 +129,9 @@ creating or publishing the Release. A skipped or failed lane cannot authorize
 the official Release. External registries and Pages are not an atomic transaction:
 individual channels may become visible during publication; resume missing work
 using the same signed Tag and admitted bytes, rather than replacing public
-immutable assets. The historical manual Rust-only recovery is limited to
-versions before v0.18.3.
+immutable assets. Resume partial publication by rerunning failed jobs of
+the original signed Tag workflow. The historical Rust-only recovery route
+used for v0.15.0-rc.2 is retired; its original Tag and run history remain.
 
 Corresponding source must be publicly obtainable when required before package
 distribution. This is a prerequisite, not an official package release.

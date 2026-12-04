@@ -17,20 +17,17 @@ class PrereleasePolicyTests(unittest.TestCase):
         # builder invokes the same normalization through the verified CLI.
         self.assertIn("from release_version import python_from_cargo", publisher)
         self.assertIn("python_from_cargo(workspace_version)", publisher)
-        self.assertIn("scripts/release_version.py --kind python", publisher)
         preflight = artifact.split("\n  verify_release_ref:\n", 1)[1].split("\n  platform_wheels:", 1)[0]
         self.assertIn("run: python3 scripts/release_version.py --kind python", preflight)
         self.assertRegex(publisher, r"(?ms)^  candidate_artifacts:\n(?:(?!^  \w+:).)*?^    uses: \./\.github/workflows/release-artifact-ci\.yml$")
         self.assertNotRegex(publisher, r"(?m)^  pull_request:$")
         self.assertRegex(artifact, r"(?m)^  pull_request:\n    branches: \[dev\]$")
 
-    def test_github_prerelease_is_not_latest(self):
+    def test_github_release_requires_stable_signed_tag(self):
         source = PUBLISH.read_text()
-        # The normal signed-tag lane accepts stable tags only. Historical
-        # recovery still classifies prereleases and never promotes them.
         self.assertIn("scripts/prepare_admitted_release.py --publish-github-release", source)
-        self.assertIn("prerelease: ${{ contains(inputs.recover_tag, '-') }}", source)
-        self.assertIn("make_latest: ${{ contains(inputs.recover_tag, '-') && 'false' || 'true' }}", source)
+        self.assertIn('[[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\\.[0-9]+\\.[0-9]+$ ]]', source)
+        self.assertNotIn("recover_github_release:", source)
         admission = (ROOT / "scripts" / "prepare_admitted_release.py").read_text()
         self.assertIn('re.fullmatch(r"v\\d+\\.\\d+\\.\\d+",tag)', admission)
         self.assertIn("needs: [verify_release_ref, rust_preflight, publish, publish_crates_io, docker_release, pages_release]", source)

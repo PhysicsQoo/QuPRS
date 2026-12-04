@@ -256,10 +256,9 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     const python = getJob(yaml, "publish");
     const rust = getJob(yaml, "publish_crates_io");
     const release = getJob(yaml, "github_release");
-    assert.match(yaml, /format\('release-\{0\}', inputs\.recover_tag\)/,
-      "Recovery of an immutable tag must share the normal tag publishing lock");
     assert.match(yaml, /format\('release-\{0\}', github\.ref_name\)/,
-      "Normal tag publication must share the recovery publishing lock");
+      "Serialize publication of the same version");
+    assert.doesNotMatch(yaml, /^  (?:recover_crates_io|recover_github_release):$/m);
     const tagOnly = block => {
       assert.match(block, /github\.event_name == 'push'/);
       assert.match(block, /github\.ref_type == 'tag'/);
@@ -290,7 +289,7 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.match(preflight, /contents: write/, "Only the approved source-only delivery uses this permission");
     assert.doesNotMatch(preflight, /cargo (?:package|publish)|maturin|cibuildwheel/);
     const candidate = getJob(yaml, "candidate_artifacts");
-    assert.match(candidate, /github\.event_name == 'workflow_dispatch' && !inputs\.recover_tag/,
+    assert.match(candidate, /if: \$\{\{ github\.event_name == 'workflow_dispatch' \}\}/,
       "Only an explicit manual dry-run may invoke the package matrix from Publisher");
     assert.match(candidate, /uses: \.\/\.github\/workflows\/release-artifact-ci\.yml/);
     for (const name of ["platform_wheels", "build_sdist", "sdist_install"]) {
@@ -497,7 +496,7 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     ["failed rebuild authorizes publishing", x => x.replace(
       "needs.rebuild_candidate.result == 'success'", "needs.rebuild_candidate.result == 'failure'")],
     ["preflight permits Tag wheel build", x => x.replace(
-      "github.event_name == 'workflow_dispatch' && !inputs.recover_tag", "true")],
+      "if: ${{ github.event_name == 'workflow_dispatch' }}", "if: true")],
     ["Rust publish recompiles admitted crate", x => x.replace(
       'cargo publish --manifest-path "$RUNNER_TEMP/quprs-crate/Cargo.toml" --registry crates-io --locked --no-verify',
       'cargo publish --manifest-path "$RUNNER_TEMP/quprs-crate/Cargo.toml" --registry crates-io --locked')],
@@ -551,55 +550,7 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
     assert.throws(() => checkDualReleasePolicy(changed), undefined, name);
   }
 
-  function checkRecoveryPolicy(yaml) {
-    const ordinary = getJob(yaml, "candidate_artifacts");
-    const recover = getJob(yaml, "recover_crates_io");
-    const gh = getJob(yaml, "recover_github_release");
-    assert.match(ordinary, /!inputs\.recover_tag/,
-      "Recovery must not run the full Python build/upload pipeline");
-    assert.match(recover, /github\.event_name == 'workflow_dispatch'/);
-    assert.match(recover, /environment: crates-io/);
-    assert.match(recover, /id-token: write/);
-    assert.match(recover, /SOURCE_RUN_ID: \$\{\{ inputs\.source_run_id \}\}/);
-    assert.match(recover, /gh api "repos\/\$GITHUB_REPOSITORY\/actions\/runs\/\$SOURCE_RUN_ID"/);
-    assert.match(recover, /git -C release-source cat-file -t/);
-    assert.match(recover, /git\/tags\/\$tag_obj/);
-    assert.match(recover, /sha256sum -c SHA256SUMS/);
-    assert.match(recover, /cmp "\$RUNNER_TEMP\/original-crate\//);
-    assert.equal((recover.match(/if: inputs\.perform_publish == true/g) || []).length, 2,
-      "Recovery must gate both token acquisition and Cargo upload on explicit opt-in");
-    assert.match(recover, /rust-lang\/crates-io-auth-action@[a-f0-9]{40}/);
-    assert.match(recover, /cargo publish --manifest-path "\$RUNNER_TEMP\/quprs-crate\/Cargo\.toml" --registry crates-io --locked/);
-    assert.doesNotMatch(recover, /gh-action-pypi-publish/);
-    assert.match(gh, /needs: recover_crates_io/);
-    assert.match(gh, /inputs\.perform_publish == true/);
-    assert.match(gh, /reconcile_pypi_artifacts\.py verify/);
-    assert.match(gh, /scripts\/release_version\.py --kind python/,
-      "Recovery must publish versioned Python release links");
-    assert.match(gh, /https:\/\/pypi\.org\/project\/QuPRS\/\$\{\{ steps\.prepare\.outputs\.python_version \}\}/,
-      "Recovery release notes must link the exact Python version");
-    assert.match(gh, /\[Changelog\]/,
-      "Recovered GitHub Release must preserve the public changelog link");
-    assert.match(gh, /softprops\/action-gh-release@v2/);
-  }
-  checkRecoveryPolicy(publishYaml);
-  for (const [name, replacement] of [
-    ["missing recovery signed tag verification", ["git/tags/$tag_obj", "missing-tag-verification"]],
-    ["missing crate identity comparison", ['cmp "$RUNNER_TEMP/original-crate/', 'true # "$RUNNER_TEMP/original-crate/']],
-    ["missing explicit publish opt-in", ["if: inputs.perform_publish == true", "if: true"]],
-    ["recovery release notes omit exact Python version", ['echo "python_version=$(cd release-source && python3 scripts/release_version.py --kind python)" >> "$GITHUB_OUTPUT"', "echo missing-version"]],
-  ]) {
-    const [needle, substitute] = replacement;
-    // Mutate only the recovery lane. The ordinary publisher independently
-    // verifies its signed tag and may contain the same command.
-    const recovery = getJob(publishYaml, "recover_crates_io");
-    const recoveredRelease = getJob(publishYaml, "recover_github_release");
-    const owner = recovery.includes(needle) ? recovery : recoveredRelease;
-    const changed = publishYaml.replace(owner, () => owner.replace(needle, substitute));
-    assert.notEqual(changed, publishYaml, name + " did not mutate policy");
-    assert.throws(() => checkRecoveryPolicy(changed), undefined, name);
-  }
-  console.log("Dual-registry publication and minimal recovery policy controls passed");
+  console.log("Dual-registry publication policy controls passed");
 }
 
 
@@ -882,6 +833,6 @@ require("node:child_process").execFileSync("python3", ["scripts/test_release_rel
   assert.match(website, /name: release-source-admitted/);
   assert.match(website, /name: tested-stable-browser-site/);
   assert.match(website, /jobs\.publish\.outputs\.verified/);
-  assert.match(fs.readFileSync(".github/workflows/python-publish.yml","utf8"),
-    /Use the original signed Tag publisher rerun for v0\.18\.3 and later/);
+  assert.doesNotMatch(fs.readFileSync(".github/workflows/python-publish.yml","utf8"),
+    /inputs\.(?:recover_tag|source_run_id|perform_publish)/);
 }

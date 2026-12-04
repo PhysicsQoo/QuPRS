@@ -110,6 +110,35 @@ Only the protected `dev` to `main` Release-Ready gate admits the final
 source and installed-artifact matrices. Generated Python stubs and native
 Rustdoc must represent the exact matching source version.
 
+### Release completion contract
+
+A signed version tag is release intent, not evidence of a completed release.
+A version is complete only after every required distribution and its public
+readback succeeds: Python (PyPI), Rust (crates.io), the supported Docker
+images, the stable documentation and Browser Playground, and the exact
+corresponding-source delivery. A failed or skipped required lane must not be
+reported as a completed version or promoted to Latest/Stable.
+
+The target workflow order is to make the official GitHub Release public
+last, after all required distribution readbacks; remove downstream
+dependencies on an already-public official Release rather than introducing
+a circular dependency. Until the existing Docker/Pages ordering is migrated,
+their successful readbacks remain mandatory for version closeout. Do not
+claim that this documentation change alone changes workflow ordering.
+
+Corresponding source must be publicly obtainable when required before package
+distribution. This is a prerequisite, not an official package release.
+Prefer an immutable, independently accessible source-delivery location that
+does not appear as an official GitHub Release. Never hide or remove source
+needed by any already-public distribution. If no distribution has been
+published, an abandoned source-only candidate may be withdrawn only after
+checking all public registries and preserving the exact recovery evidence.
+
+Resume partial publication using admitted, immutable bytes. Never overwrite
+a conflicting public asset or bypass authorization, signature, licensing,
+source/relink, ABI, or numerical correctness checks. Avoid additional
+permanent workflows, release controllers or redundant verification stages.
+
 See [the current v0.15.0 upgrade preview](docs/development/v0150-migration.md)
 for planned compatibility boundaries; it is not a published release.
 

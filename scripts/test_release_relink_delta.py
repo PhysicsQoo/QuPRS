@@ -641,11 +641,14 @@ class AutoCandidateProducerTests(unittest.TestCase):
         found={"total_count":1,"workflow_runs":[producer]}
         # The latest workflow attempt may reuse an earlier successful delivery.
         producer["run_attempt"]=3
-        jobs={"total_count":2,"jobs":[{"name":name,"status":"completed","conclusion":"success","run_id":42,"run_attempt":2}
+        jobs={"total_count":2,"jobs":[{"name":name,"status":"completed","conclusion":"success","run_id":42,"run_attempt":3,
+              "started_at":"2026-12-03T22:41:51Z","completed_at":"2026-12-03T22:49:27Z","runner_name":"runner-1"}
               for name in ("Release-Ready / Required","Release-Ready / Delivery candidate")]}
+        earlier={"total_count":2,"jobs":[{**j,"run_attempt":2} for j in jobs["jobs"]]}
+        initial={"total_count":2,"jobs":[{**j,"run_attempt":1,"conclusion":"failure"} for j in jobs["jobs"]]}
         expected=["quprs-release-"+name+"-2" for name in ("request","delivery","binding","source","relink")]
         expected+=["quprs-native-crate-candidate","all-builds-dist-sdist"]
-        with patch("prepare_admitted_release.api",side_effect=[[pr],found,jobs]), \
+        with patch("prepare_admitted_release.api",side_effect=[[pr],found,jobs,earlier,initial]), \
              patch("prepare_admitted_release.run",return_value=tree.encode()), \
              patch("prepare_admitted_release.successful_run",return_value=producer), \
              patch("prepare_admitted_release.resolve_artifact_pin",return_value={"run_id":42}) as pin:
@@ -662,7 +665,7 @@ class AutoCandidateProducerTests(unittest.TestCase):
                  self.assertRaises(exception):
                 discover_candidate("0.18.3",head)
         for missing,exception in ((True,FileNotFoundError),(False,ValueError)):
-            with patch("prepare_admitted_release.api",side_effect=[[pr],found,jobs]), \
+            with patch("prepare_admitted_release.api",side_effect=[[pr],found,jobs,earlier,initial]), \
                  patch("prepare_admitted_release.run",return_value=tree.encode()), \
                  patch("prepare_admitted_release.successful_run",return_value=producer), \
                  patch("prepare_admitted_release.resolve_artifact_pin",
@@ -671,6 +674,31 @@ class AutoCandidateProducerTests(unittest.TestCase):
                 discover_candidate("0.18.3",head)
 
 
+
+    def test_delivery_attempt_preserves_original_execution(self):
+        from prepare_admitted_release import original_delivery_attempt, REBUILD_PREFIX
+        producer={"id":42,"run_attempt":4}
+        job={"name":REBUILD_PREFIX+"Release-Ready / Delivery candidate","run_id":42,
+             "status":"completed","conclusion":"success","run_attempt":4,"id":400,
+             "started_at":"2026-12-03T22:41:51Z","completed_at":"2026-12-03T22:49:27Z",
+             "runner_name":"runner-1"}
+        inherited={**job,"run_attempt":3,"id":300}
+        failed={**job,"run_attempt":2,"conclusion":"skipped"}
+        inventory=lambda row: {"total_count":1,"jobs":[row]}
+        with patch("prepare_admitted_release.api",side_effect=[inventory(inherited),inventory(failed)]) as api:
+            self.assertEqual(original_delivery_attempt(producer,job),3)
+            self.assertEqual([c.args[0] for c in api.call_args_list],
+                             ["actions/runs/42/attempts/3/jobs?per_page=100",
+                              "actions/runs/42/attempts/2/jobs?per_page=100"])
+        with patch("prepare_admitted_release.api",return_value=inventory({**inherited,"started_at":"different"})):
+            self.assertEqual(original_delivery_attempt(producer,job),4)
+        for bad in ({"total_count":2,"jobs":[inherited]},inventory({**inherited,"run_id":41}),
+                    {"total_count":2,"jobs":[inherited,inherited]}):
+            with patch("prepare_admitted_release.api",return_value=bad),self.assertRaises(ValueError):
+                original_delivery_attempt(producer,job)
+        with patch("prepare_admitted_release.api") as api:
+            self.assertEqual(original_delivery_attempt(producer,{**job,"run_attempt":1}),1)
+            api.assert_not_called()
 
     def test_tag_is_authority_not_historical_artifact_availability(self):
         from prepare_admitted_release import plan_tag_rebuild, CandidateUnavailable
@@ -850,6 +878,25 @@ class AutoCandidateProducerTests(unittest.TestCase):
 
 
 class PublicSourceDeliveryTests(unittest.TestCase):
+    def test_post_publication_readback_retries_only_transient_failure(self):
+        import urllib.error
+        from prepare_admitted_release import readback_public_source
+        url="https://example.invalid/source"
+        digest=sha(b"source")
+        def error(code):
+            return urllib.error.HTTPError(url,code,"fixture",None,None)
+        with patch("prepare_admitted_release.source_delivery",side_effect=[error(404),None]) as get, \
+             patch("prepare_admitted_release.time.sleep") as sleep:
+            readback_public_source(url,digest)
+            self.assertEqual(get.call_count,2)
+            sleep.assert_called_once_with(2)
+        for failure,count in ((error(404),5),(error(503),5),(TimeoutError(),5),
+                              (error(403),1),(ValueError("public source delivery digest mismatch"),1)):
+            with patch("prepare_admitted_release.source_delivery",side_effect=failure) as get, \
+                 patch("prepare_admitted_release.time.sleep"),self.assertRaises(type(failure)):
+                readback_public_source(url,digest)
+            self.assertEqual(get.call_count,count)
+
     def test_approved_source_publish_reuses_or_creates_without_overwriting(self):
         import os
         import urllib.error

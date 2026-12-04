@@ -167,6 +167,13 @@ mechanism can replace it. Remove superseded logic rather than keeping both.
 Use actual CI evidence to evaluate reliability and total cost; never trade away
 required correctness or release completion checks merely to reduce runtime.
 
+Consolidate related fixes for the same engineering objective in one existing
+pull request whenever they can be safely reviewed and validated together.
+Do not open a new PR for each small follow-up or CI failure. Update the
+existing PR branch and acceptance evidence instead. Split only when the work
+has a genuinely independent scope, incompatible review or release timing,
+or a concrete risk that warrants separate isolation.
+
 See [the current v0.15.0 upgrade preview](docs/development/v0150-migration.md)
 for planned compatibility boundaries; it is not a published release.
 

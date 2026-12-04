@@ -587,6 +587,9 @@ fn rr_residual_upper_cycles(ps: &PathSum) -> Option<num_rational::BigRational> {
 fn rr_within_tolerance(ps: &PathSum, rr_tolerance: f64) -> bool {
     use num_rational::BigRational;
     use num_traits::Zero;
+    // Only a nonzero, nonnegative bound strictly below the tolerance can pass.
+    // Exact identity has already been checked by the caller.
+    if rr_tolerance == 0.0 { return false; }
     let Some(cap) = BigRational::from_float(rr_tolerance) else { return false };
     // The compact interval is outward-rounded and therefore remains a
     // rigorous upper bound for every source-radian coefficient. It can

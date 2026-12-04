@@ -11,7 +11,7 @@ import time
 import zipfile
 
 from prepare_admitted_release import (REPO, REQUEST_PATH, api, approval, archive,
-    resolve_artifact_pin, require, sha, current_rebuild_run, REBUILD_PREFIX)
+    resolve_artifact_pin, require, sha, optional_api, hex_digest)
 from release_delivery import entries, check_site, prepare_browser_recipient, assemble_delivery, safe
 from release_relink_delta import (PROOF, PLATFORMS, encode, file_sha, version_key,
     load_history, check_delta_pin, public_asset, bind_external_wheels, assemble_source_candidate)
@@ -36,14 +36,10 @@ def browser_pins(run, revision, *, fallback=False):
             and run["head_sha"]==revision,"Browser producer source")
     run_id=run["id"]
     if fallback:
-        if os.environ.get("QUPRS_TAG_REBUILD")=="true":
-            current_rebuild_run(run,revision)
-            prefix=REBUILD_PREFIX+"Release Browser / "
-        else:
-            require(run_id==int(os.environ["GITHUB_RUN_ID"]) and
-                    run["path"]==".github/workflows/release-ready-main.yml" and
-                    run["event"]=="pull_request" and run["head_branch"]=="dev","fallback producer")
-            prefix="Release Browser / "
+        require(run_id==int(os.environ["GITHUB_RUN_ID"]) and
+                run["path"]==".github/workflows/release-ready-main.yml" and
+                run["event"]=="pull_request" and run["head_branch"]=="dev","fallback producer")
+        prefix="Release Browser / "
     else:
         require(run["path"]==".github/workflows/website-deploy.yml" and
                 run["event"]=="push" and run["head_branch"]=="dev","Browser producer workflow")
@@ -84,13 +80,6 @@ def plan():
     version,revision,tree=identity()
     previous=approval(REQUEST_PATH)
     require(version_key(version)>=version_key(previous["version"]),"release version went backwards")
-    if os.environ.get("QUPRS_TAG_REBUILD")=="true":
-        from prepare_admitted_release import signed_review_scope
-        signed_review_scope(previous,version,revision)
-        with Path(os.environ["GITHUB_OUTPUT"]).open("a") as f:
-            f.write("delivery=true\nbrowser_run=\n")
-        print("RELEASE_DELIVERY_PLAN",version,revision,tree,"Tag rebuild",flush=True)
-        return
     # The committed request remains a historical review anchor. A normal
     # dev-to-main PR at the already published version must not rebuild delivery.
     import tomllib
@@ -99,7 +88,17 @@ def plan():
     require(len(base)==40 and all(x in "0123456789abcdef" for x in base),"promotion base")
     base_version=tomllib.loads(git("show",base+":rust/Cargo.toml"))["workspace"]["package"]["version"]
     require(version_key(version)>=version_key(base_version),"release version went backwards")
-    want=version_key(version)>version_key(base_version) and version_key(version)>version_key(previous["version"])
+    # main may already carry an unpublished version after a repair promotion.
+    # Only a public Release with the correct stable/prerelease classification
+    # makes delivery unnecessary. Keep the historical stable anchor unchanged.
+    want=version_key(version)>version_key(previous["version"])
+    if want:
+        tag="v"+version
+        release=optional_api("releases/tags/"+tag)
+        if release is not None:
+            require(release["tag_name"]==tag and type(release["draft"]) is bool
+                    and type(release["prerelease"]) is bool,"official release identity")
+            want=release["draft"] or release["prerelease"] != ("-" in version)
     browser=select_browser(revision) if want else None
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as f:
         f.write("delivery="+str(want).lower()+"\n")
@@ -201,8 +200,14 @@ def stage(root, browser_run):
     print("RELEASE_INPUTS_STAGED",version,tree,flush=True)
 
 
-def attempt_pin(run,name):
-    return resolve_artifact_pin(run,"quprs-release-"+name+"-"+os.environ["GITHUB_RUN_ATTEMPT"])
+def uploaded_pin(run,name):
+    # Native upload outputs refer to this job's newly created artifact, without
+    # depending on immediate list API visibility. Admission verifies the pin.
+    require(run==int(os.environ["GITHUB_RUN_ID"]),"upload run identity")
+    artifact_id=int(os.environ[name.upper()+"_ARTIFACT_ID"])
+    digest=os.environ[name.upper()+"_ARTIFACT_DIGEST"].removeprefix("sha256:")
+    require(artifact_id>0 and hex_digest(digest),"invalid upload artifact output")
+    return {"artifact_id":artifact_id,"run_id":run,"zip_sha256":digest}
 
 
 def make_request(stage, binding, source, offline, tested, prepared, pins):
@@ -245,7 +250,7 @@ def finalize(root):
     version,revision,tree=identity()
     require((version,revision,tree,int(os.environ["GITHUB_RUN_ID"]))==
             (s["version"],s["revision"],s["tree"],s["run"]),"candidate staging identity")
-    pins={n:attempt_pin(s["run"],n) for n in ("binding","source","relink")}
+    pins={n:uploaded_pin(s["run"],n) for n in ("binding","source","relink")}
     binding=json.loads((root/"binding/versioned-binding.json").read_bytes())
     source=root/"source"/("quprs-v"+version+"-source-only-candidate.tar.gz")
     offline=root/"browser/offline"
@@ -276,8 +281,8 @@ def review_summary(root):
     r=json.loads(rpath.read_bytes());d=json.loads(dpath.read_bytes());v=d["delivery"]
     draft={"version":version,"license_review":"PENDING","corresponding_source_review":"PENDING",
         "relink_review":"PENDING","distribution_authorized":False,"publication_authorized":False,"review_reference":"",
-        "request":{**attempt_pin(s["run"],"request"),"sha256":file_sha(rpath)},
-        "crate":s["crate"],"delivery":{**attempt_pin(s["run"],"delivery"),"sha256":file_sha(dpath),
+        "request":{**uploaded_pin(s["run"],"request"),"sha256":file_sha(rpath)},
+        "crate":s["crate"],"delivery":{**uploaded_pin(s["run"],"delivery"),"sha256":file_sha(dpath),
             "guide_sha256":v["guide_sha256"],"browser_sha256":d["browser"]["sha256"],
             "browser_source_revision":s["revision"],"external_relink_delta_sha256":v["external_relink_delta_sha256"]},
         "input_runs":{k:s["run"] for k in r["inputs"]},"publisher_files":{},

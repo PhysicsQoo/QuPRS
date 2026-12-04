@@ -71,7 +71,7 @@ jobs:
       release_tag: ${{ steps.stable.outputs.tag }}
       release_sha: ${{ steps.stable.outputs.sha }}
     steps:
-      - name: Verify successful stable package release before Docker publication
+      - name: Verify signed release source before Docker publication
         id: stable
         if: inputs.release_tag != ''
         shell: bash
@@ -84,7 +84,7 @@ jobs:
           test "$GITHUB_EVENT_NAME" = push
           test "$GITHUB_REF" = "refs/tags/$RELEASE_TAG"
           test "$GITHUB_WORKFLOW_REF" = "$GITHUB_REPOSITORY/.github/workflows/python-publish.yml@refs/tags/$RELEASE_TAG"
-          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]]
           [[ "$RELEASE_SHA" =~ ^[a-f0-9]{40}$ ]]
           tag_obj="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq 'select(.object.type == "tag") | .object.sha')"
           [[ "$tag_obj" =~ ^[a-f0-9]{40}$ ]]
@@ -123,11 +123,11 @@ jobs:
             });
 
   # =================================================================
-  # Job 1: Run tests by building up to the 'tester' stage (Generate cache source)
+  # Job 1: PR/manual runtime smoke; signed releases use final's tester stage
   # =================================================================
   test:
     needs: [ci-impact]
-    if: ${{ needs.ci-impact.outputs.run_heavy == 'true' }}
+    if: ${{ needs.ci-impact.outputs.release_tag == '' && needs.ci-impact.outputs.run_heavy == 'true' }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -198,10 +198,10 @@ jobs:
             ${{ steps.meta.outputs.version != 'latest' && format('SETUPTOOLS_SCM_PRETEND_VERSION={0}', steps.meta.outputs.version) || '' }}
 
   # =================================================================
-  # Job 2: Build & Push Architectures (Parallel native builds)
+  # Job 2: Build, test and push each architecture once on a signed release
   # =================================================================
   build-digest:
-    needs: [test, ci-impact]
+    needs: [ci-impact]
     if: needs.ci-impact.outputs.release_tag != ''
     runs-on: ${{ matrix.os }}
     strategy:
@@ -291,6 +291,8 @@ jobs:
         uses: docker/build-push-action@v5
         with:
           context: .
+          # final inherits tester, so the installed runtime smoke must pass
+          # before this image can be pushed; no separate release tester build.
           target: final
           platforms: linux/${{ matrix.arch }} # Explicitly specify single architecture
           push: true
@@ -299,7 +301,7 @@ jobs:
           tags: |
             ghcr.io/${{ steps.set_repo_name.outputs.lowercase_repo }}:${{ needs.ci-impact.outputs.release_sha }}-${{ matrix.arch }}
             ${{ secrets.DOCKERHUB_USERNAME }}/${{ steps.set_repo_name.outputs.dockerhub_repo }}:${{ needs.ci-impact.outputs.release_sha }}-${{ matrix.arch }}
-          # Key optimization: Read cache written by Job 1 (Base layers will be hit instantly)
+          # Reuse compatible layers from previous CI; final includes runtime smoke.
           cache-from: type=gha,scope=${{ env.CACHE_SCOPE_PREFIX }}-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=${{ env.CACHE_SCOPE_PREFIX }}-${{ matrix.arch }}
           build-args: |
@@ -359,20 +361,23 @@ jobs:
           for repo in "$GHCR_REPO" "$DH_REPO"; do
             candidate="$(docker buildx imagetools create --dry-run \
               "$repo:$RELEASE_SHA-amd64" "$repo:$RELEASE_SHA-arm64" | jq -cS .)"
-            jq -e '([.manifests[].platform | select(.os == "linux") | .architecture] | sort) == ["amd64","arm64"]' <<<"$candidate" >/dev/null
-            if [[ -n "$expected" ]]; then test "$candidate" = "$expected"; fi
+            if ! jq -e '([.manifests[].platform | select(.os == "linux") | .architecture] | sort) == ["amd64","arm64"]' <<<"$candidate" >/dev/null; then
+              echo "::error::Unexpected Linux architecture inventory for $repo"
+              jq . <<<"$candidate"
+              exit 1
+            fi
+            if [[ -n "$expected" && "$candidate" != "$expected" ]]; then
+              echo "::error::Cross-registry manifest mismatch for $repo"
+              diff -u <(jq -S . <<<"$expected") <(jq -S . <<<"$candidate") || true
+              exit 1
+            fi
             expected="$candidate"
           done
-          # Never replace an existing immutable version manifest. Skip identical
-          # references on retries, including latest, which is a mutable alias.
+          # Pre-releases publish their own version and SHA, never latest.
+          tags=("${RELEASE_TAG#v}" "sha-${RELEASE_SHA:0:7}")
+          if [[ "$RELEASE_TAG" != *-* ]]; then tags+=(latest); fi
           for repo in "$GHCR_REPO" "$DH_REPO"; do
-            for tag in "${RELEASE_TAG#v}" "sha-${RELEASE_SHA:0:7}" latest; do
-              if actual="$(docker buildx imagetools inspect --raw "$repo:$tag" 2>"$RUNNER_TEMP/manifest-error")"; then
-                if [[ "$(jq -cS . <<<"$actual")" == "$expected" ]]; then continue; fi
-                test "$tag" = latest
-              else
-                grep -Eqi 'manifest unknown|manifest_unknown|manifest[^:]*:.*not found|manifest.*not found' "$RUNNER_TEMP/manifest-error"
-              fi
+            for tag in "${tags[@]}"; do
               docker buildx imagetools create -t "$repo:$tag" \
                 "$repo:$RELEASE_SHA-amd64" "$repo:$RELEASE_SHA-arm64"
             done
@@ -382,7 +387,7 @@ jobs:
           docker logout ghcr.io
           docker logout
           for repo in "$GHCR_REPO" "$DH_REPO"; do
-            for tag in "${RELEASE_TAG#v}" "sha-${RELEASE_SHA:0:7}" latest; do
+            for tag in "${tags[@]}"; do
               matched=false
               for attempt in 1 2 3 4 5; do
                 if actual="$(docker buildx imagetools inspect --raw "$repo:$tag")"; then

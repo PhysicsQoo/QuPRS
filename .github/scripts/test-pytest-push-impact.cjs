@@ -48,7 +48,7 @@ async function tests(){
   const run=async (o,msg)=>assert.equal((await fixture(o)).run,true,msg);
 
   await skip({},'pure whole-line Rustdoc on dev');
-  await skip({ref:'refs/heads/main'},'pure whole-line Rustdoc on main');
+  await run({ref:'refs/heads/main'},'main is outside dev-push routing');
   await skip({sources:{[rust]:['pub fn f() -> i32 { 1 }\n',
     '/// Added\npub fn f() -> i32 { 1 }\n']}},'new Rustdoc');
   await skip({sources:{[rust]:['/// Old\npub fn f() -> i32 { 1 }\n',
@@ -158,7 +158,7 @@ async function tests(){
     return reuse({github,context});
   }
   assert.equal(await reuseFixture(),42,'exact release PR reuses dev');
-  assert.equal(await reuseFixture('push'),42,'normal main promotion reuses dev');
+  assert.equal(await reuseFixture('push'),null,'main push no longer owns source matrix reuse');
   const invalidReuse=[
     x=>x.context.payload.pull_request.head.repo.full_name='fork/QuPRS',
     x=>x.context.payload.pull_request.head.ref='feature',
@@ -188,15 +188,13 @@ async function tests(){
     x=>x.github.paginate=async()=>{throw Error('API unavailable');}
   ];
   for(const mutation of invalidReuse) assert.equal(await reuseFixture('pr',mutation),null,'unsafe reuse falls back');
-  assert.equal(await reuseFixture('push',x=>x.context.payload.forced=true),null,'forced main push falls back');
-  assert.equal(await reuseFixture('push',x=>x.context.payload.before=newSHA),null,'wrong main parent falls back');
-  process.stdout.write(`dev-source reuse: 2 positive and ${invalidReuse.length+2} fallback scenarios passed\n`);
+  process.stdout.write(`dev-source reuse: 1 positive and ${invalidReuse.length+1} fallback scenarios passed\n`);
 
   const workflow=fs.readFileSync('.github/workflows/pytest.yml','utf8');
   assert.match(workflow, /workflow_call:\n    inputs:\n      require_full_matrix:\n/);
   assert.match(workflow, /required: false\n        default: true/);
   assert.match(workflow, /^  workflow_dispatch:/m);
-  assert.match(workflow, /^    branches: \[main, dev\]/m);
+  assert.match(workflow, /^  push:\n    branches: \[dev\]$/m);
   assert.match(workflow, /needs: \[source-admission\]/);
   assert.match(workflow, /needs\.source-admission\.outputs\.run_heavy == 'true'/);
   assert.match(workflow, /inputs\.require_full_matrix/);
@@ -223,8 +221,6 @@ async function tests(){
     assert.equal(group(event,shaA),group(event,shaB),'Same-ref group preserved for '+event);
     assert.equal(shouldCancel(event),true,'Original cancellation retained for '+event);
   }
-  assert.notEqual(group('push',shaA,'refs/heads/main'),group('push',shaA),
-    'Main and dev have separate groups');
 
   // Every supported OS/architecture keeps a Rust correctness run on the
   // canonical Python 3.12 slot, while full Python + coverage runs on all 16.

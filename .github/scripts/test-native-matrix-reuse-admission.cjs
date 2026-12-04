@@ -54,7 +54,7 @@ assert.match(dev, /git diff --quiet "\$BASE_SHA" HEAD -- rust\/Cargo\.toml rust\
 assert.ok(!fs.existsSync('.github/workflows/release-lockfile-parity.yml'), 'standalone lockfile runner must be retired');
 assert.match(pr, /native-source-matrix:\n    needs: \[ci-impact\]\n    if: \$\{\{ needs\.ci-impact\.outputs\.run_heavy == 'true' \}\}/);
 assert.match(pr, /uses: \.\/\.github\/workflows\/pytest\.yml\n    with:\n      require_full_matrix: true/);
-assert.match(push, /push:\n    branches: \[main, dev\]/);
+assert.match(push, /push:\n    branches: \[dev\]\n/);
 assert.match(push, /python-version: \["3\.11", "3\.12", "3\.13", "3\.14"\]/);
 assert.match(push, /os: \[ubuntu-latest, ubuntu-24\.04-arm, macos-15-intel, macos-15\]/);
 assert.match(dev, /pull_request:\n    branches: \[dev\]/);

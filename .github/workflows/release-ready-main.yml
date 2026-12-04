@@ -3,11 +3,6 @@
 name: Release-Ready Main
 
 on:
-  workflow_call:
-    inputs:
-      tag_rebuild:
-        type: boolean
-        required: true
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -22,18 +17,16 @@ jobs:
     name: Source correctness
     uses: ./.github/workflows/pytest.yml
     with:
-      allow_dev_reuse: ${{ !inputs.tag_rebuild }}
+      allow_dev_reuse: true
 
   installed-artifacts:
     name: Installed artifacts
     # Independent source and built-artifact suites start together; the final
     # fail-closed aggregator still requires both full matrices to pass.
     uses: ./.github/workflows/release-artifact-ci.yml
-    with:
-      tag_rebuild: ${{ inputs.tag_rebuild || false }}
 
   release-ready:
-    name: Release-Ready / Required
+    name: Release-Ready / Matrices
     if: ${{ always() }}
     needs: [source-correctness, installed-artifacts]
     outputs:
@@ -50,7 +43,6 @@ jobs:
           SOURCE_RESULT: ${{ needs.source-correctness.result }}
           SOURCE_REUSED_RUN: ${{ needs.source-correctness.outputs.reused_dev_run }}
           ARTIFACT_RESULT: ${{ needs.installed-artifacts.result }}
-          TAG_REBUILD: ${{ inputs.tag_rebuild }}
         with:
           script: |
             const failures = [];
@@ -76,21 +68,13 @@ jobs:
             // Important: success of a reusable workflow alone does NOT prove its
             // internal jobs ran. In particular, packaging jobs used to be skipped
             // on pull_request, while the reusable workflow still appeared green.
-            let jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
+            const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
               owner: context.repo.owner,
               repo: context.repo.repo,
               run_id: context.runId,
               filter: 'latest',
               per_page: 100
             });
-            if (process.env.TAG_REBUILD === 'true') {
-              if (context.eventName !== 'push' || !/^refs\/tags\/v\d+\.\d+\.\d+$/.test(context.ref)) {
-                failures.push('Rebuild must belong to the signed Tag publisher');
-              }
-              const prefix = 'Rebuild missing release candidate / ';
-              jobs = jobs.filter(j => j.name.startsWith(prefix))
-                .map(j => ({...j, name:j.name.slice(prefix.length)}));
-            }
             const platforms = ['ubuntu-latest', 'ubuntu-24.04-arm', 'macos-15-intel', 'macos-15'];
             const pyVersions = ['3.11', '3.12', '3.13', '3.14'];
             const reused = process.env.SOURCE_REUSED_RUN || '';
@@ -157,17 +141,16 @@ jobs:
 
       # Only versioned dev-to-main release PRs prepare delivery. No daily PR work.
       - uses: actions/checkout@v4
-        if: github.event_name == 'pull_request' || inputs.tag_rebuild
+        if: github.event_name == 'pull_request'
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Select exact existing Browser producer for new release
-        if: github.event_name == 'pull_request' || inputs.tag_rebuild
+        if: github.event_name == 'pull_request'
         id: delivery-plan
         env:
           GH_TOKEN: ${{ github.token }}
-          QUPRS_TAG_REBUILD: ${{ inputs.tag_rebuild }}
         run: python3 scripts/prepare_release_candidate.py plan
 
   browser-fallback:
@@ -181,8 +164,8 @@ jobs:
       contents: read
 
   delivery-candidate:
-    name: Release-Ready / Delivery candidate
-    if: ${{ always() && !cancelled() && needs.release-ready.result == 'success' && needs.release-ready.outputs.delivery == 'true' }}
+    name: Release-Ready / Required
+    if: ${{ always() }}
     needs: [release-ready, browser-fallback]
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -193,26 +176,42 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       BROWSER_RUN: ${{ needs.release-ready.outputs.browser_run }}
       FALLBACK_RESULT: ${{ needs.browser-fallback.result }}
-      QUPRS_TAG_REBUILD: ${{ inputs.tag_rebuild }}
+      MATRIX_RESULT: ${{ needs.release-ready.result }}
+      DELIVERY_REQUIRED: ${{ needs.release-ready.outputs.delivery }}
     steps:
+      - name: Confirm matrix acceptance and required delivery route
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$MATRIX_RESULT" = success
+          if [[ "$GITHUB_EVENT_NAME" = pull_request ]]; then
+            case "$DELIVERY_REQUIRED" in true|false) ;; *) exit 1 ;; esac
+          else
+            test "$GITHUB_EVENT_NAME" = workflow_dispatch
+            test -z "$DELIVERY_REQUIRED"
+          fi
+          if [[ "$DELIVERY_REQUIRED" = true && -z "$BROWSER_RUN" ]]; then
+            test "$FALLBACK_RESULT" = success
+          else
+            test "$FALLBACK_RESULT" = skipped
+          fi
       - uses: actions/checkout@v4
+        if: needs.release-ready.outputs.delivery == 'true'
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@v5
+        if: needs.release-ready.outputs.delivery == 'true'
         with:
           python-version: '3.12'
       - uses: dtolnay/rust-toolchain@stable
-      - name: Require the selected Browser route and prepare native relink dependencies
+        if: needs.release-ready.outputs.delivery == 'true'
+      - name: Prepare native relink dependencies
+        if: needs.release-ready.outputs.delivery == 'true'
         shell: bash
         run: |
           set -euo pipefail
-          if [[ -n "$BROWSER_RUN" ]]; then
-            test "$FALLBACK_RESULT" = skipped
-          else
-            test "$FALLBACK_RESULT" = success
-          fi
           sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT sh scripts/install_linux_deps.sh --apt-packages cmake libgmp-dev libmpfr-dev zlib1g-dev pkg-config
           python - <<'PY'
           import subprocess,sys,tomllib
@@ -220,38 +219,63 @@ jobs:
           subprocess.run([sys.executable,"-m","pip","install","maturin>=1.5,<2",*deps],check=True)
           PY
       - name: Reuse package matrix and Browser; run current native relink once
+        if: needs.release-ready.outputs.delivery == 'true'
         run: python scripts/prepare_release_candidate.py stage "$RUNNER_TEMP/release-candidate" "${BROWSER_RUN:-$GITHUB_RUN_ID}"
       - uses: actions/upload-artifact@v4
+        if: needs.release-ready.outputs.delivery == 'true'
+        id: upload-binding
         with:
           name: quprs-release-binding-${{ github.run_attempt }}
           path: ${{ runner.temp }}/release-candidate/binding/
           if-no-files-found: error
           retention-days: 90
       - uses: actions/upload-artifact@v4
+        if: needs.release-ready.outputs.delivery == 'true'
+        id: upload-source
         with:
           name: quprs-release-source-${{ github.run_attempt }}
           path: ${{ runner.temp }}/release-candidate/source/
           if-no-files-found: error
           retention-days: 90
       - uses: actions/upload-artifact@v4
+        if: needs.release-ready.outputs.delivery == 'true'
+        id: upload-relink
         with:
           name: quprs-release-relink-${{ github.run_attempt }}
           path: ${{ runner.temp }}/release-candidate/relink/
           if-no-files-found: error
           retention-days: 90
       - name: Generate exact release request and final delivery (no release build)
+        if: needs.release-ready.outputs.delivery == 'true'
+        env:
+          BINDING_ARTIFACT_ID: ${{ steps.upload-binding.outputs.artifact-id }}
+          BINDING_ARTIFACT_DIGEST: ${{ steps.upload-binding.outputs.artifact-digest }}
+          SOURCE_ARTIFACT_ID: ${{ steps.upload-source.outputs.artifact-id }}
+          SOURCE_ARTIFACT_DIGEST: ${{ steps.upload-source.outputs.artifact-digest }}
+          RELINK_ARTIFACT_ID: ${{ steps.upload-relink.outputs.artifact-id }}
+          RELINK_ARTIFACT_DIGEST: ${{ steps.upload-relink.outputs.artifact-digest }}
         run: python scripts/prepare_release_candidate.py finalize "$RUNNER_TEMP/release-candidate"
       - uses: actions/upload-artifact@v4
+        if: needs.release-ready.outputs.delivery == 'true'
+        id: upload-request
         with:
           name: quprs-release-request-${{ github.run_attempt }}
           path: ${{ runner.temp }}/release-candidate/request/
           if-no-files-found: error
           retention-days: 90
       - uses: actions/upload-artifact@v4
+        if: needs.release-ready.outputs.delivery == 'true'
+        id: upload-delivery
         with:
           name: quprs-release-delivery-${{ github.run_attempt }}
           path: ${{ runner.temp }}/release-candidate/delivery/
           if-no-files-found: error
           retention-days: 90
       - name: Emit exact review-only Stable Request pins
+        if: needs.release-ready.outputs.delivery == 'true'
+        env:
+          REQUEST_ARTIFACT_ID: ${{ steps.upload-request.outputs.artifact-id }}
+          REQUEST_ARTIFACT_DIGEST: ${{ steps.upload-request.outputs.artifact-digest }}
+          DELIVERY_ARTIFACT_ID: ${{ steps.upload-delivery.outputs.artifact-id }}
+          DELIVERY_ARTIFACT_DIGEST: ${{ steps.upload-delivery.outputs.artifact-digest }}
         run: python scripts/prepare_release_candidate.py summary "$RUNNER_TEMP/release-candidate"

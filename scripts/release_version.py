@@ -32,6 +32,16 @@ def python_from_cargo(cargo_version: str) -> str:
     return f"{base}{suffix}{match.group('number')}"
 
 
+def version_key(version: str) -> tuple[int, int, int, int, int]:
+    """Order supported Cargo versions: alpha < beta < rc < stable."""
+    match = _CARGO.fullmatch(version) if isinstance(version, str) else None
+    if match is None:
+        raise ValueError(f"Unsupported Cargo release version: {version!r}")
+    base = tuple(int(match.group(p)) for p in ("base", "minor", "patch"))
+    rank = {"alpha": 0, "beta": 1, "rc": 2, None: 3}[match.group("kind")]
+    return (*base, rank, int(match.group("number") or 0))
+
+
 def cargo_version(root: Path = ROOT) -> str:
     manifest = root / "rust" / "Cargo.toml"
     return tomllib.loads(manifest.read_text())["workspace"]["package"]["version"]

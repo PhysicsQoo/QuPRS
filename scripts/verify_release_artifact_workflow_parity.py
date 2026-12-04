@@ -17,11 +17,12 @@ def check(candidate: str, publisher: str, release: str) -> None:
     for name in JOBS[1:]:
         if re.search(r"^  " + name + r":$", publisher, re.M):
             raise ValueError("Duplicate publisher build/smoke job: " + name)
-    for owner in (publisher, release):
-        if owner.count(CALL) != 1:
-            raise ValueError("Missing or duplicate shared artifact call")
-    if re.search(r"^  pull_request:$", publisher, re.M) or not re.search(r"^  pull_request:\n    branches: \[dev\]$", candidate, re.M):
-        raise ValueError("Packaging PRs must use the read-only owner, not Publisher")
+    if CALL in publisher or release.count(CALL) != 1:
+        raise ValueError("Only Release-Ready may call the shared artifact matrix")
+    if not re.search(r"^  workflow_dispatch:$", candidate, re.M):
+        raise ValueError("Manual package validation must use the read-only owner")
+    if re.search(r"^  pull_request:$", publisher, re.M) or re.search(r"^  (?:pull_request|pull_request_target|push):$", candidate, re.M):
+        raise ValueError("Automatic package acceptance belongs to Release-Ready")
     if "id-token: write" in candidate or "contents: write" in candidate:
         raise ValueError("Candidate validation must remain read-only")
 
@@ -34,11 +35,11 @@ def main() -> None:
     check(candidate, publisher, release)
     if "--self-test" in sys.argv:
         try:
-            check(candidate, publisher.replace(CALL, "uses: ./unchecked.yml"), release)
+            check(candidate, publisher+"\n"+CALL, release)
         except ValueError:
             print("Single-owner negative mutation check PASS")
         else:
-            raise AssertionError("Missing shared call accepted")
+            raise AssertionError("Publisher matrix call accepted")
     print("PASS: one read-only build and installed smoke definition")
 
 

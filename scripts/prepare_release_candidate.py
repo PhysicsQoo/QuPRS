@@ -11,7 +11,7 @@ import time
 import zipfile
 
 from prepare_admitted_release import (REPO, REQUEST_PATH, api, approval, archive,
-    resolve_artifact_pin, require, sha, current_rebuild_run, REBUILD_PREFIX)
+    resolve_artifact_pin, require, sha, current_rebuild_run, REBUILD_PREFIX, optional_api)
 from release_delivery import entries, check_site, prepare_browser_recipient, assemble_delivery, safe
 from release_relink_delta import (PROOF, PLATFORMS, encode, file_sha, version_key,
     load_history, check_delta_pin, public_asset, bind_external_wheels, assemble_source_candidate)
@@ -99,7 +99,17 @@ def plan():
     require(len(base)==40 and all(x in "0123456789abcdef" for x in base),"promotion base")
     base_version=tomllib.loads(git("show",base+":rust/Cargo.toml"))["workspace"]["package"]["version"]
     require(version_key(version)>=version_key(base_version),"release version went backwards")
-    want=version_key(version)>version_key(base_version) and version_key(version)>version_key(previous["version"])
+    # main may already carry an unpublished version after a repair promotion.
+    # Only an official public Release (not source-v*, a draft or prerelease)
+    # makes delivery unnecessary. Keep the historical review anchor unchanged.
+    want=version_key(version)>version_key(previous["version"])
+    if want:
+        tag="v"+version
+        release=optional_api("releases/tags/"+tag)
+        if release is not None:
+            require(release["tag_name"]==tag and type(release["draft"]) is bool
+                    and type(release["prerelease"]) is bool,"official release identity")
+            want=release["draft"] or release["prerelease"]
     browser=select_browser(revision) if want else None
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as f:
         f.write("delivery="+str(want).lower()+"\n")

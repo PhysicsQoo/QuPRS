@@ -735,7 +735,8 @@ def plan_tag_rebuild(previous,version,head,out,root):
         return "legacy", ""
     try:
         a,r=admit_signed_candidate(previous,version,head,out,root)
-    except CandidateUnavailable:
+    except CandidateUnavailable as exc:
+        print("TAG_CANDIDATE_UNAVAILABLE",str(exc),flush=True)
         # Only a positively identified cache miss selects a build. API,
         # authorization and receipt/provenance failures remain fail-closed.
         if out.exists():

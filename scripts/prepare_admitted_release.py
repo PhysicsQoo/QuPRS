@@ -138,7 +138,7 @@ def current_rebuild_run(producer,revision):
     return run_id
 
 
-def require_release_ready(r,producer,*,rebuilt=False,jobs=None):
+def require_release_ready(r,producer,*,rebuilt=False,jobs=None,allow_delivery_skip=False):
     run_id=r["producer_run"]
     require(type(run_id) is int and run_id>0 and producer["id"]==run_id
             and producer["head_sha"]==r["revision"],"untrusted package producer")
@@ -165,9 +165,16 @@ def require_release_ready(r,producer,*,rebuilt=False,jobs=None):
             and required[0]["run_id"]==run_id,"package producer required check")
     if "browser_producer_run" in r:
         delivery=[j for j in jobs["jobs"] if j["name"]==prefix+"Release-Ready / Delivery candidate"]
-        require(len(delivery)==1 and delivery[0]["status"]=="completed" and delivery[0]["conclusion"]=="success"
+        require(len(delivery)==1 and delivery[0]["status"]=="completed"
                 and delivery[0]["run_id"]==run_id and r["source_relink_run"]==r["final_smoke_run"]==run_id,
                 "release delivery producer required check")
+        # A same-version promotion may intentionally skip delivery even when
+        # the protected Required gate and the entire producer run succeeded.
+        # This never authorizes reuse: rebuild from the verified signed Tag.
+        if (allow_delivery_skip and not rebuilt and producer.get("status")=="completed"
+                and producer.get("conclusion")=="success" and delivery[0]["conclusion"]=="skipped"):
+            raise CandidateUnavailable("successful promotion did not prepare delivery; use the signed Tag")
+        require(delivery[0]["conclusion"]=="success","release delivery producer required check")
     return run_id
 
 
@@ -264,7 +271,7 @@ def discover_candidate(version,head):
     jobs=api(f"actions/runs/{run_id}/jobs?filter=latest&per_page=100")
     require_release_ready({"producer_run":run_id,"revision":revision,
                            "browser_producer_run":run_id,"source_relink_run":run_id,
-                           "final_smoke_run":run_id},producer,jobs=jobs)
+                           "final_smoke_run":run_id},producer,jobs=jobs,allow_delivery_skip=True)
     delivery=next(j for j in jobs["jobs"] if j["name"]=="Release-Ready / Delivery candidate")
     attempt=original_delivery_attempt(producer,delivery)
     return candidate_pins(version,revision,tree,run_id,attempt)

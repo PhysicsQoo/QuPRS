@@ -1050,7 +1050,7 @@ dependencies = [
 
 [[package]]
 name = "quprs"
-version = "0.18.4-rc.2"
+version = "0.18.4"
 dependencies = [
  "anyhow",
  "cmake",

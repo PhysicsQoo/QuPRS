@@ -1,6 +1,6 @@
 # Read-only validation of actual candidate wheel/sdist archives.
 # No release or registry publishing job or permission.
-# One build/install matrix for packaging PRs, Release-Ready and manual dry-runs.
+# One build/install matrix owned by Release-Ready, or explicitly run for diagnosis.
 name: Release Artifact Validation
 
 on:
@@ -10,34 +10,6 @@ on:
       tag_rebuild:
         type: boolean
         default: false
-  pull_request:
-    branches: [dev]
-    paths:
-      - 'scripts/release_artifact_smoke.py'
-      - 'scripts/seal_sdist_lock.py'
-      - 'scripts/stage_native_wheel_source.py'
-      - 'scripts/stage_rust_crate_candidate.py'
-      - 'scripts/fetch_gpmc_wheel_source.sh'
-      - 'scripts/release_version.py'
-      - 'scripts/install_linux_deps.sh'
-      - 'MANIFEST.in'
-      - 'scripts/seal_native_wheel_notices.py'
-      - 'scripts/inspect_native_wheel.py'
-      - 'scripts/check_installed_typing.py'
-      - 'src/QuPRS/py.typed'
-      - '.github/workflows/release-artifact-ci.yml'
-      - '.github/workflows/platform-wheel-ci.yml'
-      - 'scripts/verify_macos_wheel_support.py'
-      - 'test/test_macos_wheel_support.py'
-      - 'rust/Cargo.toml'
-      - 'src/QuPRS/_version.py'
-      - 'pyproject.toml'
-
-# Only obsolete packaging PR candidates may be cancelled. A Release-Ready or
-# manual caller has its own run ID and cannot share the dev PR lock.
-concurrency:
-  group: release-artifact-${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev' }}
 
 permissions:
   contents: read

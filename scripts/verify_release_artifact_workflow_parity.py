@@ -21,8 +21,8 @@ def check(candidate: str, publisher: str, release: str) -> None:
         raise ValueError("Only Release-Ready may call the shared artifact matrix")
     if not re.search(r"^  workflow_dispatch:$", candidate, re.M):
         raise ValueError("Manual package validation must use the read-only owner")
-    if re.search(r"^  pull_request:$", publisher, re.M) or not re.search(r"^  pull_request:\n    branches: \[dev\]$", candidate, re.M):
-        raise ValueError("Packaging PRs must use the read-only owner, not Publisher")
+    if re.search(r"^  pull_request:$", publisher, re.M) or re.search(r"^  (?:pull_request|pull_request_target|push):$", candidate, re.M):
+        raise ValueError("Automatic package acceptance belongs to Release-Ready")
     if "id-token: write" in candidate or "contents: write" in candidate:
         raise ValueError("Candidate validation must remain read-only")
 

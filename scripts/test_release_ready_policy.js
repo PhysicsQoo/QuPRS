@@ -590,28 +590,17 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
   console.log("Workflow inventory limit and retained research source PASS");
 }
 
-// Publisher policy and real packaging inputs have different PR owners.
+// Release-Ready owns automatic package acceptance; ordinary dev PRs use Dev Fast.
 {
   const publish = fs.readFileSync(".github/workflows/python-publish.yml", "utf8");
   const artifact = fs.readFileSync(".github/workflows/release-artifact-ci.yml", "utf8");
   const fast = fs.readFileSync(".github/workflows/dev-fast.yml", "utf8");
   const verifyRouting = (pub, pkg, dev) => {
-    const pr = pkg.split(/^  pull_request:/m)[1]?.split(/^\S/m)[0] || "";
     assert.doesNotMatch(pub, /^  pull_request:/m, "Publisher must not run on PRs");
-    assert.match(pr, /\n    branches: \[dev\]/);
-    assert.doesNotMatch(pr, /^      - '(?:scripts\/test_release_ready_policy\.js|\.github\/workflows\/python-publish\.yml|scripts\/prepare_admitted_release\.py|scripts\/prepare_release_candidate\.py)'$/m,
-      "Publication-only edits must not schedule the complete package build matrix");
-    for (const path of [".github/workflows/release-artifact-ci.yml",
-        ".github/workflows/platform-wheel-ci.yml", "scripts/release_artifact_smoke.py",
-        "scripts/stage_native_wheel_source.py", "scripts/stage_rust_crate_candidate.py",
-        "scripts/seal_sdist_lock.py", "scripts/seal_native_wheel_notices.py",
-        "scripts/inspect_native_wheel.py", "scripts/check_installed_typing.py",
-        "src/QuPRS/py.typed", "scripts/verify_macos_wheel_support.py",
-        "test/test_macos_wheel_support.py", "rust/Cargo.toml", "src/QuPRS/_version.py",
-        "pyproject.toml", "MANIFEST.in", "scripts/release_version.py",
-        "scripts/fetch_gpmc_wheel_source.sh", "scripts/install_linux_deps.sh"]) {
-      assert.ok(pr.includes("      - '" + path + "'\n"), "Missing package PR trigger " + path);
-    }
+    assert.doesNotMatch(pkg, /^  (?:pull_request|pull_request_target|push):/m,
+      "Release-Ready owns automatic package matrix execution");
+    assert.match(pkg, /^  workflow_call:$/m);
+    assert.match(pkg, /^  workflow_dispatch:$/m);
     for (const path of [".github/workflows/python-publish.yml",
         "scripts/test_release_ready_policy.js", "scripts/prepare_admitted_release.py",
         "scripts/prepare_release_candidate.py", "scripts/verify_release_artifact_workflow_parity.py",
@@ -619,18 +608,15 @@ main().catch(error=>{console.error(error);process.exitCode=1;});
       assert.ok(dev.includes("      - '" + path + "'\n"), "Missing Dev Fast policy trigger " + path);
     }
     assert.match(dev, /^        run: node scripts\/test_release_ready_policy\.js$/m,
-      "Dev Fast must execute the policy negative suite");
+      "Dev Fast must execute the policy suite");
     assert.match(pub, /^  push:\n    tags:\n      - 'v\*'$/m);
-    assert.match(pkg, /^  workflow_call:$/m);
-    assert.match(pkg, /cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' && github\.event\.pull_request\.base\.ref == 'dev' \}\}/);
   };
   verifyRouting(publish, artifact, fast);
   assert.throws(() => verifyRouting(publish.replace("on:\n", "on:\n  pull_request:\n"), artifact, fast), undefined, "Publisher PR trigger");
-  assert.throws(() => verifyRouting(publish, artifact.replace("      - 'scripts/release_artifact_smoke.py'\n", "      - 'scripts/release_artifact_smoke.py'\n      - '.github/workflows/python-publish.yml'\n"), fast), undefined, "Duplicate heavy matrix on publisher-only change");
-  assert.throws(() => verifyRouting(publish, artifact.replace("      - 'scripts/release_artifact_smoke.py'\n", ""), fast), undefined, "Lost real package input");
+  assert.throws(() => verifyRouting(publish, artifact.replace("on:\n", "on:\n  pull_request:\n"), fast), undefined, "Duplicate package PR matrix");
   assert.throws(() => verifyRouting(publish, artifact, fast.replace("      - '.github/workflows/python-publish.yml'\n", "")), undefined, "Publisher policy change must still trigger CI");
   assert.throws(() => verifyRouting(publish, artifact, fast.replace("run: node scripts/test_release_ready_policy.js", "run: echo skipped")), undefined, "Policy test must never be replaced with a no-op");
-  console.log("Release policy-only PR routing budget and negative controls PASS");
+  console.log("Single release package matrix owner and policy routing PASS");
 }
 
 

@@ -127,7 +127,9 @@ The signed Tag publisher consumes the completed Release-Ready delivery
 candidate; it never invokes a source or package test matrix. If required
 artifacts are missing or expired, repair the pre-Tag candidate rather than
 rebuilding from the publisher. Manual package validation uses the existing
-read-only Release Artifact Validation workflow. Complete delivery acceptance
+read-only Release Artifact Validation workflow. It has no independent PR or
+push trigger; Release-Ready is the automatic package acceptance owner.
+Complete delivery acceptance
 before tagging; a successful Required check alone does not prove delivery.
 
 The signed Tag publisher calls the existing Docker workflow after the exact

@@ -22,7 +22,7 @@ class PrereleasePolicyTests(unittest.TestCase):
         self.assertNotIn("uses: ./.github/workflows/release-artifact-ci.yml", publisher)
         self.assertRegex(artifact, r"(?m)^  workflow_dispatch:$")
         self.assertNotRegex(publisher, r"(?m)^  pull_request:$")
-        self.assertRegex(artifact, r"(?m)^  pull_request:\n    branches: \[dev\]$")
+        self.assertNotRegex(artifact, r"(?m)^  (?:pull_request|pull_request_target|push):$")
 
     def test_github_release_requires_stable_signed_tag(self):
         source = PUBLISH.read_text()

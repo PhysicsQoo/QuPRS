@@ -59,8 +59,11 @@ fn numeric(op: &QuantumOp) -> bool {
     }
 }
 
-/// Strict numeric Hybrid/Difference opt-in with GPMC or native RaWMoCS; available on native
+/// Numeric Hybrid/Difference opt-in with GPMC or native RaWMoCS; available on native
 /// targets only with the non-default experimental-cpr Cargo feature.
+/// The construction and lifted rewrites stay exact. The requested RR
+/// tolerance applies to the existing certified terminal residual check only;
+/// it never authorizes approximate rewrites of the lifted representation.
 /// BuildDeadline, TermLimit, LiftLimit and untracked normalization are
 /// errors without a partial verdict; a complete native handoff may instead
 /// return the ordinary Timeout status. Native solver errors remain errors.
@@ -72,9 +75,9 @@ pub fn check_equivalence_cpr_experimental(
 ) -> Result<EquivalenceCheckResult> {
     if options.method != VerificationMethod::Hybrid
         || options.strategy != VerificationStrategy::Difference
-        || !matches!(options.tool_name.as_str(), "gpmc" | "rawmocs") || options.rr_tolerance != 0.0 {
+        || !matches!(options.tool_name.as_str(), "gpmc" | "rawmocs") {
         return Err(anyhow::Error::new(CprErrorKind::Unsupported)
-            .context("requires strict Hybrid/Difference with GPMC or native RaWMoCS"));
+            .context("requires Hybrid/Difference with GPMC or native RaWMoCS"));
     }
     #[cfg(feature="browser-transport")]
     if crate::browser_transport::active() {
@@ -161,8 +164,10 @@ mod tests {
         assert_kind(check(&o), Unsupported);
         o = options(); o.tool_name = "ganak".into();
         assert_kind(check(&o), Unsupported);
-        o = options(); o.rr_tolerance = 1e-10;
-        assert_kind(check(&o), Unsupported);
+        o = options(); o.rr_tolerance = f64::NAN;
+        assert_kind(check(&o), InvalidRequest);
+        o = options(); o.rr_tolerance = -1e-10;
+        assert_kind(check(&o), InvalidRequest);
         o = options(); o.timeout_secs = 0;
         assert_kind(check(&o), InvalidRequest);
         o = options(); o.gpmc_precision_digits = 60;
@@ -185,6 +190,31 @@ mod tests {
         let r = check_equivalence_cpr_experimental(1,&[QuantumOp::H(0),QuantumOp::H(0)],&[],&o).unwrap();
         assert_eq!(r.status,EquivalenceStatus::Equivalent);
         assert!(!r.solver_invoked);
+    }
+
+    #[test]
+    fn default_terminal_tolerance_keeps_construction_exact() {
+        let defaults = VerificationOptions::default();
+        let rz = |den| QuantumOp::RZ(0, Angle::new_constant(FreeRational::new(1, den)));
+        let close = [rz(10_000_000_000)];
+        let accepted = check_equivalence_cpr_experimental(1, &close, &[], &defaults).unwrap();
+        assert_eq!(accepted.status, EquivalenceStatus::Equivalent);
+        assert!(accepted.rr_approximate && !accepted.solver_invoked);
+        assert!(!accepted.final_ps.rr_approximate);
+        assert_eq!(accepted.final_ps.rr_tolerance, 0.0);
+        assert!(accepted.final_ps.p.terms.keys().any(|m| !m.is_empty()));
+
+        let far = [rz(10_000_000)];
+        let opts = VerificationOptions { tool_name: "rawmocs".into(), ..defaults };
+        #[cfg(feature = "rawmocs-native")]
+        {
+            let rejected = check_equivalence_cpr_experimental(1, &far, &[], &opts).unwrap();
+            assert_eq!(rejected.status, EquivalenceStatus::NotEquivalent);
+            assert!(rejected.solver_invoked && !rejected.rr_approximate);
+            assert!(!rejected.final_ps.rr_approximate);
+        }
+        #[cfg(not(feature = "rawmocs-native"))]
+        let _ = (far, opts);
     }
 
     #[test]

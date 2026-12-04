@@ -1145,7 +1145,7 @@ jobs:
 
 
   candidate-pilot:
-    name: CPR on/off × GPMC/RaWMoCS (manual only)
+    name: CPR selective trigger × GPMC (manual experiment)
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.pilot_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -1178,9 +1178,9 @@ jobs:
           python scripts/install_gpmc_release.py --dest "$RUNNER_TEMP/gpmc" > "$RUNNER_TEMP/gpmc-provenance.json"
           echo "QUPRS_GPMC_PATH=$RUNNER_TEMP/gpmc" >> "$GITHUB_ENV"
           cargo build --locked --release --manifest-path rust/Cargo.toml -p quprs --features experimental-cpr,rawmocs-native --example cpr_joint_pilot
-      - name: Qualify cases natively and generate E2E configuration
+      - name: Check frozen inputs and generate E2E configuration
         run: python benchmarks/codspeed/cpr_joint_pilot.py prepare
-      - name: Measure four matched CPR and solver arms
+      - name: Measure ordinary vs selective CPR
         id: family_simulation
         timeout-minutes: 6
         uses: ./.github/actions/run-codspeed

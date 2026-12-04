@@ -183,6 +183,24 @@ impl AddAssign<(&FxHashSet<Monomial>, PhaseCoeff)> for PhasePolynomial {
         if poly.is_empty() || phase.is_zero() { return; }
 
         let max_order = phase_xor_max_order(&phase);
+        if poly.len() >= 15 && max_order >= 3 {
+            let n = poly.len() as u128;
+            let mut binom = 1_u128;
+            let mut count = 0;
+            for j in 1..=max_order.min(poly.len()) {
+                binom = binom * (n + 1 - j as u128) / j as u128;
+                count += binom;
+                if count >= 65_536 { break; }
+            }
+            if count >= 65_536 {
+                use std::sync::atomic::{AtomicBool, Ordering};
+                static SEEN: AtomicBool = AtomicBool::new(false);
+                if !SEEN.swap(true, Ordering::Relaxed) {
+                    eprintln!("RISK n={} max_order={} subset_visits_at_least={}", poly.len(), max_order, count);
+                    if std::env::var_os("CPR_PROBE_SWITCH").is_some() { std::process::exit(77); }
+                }
+            }
+        }
         let arith_poly = expand_xor_to_arithmetic(poly, max_order);
 
         for (term, coeff) in arith_poly {

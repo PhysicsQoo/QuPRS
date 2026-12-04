@@ -2,21 +2,29 @@
 
 ## Unreleased
 
-## v0.18.4-rc.2 — Publication reliability and critical path (candidate)
+## v0.18.4 — Release reliability and CI efficiency (candidate)
+
+- Consolidate the changes validated in RC1 and RC2: reuse exact pre-Tag delivery artifacts, eliminate redundant source/package matrices and obsolete release recovery paths, and complete the existing Required check only after delivery preparation.
+- Determine source-asset presence from exact release metadata before anonymous SHA-256 readback; retry transient visibility failures with bounded backoff. Publish Docker and package lanes in parallel after public corresponding source is verified, without a separate Tag tester or Tag-scoped build-cache export.
+- Wait for the completed exact-tree dev source matrix before opening the main promotion. RC2 eliminated the 16 duplicate source slots: Release-Ready 35m58s → 26m16s and 130.73 → 53.58 runner-minutes compared with RC1.
+- RC2 signed Tag publisher completed on its first attempt in 7m58s (RC1 14m31s including recovery; second attempt 10m16s). Docker AMD64/ARM64 jobs took 308/244s versus 469/419s in RC1. These are measured candidate runs, not a long-term reliability guarantee or a stable-publication timing claim.
+- The stable candidate changes only first-party versions and release documentation relative to RC2. Algorithms, numerical semantics, supported platforms, third-party dependency pins and distribution review scope remain unchanged. Stable Docker latest, Docs, Browser and final GitHub Release still require their own actual public readbacks; prerelease success does not certify stable alias promotion.
+
+## v0.18.4-rc.2 — Publication reliability and critical path
 
 - Use existing source-release metadata to determine asset presence, rather than probing an unpublished anonymous download URL. Require exact uploaded asset identity and digest; retain full anonymous SHA-256 verification before registry publication.
 - Extend the existing transient public source readback retry sleep budget from 30 to 120 seconds. Return immediately on success, reject permanent errors and digest mismatches, and do not overwrite matching public assets.
 - Do not export a Docker build cache from the signed Tag publisher. RC1 spent 180/218 seconds exporting ARM64/AMD64 caches after the images were pushed. Retain cache import and PR/manual cache export, native runtime smoke and public dual-registry manifest verification.
 - Wait for the existing exact-tree dev source matrix before opening a main promotion, so Release-Ready can reuse it without an extra waiting workflow or matrix.
-- Preserve RC1, stable/latest aliases and third-party dependency pins. First-attempt publication and realized end-to-end savings require the actual signed RC2 run.
+- Preserved RC1, stable/latest aliases and third-party dependency pins. The signed RC2 publisher [47313701814](https://github.com/PhysicsQoo/QuPRS/actions/runs/47313701814) completed on its first attempt; the prerelease was published on 2026-12-04.
 
-## v0.18.4-rc.1 — Release reliability and CI deduplication (candidate)
+## v0.18.4-rc.1 — Release reliability and CI deduplication
 
 - Restore the fast signed-Tag publisher: consume the exact completed Release-Ready artifacts without rebuilding source or package test matrices on the Tag.
 - Remove redundant main-push Pytest, standalone packaging PR matrices, the retired historical manual Rust-only recovery route and unreachable Tag rebuild logic. Retain the existing manual read-only package validation.
 - Make the existing Required check finish after necessary delivery preparation; reuse native upload artifact IDs/digests and exact-source producer evidence. Keep signed current-main authority, historical stable review scope, immutable registry bytes and required publication readbacks.
 - Run Docker publication in parallel with Python/Rust after corresponding source admission; do not repeat the release tester build. Restore safe SemVer prerelease / PEP 440 handling and isolate Docker latest, GitHub Latest and stable Pages/Browser from RC publication.
-- Require a complete version diff and regression review before main promotion. Preserve algorithms, numerical semantics, supported platforms and dependency pins. Actual RC publication and comparable end-to-end timing remain unverified until the signed RC run and registry readbacks succeed.
+- Require a complete version diff and regression review before main promotion. Preserve algorithms, numerical semantics, supported platforms and dependency pins. The signed RC1 publisher [47294087523](https://github.com/PhysicsQoo/QuPRS/actions/runs/47294087523) published the prerelease on 2026-12-04 after a transient source readback failure and failed-job rerun; RC2 addressed the observed gap.
 
 ## v0.18.3 — CI efficiency, reliability and release simplification (candidate)
 

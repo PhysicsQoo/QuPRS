@@ -473,9 +473,11 @@ def main():
     a.output.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     markdown = [
         "## CodSpeed same-SHA cross-instrument v2",
-        f"- HEAD: \`{a.head_sha}\`; base: \`{a.base_sha or '(baseline only)'}\`",
+        f"- HEAD: `{a.head_sha}`; base: `{a.base_sha or '(baseline only)'}`",
         f"- Canonical: 32/32 original CPU Simulation IDs plus "
         f"{result['qasm261_addon_count']} versioned QASM261 IDs across five shards",
+        f"- Completed API verification: {result['simulation_completed_verification_count']}/{result['simulation_total_count']}; "
+        f"incomplete: {result['simulation_incomplete_count']}; external print-limited: {result['simulation_print_limited_count']}",
         f"- Native Rust: {result['native_core_expected_count']} benchmark identities uploaded; numeric metrics only in CodSpeed",
         f"- Solver-inclusive: {result['walltime_paired_cases']} measured pairs "
         f"of {result['walltime_registered_cases']} registered cases; "

@@ -51,11 +51,11 @@ on:
         required: false
         default: false
       pilot_group:
-        description: 'Select legacy eight or seven new paper-gap cases'
+        description: 'Select one Bra-CX source arm per CodSpeed run'
         type: choice
         required: false
-        default: legacy_eight
-        options: [legacy_eight, paper_gap]
+        default: baseline
+        options: [baseline, candidate]
       include_python_core:
         description: 'Add opt-in pure Python core CodSpeed microbenchmark'
         type: boolean
@@ -1184,6 +1184,7 @@ jobs:
     env:
       BASE: 92f95691de8382f4d6cc70ac05654b859efec282
       CANDIDATE: bb6a88e56ab8fe99e1f2b7b727c8bf67397f8256
+      BRA_ARM: ${{ inputs.pilot_group }}
       BINARY_DIR: src/QuPRS/utils
       QUPRS_SOLVER_INCLUSIVE_SIMULATION: '1'
     steps:
@@ -1238,14 +1239,21 @@ jobs:
           python -c 'from pathlib import Path; import os,xml.etree.ElementTree as E; r=E.parse(Path("bra-cx-receipts")/(os.environ["BRA_ARM"]+".xml")); t=r.findall(".//testcase"); assert len(t)==2 and all(not list(x.findall("skipped")+x.findall("failure")+x.findall("error")) for x in t)'
           SH
           chmod +x "$RUNNER_TEMP/measure-bra-arm"
-      - name: Build baseline
-        run: '"$RUNNER_TEMP/prepare-bra-arm" "$BASE"'
-      - name: Measure baseline on existing RR and QWalk4 cases
-        id: base
+      - name: Build selected source arm
+        run: |
+          set -euo pipefail
+          case "$BRA_ARM" in
+            baseline) ref="$BASE" ;;
+            candidate) ref="$CANDIDATE" ;;
+            *) exit 2 ;;
+          esac
+          printf 'measurement_arm=%s\nmeasurement_ref=%s\nimage=%s %s\n' "$BRA_ARM" "$ref" "$ImageOS" "$ImageVersion" >> bra-cx-receipts/source.txt
+          "$RUNNER_TEMP/prepare-bra-arm" "$ref"
+      - name: Measure selected arm on existing RR and QWalk4 cases
+        id: measurement
         uses: ./.github/actions/run-codspeed
         env:
-          BRA_ARM: base
-          QUPRS_CODSPEED_EXPORT: ${{ github.workspace }}/bra-cx-receipts/base.json
+          QUPRS_CODSPEED_EXPORT: ${{ github.workspace }}/bra-cx-receipts/${{ inputs.pilot_group }}.json
         with:
           gh-matrix: '{}'
           gh-strategy: '{}'
@@ -1254,30 +1262,13 @@ jobs:
           exclude-allocations: 'false'
           simulation-track-subprocess: 'true'
           run: bash "$RUNNER_TEMP/measure-bra-arm"
-      - name: Build one-line candidate
-        run: '"$RUNNER_TEMP/prepare-bra-arm" "$CANDIDATE"'
-      - name: Measure candidate on the same runner
-        id: candidate
-        uses: ./.github/actions/run-codspeed
-        env:
-          BRA_ARM: candidate
-          QUPRS_CODSPEED_EXPORT: ${{ github.workspace }}/bra-cx-receipts/candidate.json
-        with:
-          gh-matrix: '{}'
-          gh-strategy: '{}'
-          mode: simulation
-          cycle-estimation: 'true'
-          exclude-allocations: 'false'
-          simulation-track-subprocess: 'true'
-          run: bash "$RUNNER_TEMP/measure-bra-arm"
-      - name: Record CodSpeed run IDs
+      - name: Record CodSpeed run ID
         if: always()
         env:
-          BASE_RUN: ${{ steps.base.outputs.run-id }}
-          CANDIDATE_RUN: ${{ steps.candidate.outputs.run-id }}
+          MEASUREMENT_RUN: ${{ steps.measurement.outputs.run-id }}
         run: |
           mkdir -p bra-cx-receipts
-          printf 'baseline=%s\ncandidate=%s\n' "$BASE_RUN" "$CANDIDATE_RUN" | tee bra-cx-receipts/runs.txt >> "$GITHUB_STEP_SUMMARY"
+          printf '%s=%s\n' "$BRA_ARM" "$MEASUREMENT_RUN" | tee bra-cx-receipts/runs.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

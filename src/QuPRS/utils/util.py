@@ -85,13 +85,17 @@ def algebraic_to_logical(expr: sp.Expr | se.Expr) -> sp.Expr:
 
 
 @tracked_lru_cache(maxsize=524288)
-def _process_term_cached(term: se.Expr, mod_coeffs, linearize, drop_small, rr_tolerance):
-    """Return (normalized term, tolerance-discarded flag).
+def _process_term_cached(term: se.Expr, mod_coeffs, linearize, drop_small, rr_tolerance, keep_phase):
+    """Return (term, tolerance-discarded flag, deferred scalar flag).
 
     The flag is cached *with* the result: an LRU cache hit must not erase
     per-call approximation provenance. Exact modulo reductions do not count
     as numerical approximations.
     """
+    # Cache scalar detection along with term normalization: repeated phase
+    # monomials must not rebuild their free-symbol sets on every expression.
+    if keep_phase and not term.free_symbols:
+        return term, False, True
     tolerance = rr_tolerance if drop_small else 0
 
     if term.is_Mul:
@@ -118,19 +122,19 @@ def _process_term_cached(term: se.Expr, mod_coeffs, linearize, drop_small, rr_to
         if mod_coeffs and not pi_flag:
             coeff = coeff % mod_coeffs
             if coeff <= tolerance or coeff >= mod_coeffs - tolerance:
-                return se.S.Zero, bool(drop_small and coeff != 0)
+                return se.S.Zero, bool(drop_small and coeff != 0), False
 
-        return se.Mul(coeff, *noncoeffs), False
+        return se.Mul(coeff, *noncoeffs), False, False
     elif term.is_Number:
         term = term % mod_coeffs
         if term <= tolerance or term >= mod_coeffs - tolerance:
-            return se.S.Zero, bool(drop_small and term != 0)
-        return term, False
+            return se.S.Zero, bool(drop_small and term != 0), False
+        return term, False, False
     else:
         if mod_coeffs == 1:
-            return se.S.Zero, False
+            return se.S.Zero, False, False
         else:
-            return term, False
+            return term, False, False
 
 
 def process_term(term: se.Expr, mod_coeffs=1, linearize=True, drop_small=True, *, rr_tolerance=None):
@@ -144,7 +148,7 @@ def process_term(term: se.Expr, mod_coeffs=1, linearize=True, drop_small=True, *
         tol = 0.0
     else:
         tol = current_rr_tolerance() if rr_tolerance is None else validate_rr_tolerance(rr_tolerance)
-    value, dropped = _process_term_cached(term, mod_coeffs, linearize, drop_small, tol)
+    value, dropped, _ = _process_term_cached(term, mod_coeffs, linearize, drop_small, tol, False)
     if dropped:
         record_rr_approximation()
     return value
@@ -162,12 +166,12 @@ def _reduce_expression_cached(
         scalar = se.S.Zero
         discarded = False
         for term in expanded_expr.args:
-            if keep_phase and not term.free_symbols:
+            value, dropped, is_scalar = _process_term_cached(
+                term, mod_coeffs, linearize, drop_small, rr_tolerance, keep_phase
+            )
+            if is_scalar:
                 scalar += term
                 continue
-            value, dropped = _process_term_cached(
-                term, mod_coeffs, linearize, drop_small, rr_tolerance
-            )
             normalized.append(value)
             discarded |= dropped
         if scalar != se.S.Zero:
@@ -176,16 +180,16 @@ def _reduce_expression_cached(
             # normalization instead of passing an Add to the term processor.
             scalar_terms = scalar.args if scalar.is_Add else (scalar,)
             for term in scalar_terms:
-                value, _ = _process_term_cached(
-                    term, mod_coeffs, linearize, False, rr_tolerance
+                value, _, _ = _process_term_cached(
+                    term, mod_coeffs, linearize, False, rr_tolerance, False
                 )
                 normalized.append(value)
         result = se.Add(*normalized)
     else:
         is_scalar = keep_phase and not expanded_expr.free_symbols
-        result, discarded = _process_term_cached(
+        result, discarded, _ = _process_term_cached(
             expanded_expr, mod_coeffs, linearize,
-            False if is_scalar else drop_small, rr_tolerance
+            False if is_scalar else drop_small, rr_tolerance, False
         )
     return result, discarded
 

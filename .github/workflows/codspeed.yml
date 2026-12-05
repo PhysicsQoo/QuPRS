@@ -449,6 +449,7 @@ jobs:
         if: matrix.shard_id == 0
         run: |
           python -m pytest -q test/test_codspeed_suite_compatibility.py test/test_codspeed_cross_instrument.py
+          QUPRS_RAWMOCS_ADMISSION=1 python -m pytest -q test/test_wmc_boundary_parity.py -k rawmocs
           python scripts/check_codspeed_shards.py
           python scripts/paper_corpus_audit.py --json "$RUNNER_TEMP/paper_corpus_sha256.json"
 

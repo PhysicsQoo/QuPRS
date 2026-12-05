@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from benchmarks.codspeed.simulation_addon import (
-    BACKENDS, CORPUS_VERSION, QASM261_CASES, QASM261_COUNT,
+    BACKENDS, CORPUS_VERSION, NEGATIVE_CASE_IDS, QASM261_CASES, QASM261_COUNT,
     QASM261_SHA256, QASM261_URIS, SOLVERS,
 )
 ROOT = Path(__file__).resolve().parents[1]
@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_additive_12_cpu_uri_identities_preserve_legacy_32():
     assert {case[0] for case in QASM261_CASES} == {
-        "grover4", "qaoa7", "qnn4", "qwalk3", "qpeinexact8", "wstate4",
+        "grover4", "qaoa7", "qnn4_negative", "qwalk3_negative", "qpeinexact8_negative", "wstate4_negative",
     }
     assert len(QASM261_URIS) == len(set(QASM261_URIS)) == QASM261_COUNT == 12
     assert hashlib.sha256(
@@ -33,6 +33,10 @@ def test_all_six_additive_pairs_match_qiskit261_source_manifest():
         ROOT / "benchmarks/MQTBench" / CORPUS_VERSION / "manifest.json"
     ).read_text(encoding="utf-8"))
     index = {row["file"]: row for row in manifest["files"]}
+    rotation = json.loads((
+        ROOT / "benchmarks/MQTBench" / CORPUS_VERSION / "random-rotation-manifest.json"
+    ).read_text(encoding="utf-8"))
+    faults = {row["file"]: row for row in rotation["cases"]}
     for case_id, filename, strategy, reverse in QASM261_CASES:
         row = index[filename]
         original = ROOT / "benchmarks/MQTBench" / filename
@@ -44,6 +48,15 @@ def test_all_six_additive_pairs_match_qiskit261_source_manifest():
         )
         assert hashlib.sha256(original.read_bytes()).hexdigest() == row["source_sha256"]
         assert hashlib.sha256(translated.read_bytes()).hexdigest() == row["generated_sha256"]
+        if case_id in NEGATIVE_CASE_IDS:
+            fault = faults[filename]
+            target = ROOT / fault["output_relative_path"]
+            assert target == ROOT / "benchmarks/MQTBench" / CORPUS_VERSION / "Random_Rotation" / filename
+            assert ROOT / fault["baseline_relative_path"] == translated
+            assert fault["baseline_qasm_sha256"] == row["generated_sha256"]
+            assert hashlib.sha256(target.read_bytes()).hexdigest() == fault["output_sha256"]
+            assert fault["expected_binary"] == "NEQ"
+            assert fault["science_diagnostic"]["status"] == "FLOAT64_FULL_OPERATOR_NEGATIVE_WITNESS"
 
 
 def test_additive_does_not_change_legacy_case_selection():

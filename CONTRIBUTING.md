@@ -87,6 +87,30 @@ tests. Do not compare CodSpeed Simulation modeled CPU time with Walltime
 seconds as if they were the same metric. Preserve historical baselines when
 benchmark coverage, solver versions or measurement environments change.
 
+### Dual-solver research experiments
+
+Every new QuPRS experiment with a solver-capable verification path must run
+**both GPMC and native RaWMoCS**. Run the baseline and candidate with each
+solver on the same pinned input pairs, exact source revision, verification
+strategy, default RR tolerance, verdict contract and resource budget.
+Record solver versions, working precision and actual dispatch. Do not add
+Ganak to this experimental performance matrix.
+
+Report correctness and completion by solver and arm before speed. An
+RR-only result is valid evidence about RR, but is not a solver invocation.
+Unknown verdicts, timeouts, errors and unavailable arms are not successful
+solver runs or speed observations; an absent arm leaves the comparison
+incomplete. A truly solver-free structural or oracle check may be reported
+separately, but is not a substitute for dual-solver E2E evidence.
+
+Use comparable, completed and correctness-checked CodSpeed E2E Simulation
+pairs for performance claims. Include parsing, reduction, route decisions,
+encoding, transport, solving and fallback in the measured path; disclose
+subprocess measurement limits. Compare each solver's baseline/candidate
+at fixed precision. Only directly rank solvers when precision, numerical
+contract, runner and instrumentation are also comparable. Preserve original
+historical receipts without retroactively claiming both solvers ran.
+
 ## User-facing changes and release notes
 
 A public pull request should describe the externally observable result, not

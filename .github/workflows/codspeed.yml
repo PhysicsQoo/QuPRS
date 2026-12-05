@@ -1179,7 +1179,7 @@ jobs:
   dag-corpus-build:
     name: Build fixed verifier for the complete DAG corpus
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.pilot_only && github.ref == 'refs/heads/experiment/dag-qwalk-hybrid-simulation' }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
       QUPRS_SOLVER_PROVISION: external
@@ -1212,8 +1212,12 @@ jobs:
   candidate-pilot:
     name: DAG full corpus (${{ matrix.shard }})
     needs: dag-corpus-build
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.pilot_only && github.ref == 'refs/heads/experiment/dag-qwalk-hybrid-simulation' }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
@@ -1233,7 +1237,14 @@ jobs:
         with:
           name: dag-corpus-fixed-binaries
           path: dag-corpus-bin
-      - name: Validate fixed artifacts and screen all pairs in this shard
+      - name: Restore the original semantic shard without rerunning solver arms
+        uses: actions/download-artifact@v4
+        with:
+          run-id: 47516801986
+          github-token: ${{ github.token }}
+          name: dag-corpus-semantic-${{ matrix.shard }}
+          path: dag-corpus-previous
+      - name: Validate fixed artifacts and replay encoder route only
         run: |
           set -euo pipefail
           (cd dag-corpus-bin; sha256sum -c SHA256SUMS; head -1 source.txt | grep -Fx "$GITHUB_SHA"; chmod +x gpmc dag_corpus_hybrid)

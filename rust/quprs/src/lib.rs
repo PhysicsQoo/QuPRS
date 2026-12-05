@@ -800,6 +800,13 @@ fn check_equivalence_with_distance_mode(
                 #[cfg(not(all(feature="research-factored-e2e", not(target_arch="wasm32"))))]
                 { false }
             };
+            #[cfg(feature = "research-factored-e2e")]
+            if std::env::var_os("DAG_ROUTE_ONLY").is_some() {
+                eprintln!("DAG_PROBE actual={} terms={}",
+                          if use_factored { "factored" } else { "flat" }, ps_miter.p.terms.len());
+                // Diagnostic-only: do not re-run the already captured solver arms.
+                anyhow::bail!("DAG_ROUTE_ONLY_COMPLETE");
+            }
             if !use_factored {
                 wmc_mgr.encode_trace(&ps_miter)?;
             }

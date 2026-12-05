@@ -16,7 +16,11 @@ fn main() -> anyhow::Result<()> {
     let opt = VerificationOptions { method: VerificationMethod::Hybrid,
         strategy, tool_name: args[1].clone(), timeout_secs: args[5].parse()?,
         ..Default::default() };
-    let r = check_equivalence_with_options(n, &left, &right, &opt)?;
+    let r = match check_equivalence_with_options(n, &left, &right, &opt) {
+        Err(err) if std::env::var_os("DAG_ROUTE_ONLY").is_some()
+            && err.to_string() == "DAG_ROUTE_ONLY_COMPLETE" => return Ok(()),
+        result => result?,
+    };
     println!("DAG_CHECK {} solver_invoked={}", r.status.as_str(), r.solver_invoked);
     Ok(())
 }

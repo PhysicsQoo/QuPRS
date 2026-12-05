@@ -83,26 +83,27 @@ def make_manifest():
     return sorted(cases.values(), key=lambda x: x["id"]), unmatched
 
 
-def one(case, tool, requested):
-    argv = [BIN, tool, case["strategy"], *case["inputs"], "12"]
-    env = dict(os.environ, DAG_PREFLIGHT="1", QUPRS_RESEARCH_ENCODER=requested)
+def probe_route(case):
+    argv = [BIN, "rawmocs", case["strategy"], *case["inputs"], "12"]
+    env = dict(os.environ, DAG_ROUTE_ONLY="1", QUPRS_RESEARCH_ENCODER="factored")
     with subprocess.Popen(argv, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                           text=True, start_new_session=True) as p:
         try:
             stdout, _ = p.communicate(timeout=16)
             rc = p.returncode
         except subprocess.TimeoutExpired:
-            os.killpg(p.pid, signal.SIGKILL)
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
             stdout, _ = p.communicate()
             rc = "watchdog_timeout"
-    marker = CHECK.search(stdout)
-    route = ROUTE.search(stdout)
-    status = marker[1] if marker else str(rc if isinstance(rc, str) else "execution_error")
-    return dict(solver=tool, requested=requested, rc=rc, status=status,
-                solver_invoked=bool(marker and marker[2] == "true"),
-                encoder=("factored" if route[1] == "true" else "flat") if route else "not_observed",
-                residual_terms=int(route[2]) if route else None,
-                weight_count=int(route[3]) if route else None, log=stdout[-2500:])
+    marker = re.search(r"DAG_PROBE actual=(flat|factored) terms=(\d+)", stdout)
+    check = CHECK.search(stdout)
+    status = (marker[1] if marker else
+              ("rr_only" if check and check[2] == "false" and check[1] in SOLVED
+               else str(rc) if isinstance(rc, str) else "indeterminate"))
+    return dict(status=status, terms=int(marker[2]) if marker else None, log=stdout[-2000:])
 
 
 def prepare(idx, shards):
@@ -113,14 +114,23 @@ def prepare(idx, shards):
         return
     rows = []
     config = ["options:", '  max-time: "5s"', "benchmarks:"]
+    previous = Path("dag-corpus-previous")
+    previous_summary = json.loads((previous / "coverage.json").read_text())
+    assert previous_summary["source_sha"] == "b90c3b3dd530e82c8c5f3548925de8e26a651c04"
+    assert (previous_summary["shard"], previous_summary["shards"]) == (idx, shards)
+    archived = [json.loads(line) for line in (previous / "preflight.jsonl").read_text().splitlines()]
+    assert len(archived) == len(cases[idx::shards])
     with (OUT / "preflight.jsonl").open("w") as log:
-        for case in cases[idx::shards]:
-            arms = [one(case, tool, arm) for tool, arm in ARM]
-            row = dict(**case, arms=arms)
+        for case, prior in zip(cases[idx::shards], archived, strict=True):
+            assert all(json.dumps(case[k]) == json.dumps(prior[k]) for k in case)
+            arms = prior["arms"]
+            assert len(arms) == 4 and [(a["solver"], a["requested"]) for a in arms] == list(ARM)
+            route = probe_route(case)
+            row = dict(**case, arms=arms, route_probe=route)
             rows.append(row)
             log.write(json.dumps(row) + "\n"); log.flush()
             for flat, factored in zip(arms[::2], arms[1::2]):
-                if (flat["encoder"], factored["encoder"]) != ("flat", "factored"):
+                if route["status"] != "factored":
                     continue
                 if not (flat["solver_invoked"] and factored["solver_invoked"]):
                     continue
@@ -141,7 +151,7 @@ def prepare(idx, shards):
                     wrapper.chmod(0o755)
                     config.extend([f"  - name: {json.dumps('dag-corpus-hybrid/'+label)}",
                                    f"    exec: {json.dumps('./'+str(wrapper))}"])
-            print(case["id"], *(f'{a["solver"]}/{a["requested"]}:{a["status"]}/{a["encoder"]}' for a in arms),flush=True)
+            print(case["id"], route["status"], *(f'{a["solver"]}/{a["requested"]}:{a["status"]}' for a in arms), flush=True)
     summary = dict(source_sha=SOURCE_SHA, corpus_pairs=len(cases), matrix_arms=len(cases)*4,
                    input_aliases=sum(len(c["labels"]) for c in cases),
                    unmatched_variant_paths=unmatched, shard=idx, shards=shards,

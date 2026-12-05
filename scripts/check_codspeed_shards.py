@@ -24,13 +24,15 @@ BENCHMARKS = (
 )
 NUM_SHARDS = 5
 CANONICAL_COUNT = 32
-ADDON_COUNT = 12
+from benchmarks.codspeed.simulation_addon import QASM261_COUNT as ADDON_COUNT
 TOTAL_COUNT = CANONICAL_COUNT + ADDON_COUNT
 ADDON_PREFIX = "benchmarks/codspeed/test_mqt_qasm261_simulation.py::"
-ADDON_SHA256 = "59d46eb951ca5280fddd19000ca14bfc45a71ea22717b178e76b76fd715e9a18"
+from benchmarks.codspeed.simulation_addon import QASM261_SHA256 as ADDON_SHA256
 # Immutable 8 Feynman + 24 MQT exact node IDs; changing any ID requires an
 # explicit benchmark-baseline migration, not merely preserving the count.
-CANONICAL_SHA256 = '7eb82617bf092c81c6a6bde6e8cd05cec9bab71879f17b2bf315c9c420c7c8ed'
+from benchmarks.codspeed.solver_inclusive_scope import SUITE_ID, canonical_uri
+from benchmarks.codspeed.suite_compat import load_catalog
+CANONICAL_SHA256 = next(s["canonical_legacy_identity_sha256"] for s in load_catalog()["suites"] if s["suite_id"] == SUITE_ID)
 
 
 def capture(destination: Path, shard: int | None) -> None:
@@ -67,6 +69,7 @@ def collect(destination: Path, shard: int | None) -> list[str]:
 
 
 def validate() -> None:
+    os.environ["QUPRS_SOLVER_INCLUSIVE_SIMULATION"] = "1"
     with tempfile.TemporaryDirectory() as temp:
         dest = Path(temp)
         whole = collect(dest / "whole.json", None)
@@ -74,8 +77,7 @@ def validate() -> None:
             raise SystemExit("Unsharded collection is empty or has duplicate node IDs")
         # Keep the main-published original 32 stable AND require every new
         # Qiskit 2.6.1 Level-0 URI as a separate additive identity.
-        from benchmarks.codspeed.solver_inclusive_scope import enabled, canonical_uri
-        canonical = [canonical_uri(uri) for uri in whole] if enabled() else whole
+        canonical = [canonical_uri(uri) for uri in whole]
         legacy = [uri for uri in canonical if uri.startswith(
             ("test/test_Feynman.py::", "test/test_MQT.py::"))]
         addon = [uri for uri in canonical if uri.startswith(ADDON_PREFIX)]
@@ -89,12 +91,12 @@ def validate() -> None:
             )
         if len(addon) != ADDON_COUNT or digest(addon) != ADDON_SHA256:
             raise SystemExit(
-                "QASM261 additive 12-node identity changed: "
+                f"QASM261 additive {ADDON_COUNT}-node identity changed: "
                 f"count={len(addon)}, sha256={digest(addon)}"
             )
         if len(whole) != TOTAL_COUNT:
             raise SystemExit(
-                f"Simulation requires 32 legacy + 12 QASM261 = {TOTAL_COUNT} "
+                f"Simulation requires 32 legacy + {ADDON_COUNT} QASM261 = {TOTAL_COUNT} "
                 f"unique identities; found {len(whole)}"
             )
         full = set(whole)

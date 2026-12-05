@@ -1,0 +1,25 @@
+{
+  "qiskit_version": "2.6.3",
+  "optimization_level": 2,
+  "basis_gates": [
+    "u3",
+    "cx"
+  ],
+  "seed_transpiler": 42,
+  "files": [
+    {
+      "file": "qwalk-noancilla_nativegates_ibm_qiskit_opt0_4.qasm",
+      "source_sha256": "a3f074906d631366b9de34d3aa372e3161fadf31730ddece0df56b7b9d0bda04",
+      "target_sha256": "0888707c57d9c8a48110a9bb95b48380a5a4c736f286c1a07f8455d7cad0e58d",
+      "phase_aligned_normalized_frobenius": 2.9505174355507943e-15,
+      "expected_binary": "EQ"
+    },
+    {
+      "file": "qpeinexact_nativegates_ibm_qiskit_opt0_8.qasm",
+      "source_sha256": "ce85b852f0b5918d0e067967a500003934867879a428242aa54dc16c0bf53703",
+      "target_sha256": "e2d8363bc418e01c782f6a15cab2dda2d76706cb85729d533ed6473ec3bd4356",
+      "phase_aligned_normalized_frobenius": 1.3853058072549727e-15,
+      "expected_binary": "EQ"
+    }
+  ]
+}

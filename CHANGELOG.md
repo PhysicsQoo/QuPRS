@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v0.18.5 — Primary solver benchmark coverage and numerical integrity
+
+- Expand routine API Simulation to 48 identities: ten MQTBench Hybrid families paired across GPMC/RaWMoCS and Python/Rust, plus eight solver-free RR controls. QNN4, W-state8, QWalk4 and QPE-inexact8 use source-pinned EQ pairs requiring actual WMC invocation. Preserve 44 native measurements and historical suite compatibility; Ganak remains an optional control.
+- Extend independent numerical-boundary coverage to admitted RaWMoCS Python and Rust (six cases); retain scalar and approximation provenance regression coverage. No verifier, solver or tolerance changes.
+- Retain five adaptive shards and reuse verified official RaWMoCS wheels; report completed API verification separately from incomplete and print-limited results. Post-merge CI verified 48/48 API cases and five successful shards. No demonstrated speedup is claimed; the experimental RR term-cache change was rejected.
+
 ## v0.18.4 — Release reliability and CI efficiency (candidate)
 
 - Consolidate the changes validated in RC1 and RC2: reuse exact pre-Tag delivery artifacts, eliminate redundant source/package matrices and obsolete release recovery paths, and complete the existing Required check only after delivery preparation.

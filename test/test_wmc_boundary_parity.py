@@ -1,7 +1,7 @@
 """WMC numerical-boundary parity: independent physics and count-policy oracles.
 
 Two explicitly separate kinds of evidence:
-* Actual Ganak/GPMC processes with Qiskit dense-operator physics oracles;
+* Actual GPMC/Ganak and admitted RaWMoCS with Qiskit dense-operator physics oracles;
 * Controlled external GPMC stdout to isolate the Python/Rust FLOATING COUNT
   classification boundary. A substituted WMC count is NOT a physics oracle.
 
@@ -21,7 +21,13 @@ from QuPRS.utils.util import algebraic_to_logical
 
 
 BACKENDS = ("python", "rust")
-SOLVERS = ("ganak", "gpmc")
+SOLVERS = (
+    "ganak", "gpmc",
+    pytest.param("rawmocs", marks=pytest.mark.skipif(
+        os.environ.get("QUPRS_RAWMOCS_ADMISSION") != "1",
+        reason="requires admitted RaWMoCS Python and native-feature wheels",
+    )),
+)
 
 
 @pytest.mark.parametrize("coefficient,logical", [(0, False), (1, True), (-1, False)])

@@ -78,3 +78,22 @@ def test_cache_hits_preserve_approximation_provenance_and_tolerance():
             assert rr_approximation_used() is False
         finally:
             finish_rr_approximation_tracking(token)
+
+
+def test_shared_terms_preserve_scalar_and_approximation_across_expression_cache_misses():
+    x, y, z = se.symbols("scalar_cache_x scalar_cache_y scalar_cache_z")
+    scalar = se.pi / 3 + _TINY
+    with scoped_rr_tolerance(1e-8):
+        for extra in (y, z):
+            # The expression changes, but its scalar and small coefficient
+            # recur in the term cache. Scalar preservation and approximation
+            # provenance must survive independently of expression cache hits.
+            token = begin_rr_approximation_tracking()
+            try:
+                assert reduce_expression(
+                    scalar + _TINY * x + extra / 2, preserve_scalar=True
+                ) == scalar + extra / 2
+                assert rr_approximation_used()
+            finally:
+                finish_rr_approximation_tracking(token)
+        assert reduce_expression(_TINY * x + _TINY) == se.S.Zero

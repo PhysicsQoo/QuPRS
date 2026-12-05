@@ -164,6 +164,103 @@
         "test/test_MQT.py",
         "benchmarks/codspeed/test_mqt_qasm261_simulation.py"
       ]
+    },
+    {
+      "suite_id": "quprs-solver-inclusive-simulation-44-v2",
+      "version": 2,
+      "state": "candidate-not-promoted",
+      "instrument": "simulation",
+      "measurement_scope": "verification_cpu_subprocess_included",
+      "simulation_track_subprocess": true,
+      "case_count": 44,
+      "shard_count": 5,
+      "canonical_legacy_identity_sha256": "7eb82617bf092c81c6a6bde6e8cd05cec9bab71879f17b2bf315c9c420c7c8ed",
+      "canonical_addon_identity_sha256": "43fbc5cbec40cf83bb62a799f78e69eb29de37fe86cb46c4574e80f680447276",
+      "uri_suffix": "_solver_inclusive_v1",
+      "test_paths": [
+        "test/test_Feynman.py",
+        "test/test_MQT.py",
+        "benchmarks/codspeed/test_mqt_qasm261_simulation.py"
+      ],
+      "addon_suite_id": "qiskit-2.6.1-opt0-v3-cpu"
+    },
+    {
+      "suite_id": "quprs-solver-inclusive-simulation-44-v3",
+      "version": 3,
+      "state": "candidate-not-promoted",
+      "instrument": "simulation",
+      "measurement_scope": "verification_cpu_subprocess_included",
+      "simulation_track_subprocess": true,
+      "case_count": 44,
+      "shard_count": 5,
+      "canonical_legacy_identity_sha256": "7eb82617bf092c81c6a6bde6e8cd05cec9bab71879f17b2bf315c9c420c7c8ed",
+      "canonical_addon_identity_sha256": "cce54ba7e20b3fa1afd57353a651f7a2e119295de0a7cc7119423cdc050b0031",
+      "uri_suffix": "_solver_inclusive_v1",
+      "test_paths": [
+        "test/test_Feynman.py",
+        "test/test_MQT.py",
+        "benchmarks/codspeed/test_mqt_qasm261_simulation.py"
+      ],
+      "addon_suite_id": "qiskit-2.6.1-opt0-v4-cpu"
+    },
+    {
+      "suite_id": "quprs-solver-inclusive-simulation-44-v4",
+      "version": 4,
+      "state": "candidate-not-promoted",
+      "instrument": "simulation",
+      "measurement_scope": "verification_cpu_subprocess_included",
+      "simulation_track_subprocess": true,
+      "case_count": 44,
+      "shard_count": 5,
+      "canonical_legacy_identity_sha256": "7eb82617bf092c81c6a6bde6e8cd05cec9bab71879f17b2bf315c9c420c7c8ed",
+      "canonical_addon_identity_sha256": "c7c0c74164a196f98694e9679773a53d8d750351ee566c1f4106560e912e9899",
+      "uri_suffix": "_solver_inclusive_v1",
+      "test_paths": [
+        "test/test_Feynman.py",
+        "test/test_MQT.py",
+        "benchmarks/codspeed/test_mqt_qasm261_simulation.py"
+      ],
+      "addon_suite_id": "mqtbench-mixed-v5-cpu"
+    },
+    {
+      "suite_id": "quprs-solver-inclusive-simulation-48-v5",
+      "version": 5,
+      "state": "candidate-not-promoted",
+      "instrument": "simulation",
+      "measurement_scope": "verification_cpu_subprocess_included",
+      "simulation_track_subprocess": true,
+      "case_count": 48,
+      "shard_count": 5,
+      "canonical_legacy_identity_sha256": "36b0f43adadd0961514156b93ebe4a1243f6e7858060e1eeaf7b3c53cf5f3f3a",
+      "canonical_addon_identity_sha256": "37d20c155e4abb3e58c0991a7f3ba393b2355ac717092e79178530a764288093",
+      "uri_suffix": "_solver_inclusive_v1",
+      "test_paths": [
+        "test/test_Feynman.py",
+        "test/test_MQT.py",
+        "benchmarks/codspeed/test_mqt_qasm261_simulation.py"
+      ],
+      "addon_suite_id": "mqtbench-mixed-v6-cpu",
+      "addon_case_count": 16
+    },
+    {
+      "suite_id": "quprs-solver-inclusive-simulation-48-v6",
+      "version": 6,
+      "state": "candidate-not-promoted",
+      "instrument": "simulation",
+      "measurement_scope": "verification_cpu_subprocess_included",
+      "simulation_track_subprocess": true,
+      "case_count": 48,
+      "shard_count": 5,
+      "canonical_legacy_identity_sha256": "36b0f43adadd0961514156b93ebe4a1243f6e7858060e1eeaf7b3c53cf5f3f3a",
+      "canonical_addon_identity_sha256": "771110d67d5695dae96e7adf7bcc6ef0f76de194bd32579617751fd1d13a4205",
+      "uri_suffix": "_solver_inclusive_v1",
+      "test_paths": [
+        "test/test_Feynman.py",
+        "test/test_MQT.py",
+        "benchmarks/codspeed/test_mqt_qasm261_simulation.py"
+      ],
+      "addon_suite_id": "mqtbench-eq-v7-cpu",
+      "addon_case_count": 16
     }
   ]
 }

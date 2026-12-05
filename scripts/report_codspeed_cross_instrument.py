@@ -62,8 +62,17 @@ def load_provenance(folder, family, *, expected_sha, mode=None, count=1):
     return matches
 
 
-from benchmarks.codspeed.solver_inclusive_scope import SUITE_ID as SOLVER_INCLUSIVE_SUITE, canonical_uri
+from benchmarks.codspeed.solver_inclusive_scope import (
+    SUITE_ID as SOLVER_INCLUSIVE_SUITE,
+    LEGACY_SUITE_ID as LEGACY_INCLUSIVE_SUITE,
+    PREVIOUS_SUITE_ID as PREVIOUS_INCLUSIVE_SUITE,
+    NEGATIVE_SUITE_ID as NEGATIVE_INCLUSIVE_SUITE,
+    MIXED_SUITE_ID as MIXED_INCLUSIVE_SUITE,
+    PRIMARY_MIXED_SUITE_ID as PRIMARY_MIXED_INCLUSIVE_SUITE,
+    canonical_uri,
+)
 from benchmarks.codspeed.outcome import classify
+from benchmarks.codspeed.simulation_addon import EQ_URIS, LEGACY_EQ_URIS, NEGATIVE_URIS, V3_NEGATIVE_URIS
 
 
 def validate_simulation(folder, sha, *, require_solver_inclusive=False, ci_costs=None, adaptive_plans=None, outcomes=None):
@@ -71,8 +80,11 @@ def validate_simulation(folder, sha, *, require_solver_inclusive=False, ci_costs
     scopes = {normalize_manifest(entry)["suite_id"] for entry in entries}
     if len(scopes) != 1:
         raise ValueError("mixed Simulation measurement scopes")
-    inclusive = scopes == {SOLVER_INCLUSIVE_SUITE}
-    if require_solver_inclusive and not inclusive:
+    inclusive = scopes in ({SOLVER_INCLUSIVE_SUITE}, {LEGACY_INCLUSIVE_SUITE}, {PREVIOUS_INCLUSIVE_SUITE}, {NEGATIVE_INCLUSIVE_SUITE}, {MIXED_INCLUSIVE_SUITE}, {PRIMARY_MIXED_INCLUSIVE_SUITE})
+    suite = next((s for s in load_catalog()["suites"] if s["suite_id"] in scopes), {})
+    case_count = suite.get("case_count", 44) if inclusive else 32 + QASM261_ADDON_COUNT
+    addon_count = suite.get("addon_case_count", QASM261_ADDON_COUNT)
+    if require_solver_inclusive and scopes != {SOLVER_INCLUSIVE_SUITE}:
         raise ValueError("required solver-inclusive Simulation scope absent")
     if inclusive and any(entry.get("simulation_track_subprocess") is not True for entry in entries):
         raise ValueError("solver-inclusive tracking contract missing")
@@ -120,7 +132,7 @@ def validate_simulation(folder, sha, *, require_solver_inclusive=False, ci_costs
                     if (row.get("quprs_completion") != classification or
                             row.get("quprs_completed_verification_sample") is not (classification == "DECISIVE")):
                         raise ValueError(f"{uri}: invalid completion classification")
-                if row.get("quprs_requested_solver") not in {"none", "gpmc", "ganak"}:
+                if row.get("quprs_requested_solver") not in {"none", "gpmc", "ganak", "rawmocs"}:
                     raise ValueError(f"{uri}: invalid solver identity")
                 if row["quprs_solver_invoked"] and row["quprs_requested_solver"] == "none":
                     raise ValueError(f"{uri}: untracked solver identity")
@@ -129,7 +141,7 @@ def validate_simulation(folder, sha, *, require_solver_inclusive=False, ci_costs
                 if original.startswith("test/test_Feynman.py::"):
                     requested = "none"
                 elif original.startswith(QASM261_PREFIX):
-                    requested = "gpmc"
+                    requested = original.rsplit("_", 2)[-2]
                 elif original.startswith("test/test_MQT.py::"):
                     requested = original.rsplit("-", 2)[-2]
                 else:
@@ -144,7 +156,19 @@ def validate_simulation(folder, sha, *, require_solver_inclusive=False, ci_costs
                     and any(f"[{name}.qasm-" in original for name in (
                         "grover-noancilla_nativegates_ibm_qiskit_opt0_4",
                         "vqe_nativegates_ibm_qiskit_opt0_4")))
-                if verdict == "not_equivalent" and not limited:
+                expected_negative = (
+                    (scopes in ({PRIMARY_MIXED_INCLUSIVE_SUITE}, {MIXED_INCLUSIVE_SUITE}) and original in NEGATIVE_URIS)
+                    or (scopes == {NEGATIVE_INCLUSIVE_SUITE} and original in V3_NEGATIVE_URIS)
+                )
+                expected_eq = (
+                    (scopes == {SOLVER_INCLUSIVE_SUITE} and original in EQ_URIS)
+                    or (scopes in ({PRIMARY_MIXED_INCLUSIVE_SUITE}, {MIXED_INCLUSIVE_SUITE}) and original in LEGACY_EQ_URIS)
+                )
+                if expected_eq and (verdict not in {"equivalent", "equivalent*"} or invoked is not True):
+                    raise ValueError(f"{uri}: expected decisive equivalence with WMC invocation")
+                if expected_negative and (verdict != "not_equivalent" or invoked is not True):
+                    raise ValueError(f"{uri}: expected decisive negative with WMC invocation")
+                if verdict == "not_equivalent" and not (limited or expected_negative):
                     raise ValueError(f"{uri}: unqualified negative verification result")
                 if outcomes is not None:
                     outcomes[uri] = {"verdict": verdict, "classification": classification,
@@ -169,21 +193,21 @@ def validate_simulation(folder, sha, *, require_solver_inclusive=False, ci_costs
     digest = lambda rows: hashlib.sha256(
         "\n".join(sorted(rows)).encode("utf-8")
     ).hexdigest()
-    if len(legacy) != 32 or digest(legacy) != CANONICAL_SHA:
+    if len(legacy) != 32 or digest(legacy) != suite.get("canonical_legacy_identity_sha256", CANONICAL_SHA):
         raise ValueError("incomplete canonical five-shard suite: original 32 CodSpeed benchmark identities changed")
     declared = [entry.get("simulation_addon") for entry in entries]
-    if inclusive and (len(measurements) != 44 or any(x is None for x in declared)):
-        raise ValueError("solver-inclusive scope requires all 44 original/additive identities")
+    if inclusive and (len(measurements) != case_count or any(x is None for x in declared)):
+        raise ValueError(f"solver-inclusive scope requires all {case_count} original/additive identities")
     if any(x is not None for x in declared):
-        expected = {"suite": QASM261_ADDON_ID,
-                    "count": QASM261_ADDON_COUNT,
-                    "identity_sha256": QASM261_ADDON_SHA}
+        expected = {"suite": suite.get("addon_suite_id", QASM261_ADDON_ID),
+                    "count": addon_count,
+                    "identity_sha256": suite.get("canonical_addon_identity_sha256", QASM261_ADDON_SHA)}
         if any(x != expected for x in declared):
             raise ValueError("QASM261 additive provenance mismatch across five shards")
-        if len(addon) != QASM261_ADDON_COUNT or digest(addon) != QASM261_ADDON_SHA:
-            raise ValueError("incomplete QASM261 additive 12-node Simulation identities")
-        if len(measurements) != 32 + QASM261_ADDON_COUNT:
-            raise ValueError("incomplete canonical five-shard suite: expected 44 identities")
+        if len(addon) != addon_count or digest(addon) != expected["identity_sha256"]:
+            raise ValueError(f"incomplete QASM261 additive {addon_count}-node Simulation identities")
+        if len(measurements) != case_count:
+            raise ValueError(f"incomplete canonical five-shard suite: expected {case_count} identities")
     elif addon or len(measurements) != 32:
         raise ValueError("unversioned Simulation cannot contain new/additive IDs")
     return measurements
@@ -449,9 +473,11 @@ def main():
     a.output.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     markdown = [
         "## CodSpeed same-SHA cross-instrument v2",
-        f"- HEAD: \`{a.head_sha}\`; base: \`{a.base_sha or '(baseline only)'}\`",
+        f"- HEAD: `{a.head_sha}`; base: `{a.base_sha or '(baseline only)'}`",
         f"- Canonical: 32/32 original CPU Simulation IDs plus "
         f"{result['qasm261_addon_count']} versioned QASM261 IDs across five shards",
+        f"- Completed API verification: {result['simulation_completed_verification_count']}/{result['simulation_total_count']}; "
+        f"incomplete: {result['simulation_incomplete_count']}; external print-limited: {result['simulation_print_limited_count']}",
         f"- Native Rust: {result['native_core_expected_count']} benchmark identities uploaded; numeric metrics only in CodSpeed",
         f"- Solver-inclusive: {result['walltime_paired_cases']} measured pairs "
         f"of {result['walltime_registered_cases']} registered cases; "

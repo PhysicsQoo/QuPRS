@@ -20,7 +20,8 @@ The historical 32- and 44-identity CodSpeed suites remain readable. The
 current primary-solver Simulation suite has **48** API identities: ten
 distinct MQTBench Hybrid pairs × GPMC/RaWMoCS × Python/Rust (40), plus four
 solver-free Feynman RR pairs × Python/Rust (8). QNN and W-state use source-pinned
-EQ pairs; QWalk and QPE-inexact use source-pinned NEQ pairs. Both primary
+EQ pairs; QWalk4 and QPE-inexact8 use source-pinned Qiskit 2.6.3 opt2
+`u3,cx` EQ pairs. Both primary
 solvers must actually be invoked for these four families. RR may legitimately
 terminate earlier for other Hybrid cases; the receipt distinguishes this
 from WMC coverage. Ganak is not a recurring timed solver arm, but remains

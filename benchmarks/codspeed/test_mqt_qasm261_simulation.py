@@ -4,12 +4,9 @@ This module runs as part of CodSpeed. All four additive pairs use GPMC and RaWMo
 The versioned solver-inclusive suite rotates overlapping families and tracks actual
 child Solver CPU; native WallTime remains the end-to-end acceptance metric.
 
-The original MQTBench input QASM
-remains unchanged; most targets use pinned Qiskit 2.6.1 Level-0 settings.
-Two non-equivalent fault pairs reuse the existing Random_Rotation corpus;
-two EQ pairs use the legacy transpiled targets to exercise RR + WMC.
-Ganak near-boundary print limitations are
-tracked separately and NEVER reported as a scientific equivalence PASS.
+All four independently corroborated EQ pairs must invoke WMC. Original
+MQTBench inputs remain unchanged; QWalk4 and QPE-inexact8 use pinned
+Qiskit 2.6.3 opt2 u3/cx targets; QNN4 and W-state8 use legacy targets.
 """
 from __future__ import annotations
 
@@ -19,10 +16,9 @@ from pathlib import Path
 import pytest
 from benchmarks.codspeed.solver_inclusive_scope import enabled, record_verification
 from QuPRS import check_equivalence
-from benchmarks.codspeed.outcome import classify, RESOURCE_LIMITS, INCONCLUSIVE
 
 from benchmarks.codspeed.simulation_addon import (
-    BACKENDS, CORPUS_VERSION, LEGACY_EQ_CASE_IDS, NEGATIVE_CASE_IDS, QASM261_CASES, QASM261_COUNT, QASM261_SUITE_ID, SOLVERS,
+    BACKENDS, EQ_CASE_IDS, LEGACY_EQ_CASE_IDS, OPTIMIZED_CORPUS, QASM261_CASES, QASM261_COUNT, QASM261_SUITE_ID, SOLVERS,
 )
 
 ROOT = Path(__file__).resolve().parents[2] / "benchmarks" / "MQTBench"
@@ -30,9 +26,8 @@ ROOT = Path(__file__).resolve().parents[2] / "benchmarks" / "MQTBench"
 
 def verify_additive_pair(case_id, filename, strategy, reverse, solver, backend):
     original = ROOT / filename
-    target_dir = "Random_Rotation" if case_id in NEGATIVE_CASE_IDS else "h,ry,rz,cx"
-    target_root = ROOT if case_id in LEGACY_EQ_CASE_IDS else ROOT / CORPUS_VERSION
-    target = target_root / target_dir / filename
+    target = (ROOT / "h,ry,rz,cx" / filename if case_id in LEGACY_EQ_CASE_IDS
+              else ROOT / OPTIMIZED_CORPUS / "u3,cx" / filename)
     if not original.is_file() or not target.is_file():
         raise FileNotFoundError(f"Unpinned QASM261 pair: {original}, {target}")
     left, right = (target, original) if reverse else (original, target)
@@ -69,7 +64,7 @@ def test_versioned_mqt_simulation(
     verdict = str(result.equivalent)
     metadata = {
         "benchmark_suite": QASM261_SUITE_ID,
-        "source_corpus": "legacy-mqtbench" if case_id in LEGACY_EQ_CASE_IDS else CORPUS_VERSION,
+        "source_corpus": "legacy-mqtbench" if case_id in LEGACY_EQ_CASE_IDS else OPTIMIZED_CORPUS,
         "case_id": case_id, "solver": solver, "backend": backend,
         "method": "hybrid", "strategy": strategy, "reverse": reverse,
         "observed_verdict": verdict,
@@ -78,37 +73,10 @@ def test_versioned_mqt_simulation(
         "wmc_print_resolution_distance": str(
             getattr(result, "wmc_print_resolution_distance", None)),
     }
-    if case_id in NEGATIVE_CASE_IDS:
-        assert verdict == "not_equivalent", (case_id, backend, verdict)
-        assert result.wmc_solver_invoked is True, (case_id, backend, "WMC not invoked")
-        metadata["verification_status"] = "NEQ_OBSERVED"
-    elif case_id in LEGACY_EQ_CASE_IDS:
-        assert verdict in {"equivalent", "equivalent*"}, (case_id, backend, verdict)
-        assert result.wmc_solver_invoked is True, (case_id, backend, "WMC not invoked")
-        metadata["verification_status"] = "EQ_OBSERVED"
-    elif verdict in {"equivalent", "equivalent*"}:
-        metadata["verification_status"] = "EQ_OBSERVED"
-    elif enabled() and verdict in (RESOURCE_LIMITS | INCONCLUSIVE):
-        metadata["verification_status"] = classify(verdict)
-        metadata["completed_verification_sample"] = False
-    elif verdict == "not_equivalent" and solver == "ganak":
-        resolution = getattr(result, "wmc_print_resolution_distance", None)
-        tolerance = getattr(result, "approximate_distance_tolerance", 1e-8)
-        # Source-matched GPMC positives were independently established in
-        # experiment/tacas26-paper-reproduction, 48/48 for these six source
-        # circuits. This condition records Ganak output resolution limits,
-        # never converts Ganak's actual NEQ to EQ.
-        assert getattr(result, "wmc_solver_invoked", False) is True
-        assert resolution is not None and resolution > tolerance, (
-            "Unexpected Ganak negative without a demonstrated precision limit",
-            case_id, backend, verdict, resolution, tolerance,
-        )
-        metadata["verification_status"] = "CONDITIONAL_GANAK_PRINT_LIMIT"
-    else:
-        pytest.fail(
-            f"Unexpected QASM261 verdict for {case_id}/{backend}/{solver}: "
-            f"{verdict} (not a comparable successful Simulation case)"
-        )
+    assert case_id in EQ_CASE_IDS
+    assert verdict in {"equivalent", "equivalent*"}, (case_id, backend, solver, verdict)
+    assert result.wmc_solver_invoked is True, (case_id, backend, solver, "WMC not invoked")
+    metadata["verification_status"] = "EQ_OBSERVED"
     benchmark.extra_info.update(metadata)
 
 

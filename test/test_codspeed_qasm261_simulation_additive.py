@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from benchmarks.codspeed.simulation_addon import (
-    BACKENDS, CORPUS_VERSION, LEGACY_EQ_CASE_IDS, NEGATIVE_CASE_IDS, QASM261_CASES, QASM261_COUNT,
+    BACKENDS, CORPUS_VERSION, LEGACY_EQ_CASE_IDS, OPTIMIZED_EQ_CASE_IDS, OPTIMIZED_CORPUS, QASM261_CASES, QASM261_COUNT,
     QASM261_SHA256, QASM261_URIS, SOLVERS,
 )
 ROOT = Path(__file__).resolve().parents[1]
@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_additive_primary_solver_matrix_preserves_base_count():
     assert {case[0] for case in QASM261_CASES} == {
-        "qnn4_legacy_eq", "qwalk3_negative", "qpeinexact8_negative", "wstate8_legacy_eq",
+        "qnn4_legacy_eq", "qwalk4_opt2_eq", "qpeinexact8_opt2_eq", "wstate8_legacy_eq",
     }
     assert len(QASM261_URIS) == len(set(QASM261_URIS)) == QASM261_COUNT == 16
     assert hashlib.sha256(
@@ -33,10 +33,13 @@ def test_all_four_additive_pairs_match_pinned_source():
         ROOT / "benchmarks/MQTBench" / CORPUS_VERSION / "manifest.json"
     ).read_text(encoding="utf-8"))
     index = {row["file"]: row for row in manifest["files"]}
-    rotation = json.loads((
-        ROOT / "benchmarks/MQTBench" / CORPUS_VERSION / "random-rotation-manifest.json"
-    ).read_text(encoding="utf-8"))
-    faults = {row["file"]: row for row in rotation["cases"]}
+    optimized_root = ROOT / "benchmarks/MQTBench" / OPTIMIZED_CORPUS
+    optimized = json.loads((optimized_root / "manifest.json").read_text())
+    assert optimized["qiskit_version"] == "2.6.3"
+    assert optimized["optimization_level"] == 2
+    assert optimized["basis_gates"] == ["u3", "cx"]
+    assert optimized["seed_transpiler"] == 42
+    optimized_index = {row["file"]: row for row in optimized["files"]}
     # Existing legacy-transpiled targets, independently verified up to global phase.
     legacy_eq_hashes = {
         "qnn4_legacy_eq": "4d83b6a6aaed9ff67afadb391568410cc381ca1251a423720bb547d48add5f27",
@@ -52,21 +55,24 @@ def test_all_four_additive_pairs_match_pinned_source():
             legacy_target = ROOT / "benchmarks/MQTBench/h,ry,rz,cx" / filename
             assert hashlib.sha256(legacy_target.read_bytes()).hexdigest() == legacy_eq_hashes[case_id]
             continue
-        translated = ROOT / row["generated_path"]
-        assert translated == (
-            ROOT / "benchmarks/MQTBench" / CORPUS_VERSION
-            / "h,ry,rz,cx" / filename
-        )
-        assert hashlib.sha256(translated.read_bytes()).hexdigest() == row["generated_sha256"]
-        if case_id in NEGATIVE_CASE_IDS:
-            fault = faults[filename]
-            target = ROOT / fault["output_relative_path"]
-            assert target == ROOT / "benchmarks/MQTBench" / CORPUS_VERSION / "Random_Rotation" / filename
-            assert ROOT / fault["baseline_relative_path"] == translated
-            assert fault["baseline_qasm_sha256"] == row["generated_sha256"]
-            assert hashlib.sha256(target.read_bytes()).hexdigest() == fault["output_sha256"]
-            assert fault["expected_binary"] == "NEQ"
-            assert fault["science_diagnostic"]["status"] == "FLOAT64_FULL_OPERATOR_NEGATIVE_WITNESS"
+        assert case_id in OPTIMIZED_EQ_CASE_IDS
+        entry = optimized_index[filename]
+        target = optimized_root / "u3,cx" / filename
+        assert hashlib.sha256(original.read_bytes()).hexdigest() == entry["source_sha256"]
+        assert hashlib.sha256(target.read_bytes()).hexdigest() == entry["target_sha256"]
+        assert entry["expected_binary"] == "EQ"
+        assert 0 <= entry["phase_aligned_normalized_frobenius"] < 1e-10
+        # Independent source-unitary check outside the measured verifier.
+        import numpy as np
+        from qiskit import qasm2
+        from qiskit.quantum_info import Operator
+        left = Operator(qasm2.load(str(original))).data
+        right = Operator(qasm2.load(str(target))).data
+        phase = np.vdot(left, right)
+        assert abs(phase) > 0
+        phase /= abs(phase)
+        assert np.linalg.norm(right - phase * left) / np.sqrt(len(left)) < 1e-10
+
 
 
 def test_additive_does_not_change_legacy_case_selection():

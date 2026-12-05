@@ -238,29 +238,31 @@ def test_cross_instrument_accepts_only_explicit_legacy_base_capability_gap(
         module.produce(tmp_path, SHA, BASE)
 
 
-@pytest.mark.parametrize("version", [1, 2, 3, 4, 5])
+@pytest.mark.parametrize("version", [1, 2, 3, 4, 5, 6])
 def test_solver_inclusive_migration_is_fail_closed(tmp_path, monkeypatch, version):
-    current = version == 5
-    from benchmarks.codspeed.simulation_addon import QASM261_COUNT, QASM261_URIS, QASM261_NODE_PREFIX, LEGACY_EQ_URIS, NEGATIVE_URIS, V3_NEGATIVE_URIS, BACKENDS
-    from benchmarks.codspeed.solver_inclusive_scope import SUITE_ID, LEGACY_SUITE_ID, PREVIOUS_SUITE_ID, NEGATIVE_SUITE_ID, MIXED_SUITE_ID, SUFFIX, canonical_uri
+    current = version == 6
+    from benchmarks.codspeed.simulation_addon import QASM261_COUNT, QASM261_URIS, QASM261_NODE_PREFIX, EQ_URIS, LEGACY_EQ_URIS, NEGATIVE_URIS, V3_NEGATIVE_URIS, BACKENDS
+    from benchmarks.codspeed.solver_inclusive_scope import SUITE_ID, LEGACY_SUITE_ID, PREVIOUS_SUITE_ID, NEGATIVE_SUITE_ID, MIXED_SUITE_ID, PRIMARY_MIXED_SUITE_ID, SUFFIX, canonical_uri
     from benchmarks.codspeed.suite_compat import load_catalog, suite_spec_digest
     fixture_tree(tmp_path, monkeypatch)
-    selected_suite = {1: LEGACY_SUITE_ID, 2: PREVIOUS_SUITE_ID, 3: NEGATIVE_SUITE_ID, 4: MIXED_SUITE_ID, 5: SUITE_ID}[version]
+    selected_suite = {1: LEGACY_SUITE_ID, 2: PREVIOUS_SUITE_ID, 3: NEGATIVE_SUITE_ID, 4: MIXED_SUITE_ID, 5: PRIMARY_MIXED_SUITE_ID, 6: SUITE_ID}[version]
     suite = next(s for s in load_catalog()["suites"] if s["suite_id"] == selected_suite)
     addon_id = suite.get("addon_suite_id", "qiskit-2.6.1-opt0-v2-cpu")
     addon_uris = QASM261_URIS if current else tuple(
-        f"{QASM261_NODE_PREFIX}[q261_{case}_gpmc_{backend}]"
+        f"{QASM261_NODE_PREFIX}[q261_{case}_{solver}_{backend}]"
         for case in {
             1: ("ghz32", "graphstate16", "grover4", "qaoa7", "qft16", "vqe4"),
             2: ("qnn4", "qwalk3", "grover4", "qaoa7", "qpeinexact8", "wstate4"),
             3: ("qnn4_negative", "qwalk3_negative", "grover4", "qaoa7", "qpeinexact8_negative", "wstate4_negative"),
             4: ("qnn4_legacy_eq", "qwalk3_negative", "grover4", "qaoa7", "qpeinexact8_negative", "wstate8_legacy_eq"),
+            5: ("qnn4_legacy_eq", "qwalk3_negative", "qpeinexact8_negative", "wstate8_legacy_eq"),
         }[version]
+        for solver in (("gpmc", "rawmocs") if version == 5 else ("gpmc",))
         for backend in BACKENDS
     )
     addon_digest = suite["canonical_addon_identity_sha256"]
-    negative_uris = V3_NEGATIVE_URIS if version == 3 else NEGATIVE_URIS if version >= 4 else frozenset()
-    eq_uris = LEGACY_EQ_URIS if version >= 4 else frozenset()
+    negative_uris = V3_NEGATIVE_URIS if version == 3 else NEGATIVE_URIS if version in (4, 5) else frozenset()
+    eq_uris = EQ_URIS if current else LEGACY_EQ_URIS if version >= 4 else frozenset()
 
     def rewrite(shard, mutate_payload=lambda x: None, mutate_manifest=lambda x: None):
         folder = tmp_path / f"quprs-sha-simulation-{shard}"
@@ -281,7 +283,7 @@ def test_solver_inclusive_migration_is_fail_closed(tmp_path, monkeypatch, versio
             metadata = {}
             for row in decoded["benchmarks"]:
                 original = row["uri"]
-                if current and original.startswith("test/test_MQT.py::"):
+                if version >= 5 and original.startswith("test/test_MQT.py::"):
                     original = original.replace("-ganak-", "-rawmocs-")
                 head, sep, tail = original.partition("[")
                 uri = head + SUFFIX + sep + tail
@@ -315,10 +317,9 @@ def test_solver_inclusive_migration_is_fail_closed(tmp_path, monkeypatch, versio
     payload = folder / "simulation-0.json"
     saved_manifest, saved_payload = manifest.read_bytes(), payload.read_bytes()
     if current:
-        # Exercise both positive and negative mandatory-WMC admission.
+        # Exercise mandatory-WMC admission for active EQ pairs.
         for uris, wrong_verdict, expected in (
             (eq_uris, "not_equivalent", "equivalence"),
-            (negative_uris, "equivalent", "negative"),
         ):
             shard = next(i % 5 for i, uri in enumerate(addon_uris) if uri in uris)
             case_folder = tmp_path / f"quprs-sha-simulation-{shard}"

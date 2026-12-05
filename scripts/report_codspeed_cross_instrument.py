@@ -68,10 +68,11 @@ from benchmarks.codspeed.solver_inclusive_scope import (
     PREVIOUS_SUITE_ID as PREVIOUS_INCLUSIVE_SUITE,
     NEGATIVE_SUITE_ID as NEGATIVE_INCLUSIVE_SUITE,
     MIXED_SUITE_ID as MIXED_INCLUSIVE_SUITE,
+    PRIMARY_MIXED_SUITE_ID as PRIMARY_MIXED_INCLUSIVE_SUITE,
     canonical_uri,
 )
 from benchmarks.codspeed.outcome import classify
-from benchmarks.codspeed.simulation_addon import LEGACY_EQ_URIS, NEGATIVE_URIS, V3_NEGATIVE_URIS
+from benchmarks.codspeed.simulation_addon import EQ_URIS, LEGACY_EQ_URIS, NEGATIVE_URIS, V3_NEGATIVE_URIS
 
 
 def validate_simulation(folder, sha, *, require_solver_inclusive=False, ci_costs=None, adaptive_plans=None, outcomes=None):
@@ -79,7 +80,7 @@ def validate_simulation(folder, sha, *, require_solver_inclusive=False, ci_costs
     scopes = {normalize_manifest(entry)["suite_id"] for entry in entries}
     if len(scopes) != 1:
         raise ValueError("mixed Simulation measurement scopes")
-    inclusive = scopes in ({SOLVER_INCLUSIVE_SUITE}, {LEGACY_INCLUSIVE_SUITE}, {PREVIOUS_INCLUSIVE_SUITE}, {NEGATIVE_INCLUSIVE_SUITE}, {MIXED_INCLUSIVE_SUITE})
+    inclusive = scopes in ({SOLVER_INCLUSIVE_SUITE}, {LEGACY_INCLUSIVE_SUITE}, {PREVIOUS_INCLUSIVE_SUITE}, {NEGATIVE_INCLUSIVE_SUITE}, {MIXED_INCLUSIVE_SUITE}, {PRIMARY_MIXED_INCLUSIVE_SUITE})
     suite = next((s for s in load_catalog()["suites"] if s["suite_id"] in scopes), {})
     case_count = suite.get("case_count", 44) if inclusive else 32 + QASM261_ADDON_COUNT
     addon_count = suite.get("addon_case_count", QASM261_ADDON_COUNT)
@@ -156,10 +157,13 @@ def validate_simulation(folder, sha, *, require_solver_inclusive=False, ci_costs
                         "grover-noancilla_nativegates_ibm_qiskit_opt0_4",
                         "vqe_nativegates_ibm_qiskit_opt0_4")))
                 expected_negative = (
-                    (scopes in ({SOLVER_INCLUSIVE_SUITE}, {MIXED_INCLUSIVE_SUITE}) and original in NEGATIVE_URIS)
+                    (scopes in ({PRIMARY_MIXED_INCLUSIVE_SUITE}, {MIXED_INCLUSIVE_SUITE}) and original in NEGATIVE_URIS)
                     or (scopes == {NEGATIVE_INCLUSIVE_SUITE} and original in V3_NEGATIVE_URIS)
                 )
-                expected_eq = scopes in ({SOLVER_INCLUSIVE_SUITE}, {MIXED_INCLUSIVE_SUITE}) and original in LEGACY_EQ_URIS
+                expected_eq = (
+                    (scopes == {SOLVER_INCLUSIVE_SUITE} and original in EQ_URIS)
+                    or (scopes in ({PRIMARY_MIXED_INCLUSIVE_SUITE}, {MIXED_INCLUSIVE_SUITE}) and original in LEGACY_EQ_URIS)
+                )
                 if expected_eq and (verdict not in {"equivalent", "equivalent*"} or invoked is not True):
                     raise ValueError(f"{uri}: expected decisive equivalence with WMC invocation")
                 if expected_negative and (verdict != "not_equivalent" or invoked is not True):

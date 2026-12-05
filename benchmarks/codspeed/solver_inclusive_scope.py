@@ -5,7 +5,8 @@ LEGACY_SUITE_ID="quprs-solver-inclusive-simulation-44-v1"
 PREVIOUS_SUITE_ID="quprs-solver-inclusive-simulation-44-v2"
 NEGATIVE_SUITE_ID="quprs-solver-inclusive-simulation-44-v3"
 MIXED_SUITE_ID="quprs-solver-inclusive-simulation-44-v4"
-SUITE_ID="quprs-solver-inclusive-simulation-48-v5"
+PRIMARY_MIXED_SUITE_ID="quprs-solver-inclusive-simulation-48-v5"
+SUITE_ID="quprs-solver-inclusive-simulation-48-v6"
 # Per-case measurement scope is unchanged; preserve the URI of retained cases.
 SUFFIX="_solver_inclusive_v1"
 def enabled():

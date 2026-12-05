@@ -27,7 +27,7 @@ CANONICAL_COUNT = 32
 ADDON_COUNT = 12
 TOTAL_COUNT = CANONICAL_COUNT + ADDON_COUNT
 ADDON_PREFIX = "benchmarks/codspeed/test_mqt_qasm261_simulation.py::"
-ADDON_SHA256 = "59d46eb951ca5280fddd19000ca14bfc45a71ea22717b178e76b76fd715e9a18"
+from benchmarks.codspeed.simulation_addon import QASM261_SHA256 as ADDON_SHA256
 # Immutable 8 Feynman + 24 MQT exact node IDs; changing any ID requires an
 # explicit benchmark-baseline migration, not merely preserving the count.
 CANONICAL_SHA256 = '7eb82617bf092c81c6a6bde6e8cd05cec9bab71879f17b2bf315c9c420c7c8ed'

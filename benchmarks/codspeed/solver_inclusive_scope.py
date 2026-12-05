@@ -1,7 +1,11 @@
 """Solver-inclusive Simulation identity and post-measurement receipts."""
 import os
 from benchmarks.codspeed.outcome import classify
-SUITE_ID="quprs-solver-inclusive-simulation-44-v1"
+LEGACY_SUITE_ID="quprs-solver-inclusive-simulation-44-v1"
+PREVIOUS_SUITE_ID="quprs-solver-inclusive-simulation-44-v2"
+NEGATIVE_SUITE_ID="quprs-solver-inclusive-simulation-44-v3"
+SUITE_ID="quprs-solver-inclusive-simulation-44-v4"
+# Per-case measurement scope is unchanged; preserve the URI of retained cases.
 SUFFIX="_solver_inclusive_v1"
 def enabled():
     return os.getenv("QUPRS_SOLVER_INCLUSIVE_SIMULATION")=="1"

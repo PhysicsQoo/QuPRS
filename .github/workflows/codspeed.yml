@@ -1176,61 +1176,111 @@ jobs:
           retention-days: 14
 
 
-  candidate-pilot:
-    name: QWalk5 Hybrid DAG Simulation (experiment only)
+  dag-corpus-build:
+    name: Build fixed verifier for the complete DAG corpus
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.pilot_only && github.ref == 'refs/heads/experiment/dag-qwalk-hybrid-simulation' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     env:
       QUPRS_SOLVER_PROVISION: external
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: ./.github/actions/prepare-codspeed
-        with:
-          mode: simulation
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - uses: dtolnay/rust-toolchain@stable
-      - name: Build source-locked verifier and provision pinned GPMC
+      - name: Build and pin both solvers
         run: |
           set -euo pipefail
-          mkdir -p dag-qwalk-evidence
+          mkdir -p dag-corpus-bin
           sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT sh scripts/install_linux_deps.sh --apt-packages-no-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev m4 make gcc g++
           python scripts/web/rawmocs-release.py check
-          python scripts/install_gpmc_release.py --dest "$RUNNER_TEMP/gpmc" > dag-qwalk-evidence/gpmc-provenance.json
-          echo "QUPRS_GPMC_PATH=$RUNNER_TEMP/gpmc" >> "$GITHUB_ENV"
-          cargo build --locked --release --manifest-path rust/Cargo.toml -p quprs --features research-factored-e2e,rawmocs-native --example dag_qwalk_hybrid
-          { git rev-parse HEAD 'HEAD^{tree}'; rustc -Vv; python --version; uname -a; sha256sum rust/Cargo.lock "$RUNNER_TEMP/gpmc" rust/target/release/examples/dag_qwalk_hybrid; } > dag-qwalk-evidence/source.txt
-      - name: Verify actual routes and verdicts outside timed runs
-        run: bash benchmarks/codspeed/dag_qwalk/prepare.sh
-      - name: Measure four complete Hybrid verifications on one runner
+          python scripts/install_gpmc_release.py --dest "$PWD/dag-corpus-bin/gpmc" > dag-corpus-bin/gpmc-provenance.json
+          cargo build --locked --release --manifest-path rust/Cargo.toml -p quprs --features research-factored-e2e,rawmocs-native --example dag_corpus_hybrid
+          cp rust/target/release/examples/dag_corpus_hybrid dag-corpus-bin/
+          python benchmarks/codspeed/dag_qwalk/corpus.py 0 8 --dry list
+          (cd dag-corpus-bin; sha256sum gpmc dag_corpus_hybrid > SHA256SUMS)
+          { git rev-parse HEAD 'HEAD^{tree}'; rustc -Vv; python --version; uname -a; sha256sum rust/Cargo.lock; } > dag-corpus-bin/source.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dag-corpus-fixed-binaries
+          path: dag-corpus-bin/
+          retention-days: 14
+
+  candidate-pilot:
+    name: DAG full corpus (${{ matrix.shard }})
+    needs: dag-corpus-build
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.pilot_only && github.ref == 'refs/heads/experiment/dag-qwalk-hybrid-simulation' }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    timeout-minutes: 58
+    env:
+      QUPRS_SOLVER_PROVISION: external
+      DAG_SHARD: ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: dag-corpus-fixed-binaries
+          path: dag-corpus-bin
+      - name: Validate fixed artifacts and screen all pairs in this shard
+        run: |
+          set -euo pipefail
+          (cd dag-corpus-bin; sha256sum -c SHA256SUMS; head -1 source.txt | grep -Fx "$GITHUB_SHA"; chmod +x gpmc dag_corpus_hybrid)
+          echo "QUPRS_GPMC_PATH=$PWD/dag-corpus-bin/gpmc" >> "$GITHUB_ENV"
+          export QUPRS_GPMC_PATH="$PWD/dag-corpus-bin/gpmc"
+          ldd dag-corpus-bin/dag_corpus_hybrid
+          python benchmarks/codspeed/dag_qwalk/corpus.py "$DAG_SHARD" 8
+          cp dag-corpus-bin/{SHA256SUMS,source.txt,gpmc-provenance.json} dag-corpus-evidence/
+          uname -a > dag-corpus-evidence/measurement-host.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dag-corpus-semantic-${{ matrix.shard }}
+          path: dag-corpus-evidence/
+          retention-days: 14
+      - id: qualify
+        run: |
+          if test -s dag-corpus.generated.yml; then echo "ready=true" >> "$GITHUB_OUTPUT"; fi
+      - uses: ./.github/actions/prepare-codspeed
+        if: steps.qualify.outputs.ready == 'true'
+        with:
+          mode: simulation
+      - name: Measure qualified pairs on the same runner
         id: dag_simulation
+        if: steps.qualify.outputs.ready == 'true'
+        timeout-minutes: 16
+        continue-on-error: true
         uses: ./.github/actions/run-codspeed
         with:
-          gh-matrix: '{}'
-          gh-strategy: '{}'
+          gh-matrix: ${{ toJson(matrix) }}
+          gh-strategy: ${{ toJson(strategy) }}
           mode: simulation
           cycle-estimation: 'true'
           exclude-allocations: 'false'
           simulation-track-subprocess: 'true'
-          config: dag-qwalk.generated.yml
-      - name: Read back four exact verdict markers
+          config: dag-corpus.generated.yml
+      - name: Archive measured outputs separately from preflight
+        if: always() && steps.qualify.outputs.ready == 'true'
         env:
-          RUN_ID: ${{ steps.dag_simulation.outputs.run-id }}
-        run: |
-          set -euo pipefail
-          printf '%s\n' "$RUN_ID" > dag-qwalk-evidence/codspeed-id.txt
-          for arm in flat-gpmc factored-gpmc flat-rawmocs factored-rawmocs; do
-            grep -Fx 'DAG_CHECK not_equivalent solver_invoked=true' "dag-qwalk-evidence/$arm.measured.txt"
-          done
+          DAG_CODSPEED_RUN: ${{ steps.dag_simulation.outputs.run-id }}
+          DAG_CODSPEED_STATUS: ${{ steps.dag_simulation.outcome }}
+        run: printf '%s\n%s\n' "$DAG_CODSPEED_STATUS" "$DAG_CODSPEED_RUN" > dag-corpus-evidence/measurement-outcome.txt
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && steps.qualify.outputs.ready == 'true'
         with:
-          name: qwalk5-hybrid-simulation-evidence
-          path: dag-qwalk-evidence/
+          name: dag-corpus-measured-${{ matrix.shard }}
+          path: dag-corpus-evidence/
           retention-days: 14
 
   python-core:

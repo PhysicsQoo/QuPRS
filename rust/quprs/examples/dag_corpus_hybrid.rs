@@ -1,0 +1,22 @@
+use quprs::{check_equivalence_with_options, qasm::parse_qasm_str, VerificationMethod,
+    VerificationOptions, VerificationStrategy};
+
+fn main() -> anyhow::Result<()> {
+    let args: Vec<_> = std::env::args().collect();
+    anyhow::ensure!(args.len() == 6 && matches!(args[1].as_str(), "gpmc" | "rawmocs"));
+    let strategy = match args[2].as_str() {
+        "naive" => VerificationStrategy::Naive,
+        "straightforward" => VerificationStrategy::Straightforward,
+        "proportional" => VerificationStrategy::Proportional,
+        _ => anyhow::bail!("unexpected strategy"),
+    };
+    let (left, n) = parse_qasm_str(&std::fs::read_to_string(&args[3])?).map_err(anyhow::Error::msg)?;
+    let (right, m) = parse_qasm_str(&std::fs::read_to_string(&args[4])?).map_err(anyhow::Error::msg)?;
+    anyhow::ensure!(n == m, "incompatible qubit counts");
+    let opt = VerificationOptions { method: VerificationMethod::Hybrid,
+        strategy, tool_name: args[1].clone(), timeout_secs: args[5].parse()?,
+        ..Default::default() };
+    let r = check_equivalence_with_options(n, &left, &right, &opt)?;
+    println!("DAG_CHECK {} solver_invoked={}", r.status.as_str(), r.solver_invoked);
+    Ok(())
+}

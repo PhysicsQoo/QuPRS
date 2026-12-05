@@ -1,0 +1,16 @@
+{
+  "core_wasm_sha256": "54b41277c8ad2975986c8667f64dc635f8c6dfa4d53987b5d945387ddb88d71a",
+  "format": "quprs-browser-build",
+  "gpmc_revision": "93cae8dbf2da967e34fea8b7f40bc8f98362e2e0",
+  "gpmc_version": "v1.0.2",
+  "gpmc_wasm_sha256": "4d09729f093c69899fe22b10f0f573f454d4892ba651f853b9af47b2c46b1842",
+  "identity_kind": "build-reported",
+  "phase_wasm_sha256": "217db7983276d16d04ee235485f3ff2404f9b69417a69c6891f6750f15a69a6b",
+  "rawmocs_distribution_zip_sha256": "f3caf3de3bcdb2beeda4b635f9da8cde9443bc2ff1758391be8c411a61927081",
+  "rawmocs_release_id": 462740910,
+  "rawmocs_revision": "793886f3408ad3c8f02655011a9778913a65060c",
+  "rawmocs_version": "0.5.1",
+  "rawmocs_wasm_sha256": "1871e16299293cc28322937418fc87704bc165f520ceddb8e41bb685f0927833",
+  "schema": 1,
+  "source_sha": "352329d70ee59732a8b4bec12856121ccdd2d268"
+}

@@ -1,6 +1,6 @@
-"""Original 32 Simulation cases PLUS 12 separately identified MQTBench CPU cases.
+"""Original 32 Simulation cases PLUS 16 separately identified MQTBench CPU cases.
 
-This module runs as part of CodSpeed. The legacy 12 additive cases use GPMC.
+This module runs as part of CodSpeed. All four additive pairs use GPMC and RaWMoCS on both backends.
 The versioned solver-inclusive suite rotates overlapping families and tracks actual
 child Solver CPU; native WallTime remains the end-to-end acceptance metric.
 

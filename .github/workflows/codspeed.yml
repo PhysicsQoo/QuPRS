@@ -268,6 +268,22 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Restore pinned official RaWMoCS wheel cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/rawmocs-wheel
+          key: rawmocs-simulation-wheel-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/web/rawmocs-release.json') }}
+      - name: Download or verify the pinned official RaWMoCS wheel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/web/rawmocs-release.py acquire-wheel "$RUNNER_TEMP/rawmocs-wheel" --wheel-platform manylinux_2_28_x86_64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quprs-rawmocs-simulation-wheel-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rawmocs-wheel/*.whl
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Restore pinned CodSpeed tool archive cache
         uses: actions/cache/restore@v4
         with:
@@ -388,7 +404,7 @@ jobs:
               python -c 'import sys,sysconfig; print(sys.version); print(sysconfig.get_config_var("SOABI"))'
               dpkg-query -W -f='${Package}\t${Version}\n' cmake libgmp-dev libmpfr-dev zlib1g-dev
               sha256sum src/QuPRS/utils/gpmc-release.txt src/QuPRS/utils/ganak-release.txt
-              printf '%s\n' 'maturin-release-default-features-abi3'
+              printf '%s\n' 'maturin-release-rawmocs-native-abi3'
             } | sha256sum | cut -d ' ' -f1
           )"
           echo "key=$cohort" >> "$GITHUB_OUTPUT"
@@ -406,12 +422,27 @@ jobs:
           # PR caches cannot populate the protected dev baseline.
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && matrix.shard_id == 0 }}
 
+      - name: Restore this-run verified RaWMoCS wheel
+        uses: actions/download-artifact@v4
+        with:
+          pattern: quprs-rawmocs-simulation-wheel-attempt-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/rawmocs-wheel
+      - name: Install verified official RaWMoCS wheel
+        run: |
+          set -euo pipefail
+          wheel="rawmocs-$(python -c 'import json; print(json.load(open("scripts/web/rawmocs-release.json"))["version"])')-cp312-cp312-manylinux_2_28_x86_64.whl"
+          expected="$(python -c 'import json, sys; print(json.load(open("scripts/web/rawmocs-release.json"))["assets"][sys.argv[1]]["sha256"])' "$wheel")"
+          echo "$expected  $RUNNER_TEMP/rawmocs-wheel/$wheel" | sha256sum --check
+          python -m pip install --no-index --no-deps "$RUNNER_TEMP/rawmocs-wheel/$wheel"
+          python -c 'import json, rawmocs; assert rawmocs.__version__ == json.load(open("scripts/web/rawmocs-release.json"))["version"]'
+
       - name: Install only runtime and Simulation dependencies
         run: |
           set -euo pipefail
           python -m pip install --disable-pip-version-check 'maturin>=1.5,<2.0' 'pytest==8.4.2' 'pytest-codspeed==5.0.4'
           export VIRTUAL_ENV="$(dirname "$(dirname "$(command -v python)")")"
-          maturin develop --locked --release
+          maturin develop --locked --release --features rawmocs-native
           python -m pip check
 
       - name: Verify all five benchmark shards and paper input integrity (shard 0)

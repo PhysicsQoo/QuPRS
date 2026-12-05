@@ -10,25 +10,25 @@ from benchmarks.codspeed.simulation_addon import (
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_additive_12_cpu_uri_identities_preserve_legacy_32():
+def test_additive_primary_solver_matrix_preserves_base_count():
     assert {case[0] for case in QASM261_CASES} == {
-        "grover4", "qaoa7", "qnn4_legacy_eq", "qwalk3_negative", "qpeinexact8_negative", "wstate8_legacy_eq",
+        "qnn4_legacy_eq", "qwalk3_negative", "qpeinexact8_negative", "wstate8_legacy_eq",
     }
-    assert len(QASM261_URIS) == len(set(QASM261_URIS)) == QASM261_COUNT == 12
+    assert len(QASM261_URIS) == len(set(QASM261_URIS)) == QASM261_COUNT == 16
     assert hashlib.sha256(
         "\n".join(sorted(QASM261_URIS)).encode("utf-8")
     ).hexdigest() == QASM261_SHA256
     assert {u.split("::")[0] for u in QASM261_URIS} == {
         "benchmarks/codspeed/test_mqt_qasm261_simulation.py"
     }
-    assert len(BACKENDS) == 2 and SOLVERS == ("gpmc",)
+    assert len(BACKENDS) == 2 and SOLVERS == ("gpmc", "rawmocs")
     # Before v0.14 release, the Ganak aliases were dev-only and retired:
     # Historical host-only additive cohort excluded child Solver CPU; preserve its identity.
     assert all("_ganak_" not in uri for uri in QASM261_URIS)
-    assert all("_gpmc_" in uri for uri in QASM261_URIS)
+    assert all(sum(f"_{solver}_" in uri for uri in QASM261_URIS) == 8 for solver in SOLVERS)
 
 
-def test_all_six_additive_pairs_match_pinned_source():
+def test_all_four_additive_pairs_match_pinned_source():
     manifest = json.loads((
         ROOT / "benchmarks/MQTBench" / CORPUS_VERSION / "manifest.json"
     ).read_text(encoding="utf-8"))

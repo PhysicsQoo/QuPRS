@@ -1177,78 +1177,112 @@ jobs:
 
 
   candidate-pilot:
-    name: Bounded SAME-SHA candidate screening (manual only)
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.pilot_only }}
+    name: Bra-CX paired Simulation (experiment only)
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.pilot_only && github.ref == 'refs/heads/experiment/bra-cx-scalar-simulation' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     env:
-      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      BASE: 92f95691de8382f4d6cc70ac05654b859efec282
+      CANDIDATE: bb6a88e56ab8fe99e1f2b7b727c8bf67397f8256
       BINARY_DIR: src/QuPRS/utils
-      QUPRS_CODSPEED_EXPORT: ${{ github.workspace }}/candidate-pilot-codspeed.json
-      QUPRS_PAPER_GAP_PILOT: ${{ github.event_name == 'workflow_dispatch' && inputs.pilot_group == 'paper_gap' }}
+      QUPRS_SOLVER_INCLUSIVE_SIMULATION: '1'
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           submodules: recursive
+          fetch-depth: 0
           persist-credentials: false
-      - name: Prepare pinned CodSpeed tools before compilation
-        uses: ./.github/actions/prepare-codspeed
+      - uses: ./.github/actions/prepare-codspeed
         with:
-          mode: walltime
-
+          mode: simulation
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Reuse compiled WMC solver tools without changing them
-        uses: actions/cache@v4
-        with:
-          path: ${{ env.BINARY_DIR }}/wmc_tools
-          key: ${{ runner.os }}-${{ runner.arch }}-wmc-tools-v0
       - uses: dtolnay/rust-toolchain@stable
-      - name: Restore pinned Ganak archive when available
-        uses: ./.github/actions/cache-ganak-release
-      - name: Build same-SHA verifier
-        shell: bash
+      - uses: ./.github/actions/cache-ganak-release
+      - uses: actions/cache@v4
+        with:
+          path: src/QuPRS/utils/wmc_tools
+          key: ${{ runner.os }}-${{ runner.arch }}-wmc-tools-v0
+      - name: Prepare matched instruments, dependencies and source
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
-          sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT sh scripts/install_linux_deps.sh --apt-packages-no-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev
-          python -m pip install --disable-pip-version-check maturin pytest-codspeed==5.0.4
+          test "$(git rev-parse "$CANDIDATE^")" = "$BASE"
+          test "$(git diff --name-only "$BASE" "$CANDIDATE")" = rust/quprs/src/rational.rs
+          test "$(git diff --name-only "$CANDIDATE" HEAD)" = .github/workflows/codspeed.yml
+          sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT sh scripts/install_linux_deps.sh --apt-packages cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev
+          cargo install --locked --version 6.0.0 cargo-codspeed
+          python -m pip install --disable-pip-version-check 'maturin>=1.5,<2.0' 'pytest==8.4.2' 'pytest-codspeed==5.0.4'
+          python scripts/web/rawmocs-release.py acquire-wheel "$RUNNER_TEMP/rawmocs-wheel" --wheel-platform manylinux_2_28_x86_64
+          python -m pip install --no-index --no-deps "$RUNNER_TEMP"/rawmocs-wheel/*.whl
+          mkdir -p "$GITHUB_WORKSPACE/bra-cx-receipts"
+          { echo "BASE=$BASE"; echo "CANDIDATE=$CANDIDATE"; git rev-parse "$BASE^{tree}" "$CANDIDATE^{tree}" "HEAD^{tree}"; rustc -Vv; python --version; sha256sum rust/Cargo.lock benchmarks/rust_core/Cargo.lock; } > bra-cx-receipts/source.txt
+          cat > "$RUNNER_TEMP/prepare-bra-arm" <<'SH'
+          #!/bin/bash
+          set -euo pipefail
+          path=rust/quprs/src/rational.rs
+          git show "$1:$path" > "$path"
+          cmp "$path" <(git show "$1:$path")
           export VIRTUAL_ENV="$(dirname "$(dirname "$(command -v python)")")"
-          maturin develop --release -E dev
-          python -m pytest test/test_codspeed_registry.py -q
-          if [ "$QUPRS_PAPER_GAP_PILOT" = "true" ]; then
-            python -m pytest benchmarks/codspeed/test_codspeed_paper_gap_pilot.py -q --collect-only
-          else
-            python -m pytest benchmarks/codspeed/test_codspeed_candidate_pilot.py -q --collect-only
-          fi
-      - name: Run bounded source-pinned candidates with CodSpeed WallTime
+          maturin develop --locked --release --features rawmocs-native
+          (cd benchmarks/rust_core && cargo codspeed build)
+          SH
+          chmod +x "$RUNNER_TEMP/prepare-bra-arm"
+          cat > "$RUNNER_TEMP/measure-bra-arm" <<'SH'
+          #!/bin/bash
+          set -euo pipefail
+          (cd benchmarks/rust_core && cargo codspeed run q261_rr_)
+          python -m pytest -q benchmarks/codspeed/test_mqt_qasm261_simulation.py -k 'qwalk4_opt2_eq and rust' --codspeed --junitxml="bra-cx-receipts/$BRA_ARM.xml"
+          python -c 'from pathlib import Path; import os,xml.etree.ElementTree as E; r=E.parse(Path("bra-cx-receipts")/(os.environ["BRA_ARM"]+".xml")); t=r.findall(".//testcase"); assert len(t)==2 and all(not list(x.findall("skipped")+x.findall("failure")+x.findall("error")) for x in t)'
+          SH
+          chmod +x "$RUNNER_TEMP/measure-bra-arm"
+      - name: Build baseline
+        run: '"$RUNNER_TEMP/prepare-bra-arm" "$BASE"'
+      - name: Measure baseline on existing RR and QWalk4 cases
+        id: base
         uses: ./.github/actions/run-codspeed
+        env:
+          BRA_ARM: base
+          QUPRS_CODSPEED_EXPORT: ${{ github.workspace }}/bra-cx-receipts/base.json
         with:
-          gh-matrix: ${{ toJson(matrix) }}
-          gh-strategy: ${{ toJson(strategy) }}
-          mode: walltime
-          run: |
-            if [ "$QUPRS_PAPER_GAP_PILOT" = "true" ]; then
-              python -m pytest benchmarks/codspeed/test_codspeed_paper_gap_pilot.py -q --codspeed --codspeed-warmup-time=0 --codspeed-max-rounds=1 --codspeed-max-time=120
-            else
-              python -m pytest benchmarks/codspeed/test_codspeed_candidate_pilot.py -q --codspeed --codspeed-warmup-time=0 --codspeed-max-rounds=1 --codspeed-max-time=120
-            fi
-      - name: Record pilot source and original measured output
+          gh-matrix: '{}'
+          gh-strategy: '{}'
+          mode: simulation
+          cycle-estimation: 'true'
+          exclude-allocations: 'false'
+          simulation-track-subprocess: 'true'
+          run: bash "$RUNNER_TEMP/measure-bra-arm"
+      - name: Build one-line candidate
+        run: '"$RUNNER_TEMP/prepare-bra-arm" "$CANDIDATE"'
+      - name: Measure candidate on the same runner
+        id: candidate
+        uses: ./.github/actions/run-codspeed
+        env:
+          BRA_ARM: candidate
+          QUPRS_CODSPEED_EXPORT: ${{ github.workspace }}/bra-cx-receipts/candidate.json
+        with:
+          gh-matrix: '{}'
+          gh-strategy: '{}'
+          mode: simulation
+          cycle-estimation: 'true'
+          exclude-allocations: 'false'
+          simulation-track-subprocess: 'true'
+          run: bash "$RUNNER_TEMP/measure-bra-arm"
+      - name: Record CodSpeed run IDs
+        if: always()
+        env:
+          BASE_RUN: ${{ steps.base.outputs.run-id }}
+          CANDIDATE_RUN: ${{ steps.candidate.outputs.run-id }}
         run: |
-          python scripts/write_codspeed_sha_manifest.py \
-            --sha "$HEAD_SHA" --family candidate-pilot --instrument walltime \
-            --measurement "$QUPRS_CODSPEED_EXPORT" \
-            --output "$RUNNER_TEMP/manifest.json"
+          mkdir -p bra-cx-receipts
+          printf 'baseline=%s\ncandidate=%s\n' "$BASE_RUN" "$CANDIDATE_RUN" | tee bra-cx-receipts/runs.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: quprs-codspeed-v3-candidate-pilot
-          path: |
-            ${{ env.QUPRS_CODSPEED_EXPORT }}
-            ${{ runner.temp }}/candidate-pilot-science.jsonl
-            ${{ runner.temp }}/manifest.json
-          if-no-files-found: error
+          name: bra-cx-simulation-receipts
+          path: bra-cx-receipts
           retention-days: 14
 
   python-core:

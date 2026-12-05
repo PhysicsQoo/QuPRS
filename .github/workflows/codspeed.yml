@@ -1216,7 +1216,7 @@ jobs:
           cycle-estimation: 'true'
           exclude-allocations: 'false'
           simulation-track-subprocess: 'true'
-          config: dag-qwalk-evidence/exec.yml
+          config: dag-qwalk.generated.yml
       - name: Read back four exact verdict markers
         env:
           RUN_ID: ${{ steps.dag_simulation.outputs.run-id }}

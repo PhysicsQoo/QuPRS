@@ -203,6 +203,12 @@ def test_solver_inclusive_scope_cannot_reuse_legacy():
                suite_spec_sha256=suite_spec_digest(suite),
                measurement_scope=suite["measurement_scope"], simulation_track_subprocess=True)
     assert normalize_manifest(doc)["simulation_track_subprocess"] is True
+    # The workflow must resolve the live suite identity from the same source,
+    # rather than stamping fresh measurements with an archived suite ID.
+    workflow = (ROOT / ".github/workflows/codspeed.yml").read_text(encoding="utf-8")
+    manifest_command = next(line for line in workflow.splitlines()
+                            if "write_codspeed_sha_manifest.py" in line and "--family simulation-shard" in line)
+    assert """--suite-id "$(python -c 'from benchmarks.codspeed.solver_inclusive_scope import SUITE_ID; print(SUITE_ID)')" """ in manifest_command
     assert not measurement_comparability(old_manifest(), doc)[0]
     with pytest.raises(ValueError):
         normalize_manifest(dict(doc, simulation_track_subprocess=False))

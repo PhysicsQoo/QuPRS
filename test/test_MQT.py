@@ -41,7 +41,7 @@ def generate_test(file_name, strategy="proportional", tool_name="gpmc", switch=F
 
 
 @pytest.mark.parametrize("backend", ["python", "rust"])
-@pytest.mark.parametrize("tool_name", ["gpmc", "ganak"])
+@pytest.mark.parametrize("tool_name", ["gpmc", "rawmocs"] if enabled() else ["gpmc", "ganak"])
 @pytest.mark.parametrize("file_name, strategy, switch", MQT_CASES)
 def test_all_benchmarks(codspeed_benchmark, file_name, strategy, tool_name, switch, backend, record_property):
     """Run the paper-selected MQT pair using the historical Hybrid settings."""

@@ -58,7 +58,7 @@ def write_manifest(path, *, expected_sha, family, instrument, shard=None,
         suite = next((s for s in load_catalog()["suites"] if s["suite_id"] == suite_id), {})
         document["simulation_addon"] = {
             "suite": suite.get("addon_suite_id", "qiskit-2.6.1-opt0-v2-cpu"),
-            "count": 12,
+            "count": suite.get("addon_case_count", 12),
             "identity_sha256": suite.get("canonical_addon_identity_sha256",
                 "59d46eb951ca5280fddd19000ca14bfc45a71ea22717b178e76b76fd715e9a18"),
         }

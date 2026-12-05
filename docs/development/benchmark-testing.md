@@ -16,20 +16,26 @@ python scripts/check_codspeed_shards.py
 pytest test/test_backend_semantics.py test/test_solver_failure_matrix.py
 ```
 
-The legacy **32** CodSpeed Simulation node IDs stay stable across five
-shards; the v0.14.0 suite also includes **12** source-pinned QASM261
-Simulation identities, for **44** Simulation identities total. Native
-Rust/core and solver-inclusive measurements use their separate
-benchmark definitions. Any material change to fixture, instrument,
-strategy, backend, solver invocation or tolerance requires a new
-benchmark identity or explicitly qualified baseline migration.
+The historical 32- and 44-identity CodSpeed suites remain readable. The
+current primary-solver Simulation suite has **48** API identities: ten
+distinct MQTBench Hybrid pairs × GPMC/RaWMoCS × Python/Rust (40), plus four
+solver-free Feynman RR pairs × Python/Rust (8). QNN and W-state use source-pinned
+EQ pairs; QWalk4 and QPE-inexact8 use source-pinned Qiskit 2.6.3 opt2
+`u3,cx` EQ pairs. Both primary
+solvers must actually be invoked for these four families. RR may legitimately
+terminate earlier for other Hybrid cases; the receipt distinguishes this
+from WMC coverage. Ganak is not a recurring timed solver arm, but remains
+available in the existing opt-in controls and untimed semantic handoff.
+Native Rust/core and solver-inclusive measurements keep separate identities.
+Any material change to fixture, instrument, strategy, backend, solver invocation
+or tolerance requires an explicitly qualified baseline migration.
 
 Recurring Simulation uses deterministic adaptive LPT scheduling over the
 actual pytest collection. The existing prefetch job freezes up to three
 recent successful audited scheduling receipts; all five shards use the
 same snapshot. On missing history, the historical seed and a conservative
 cold-case estimate are used. New or retired experiments require no edits to
-a shard assignment table. The 44-case scientific suite identity contract
+a shard assignment table. The registered scientific suite identity contract
 remains independent: changing that registered inventory requires explicit
 suite evolution. The final audit checks all five plan receipts and actual
 case ownership. Scheduling elapsed costs are not CodSpeed CPU metrics.

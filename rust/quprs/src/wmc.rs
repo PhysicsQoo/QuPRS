@@ -14,6 +14,10 @@ use anyhow::{Result, Context, anyhow};
 use crate::pathsum::PathSum;
 use crate::pathsum::phase_poly::Monomial;
 
+#[cfg(all(feature="research-factored-e2e", not(target_arch="wasm32")))]
+#[path="wmc_factored_experiment.rs"]
+mod wmc_factored_experiment;
+
 fn solver_arguments(tool_name: &str) -> Result<&'static [&'static str]> {
     Ok(crate::solver_adapter::adapter_for(tool_name)?.arguments())
 }
@@ -301,7 +305,11 @@ impl WmcManager {
         #[cfg(feature="browser-transport")]
         if crate::browser_transport::active(){self.browser_weight_bits=if ps.p.terms.is_empty(){96}else{crate::precise_weight::bits_for_distance(crate::browser_transport::epsilon(),ps.p.terms.len())?};}
         self.encode_phase_polynomial(ps)?;
+        self.encode_trace_constraints(ps);
+        Ok(())
+    }
 
+    fn encode_trace_constraints(&mut self, ps: &PathSum) {
         for i in 0..ps.v.num_qubits {
             let a = self.get_dimacs_var(i as u32);
             
@@ -325,7 +333,6 @@ impl WmcManager {
             missing.sort_unstable();
             for path_var in missing { self.get_dimacs_var(path_var); }
         }
-        Ok(())
     }
 
     pub fn to_dimacs_string(&self, tool_name: &str) -> String {

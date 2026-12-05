@@ -1177,78 +1177,60 @@ jobs:
 
 
   candidate-pilot:
-    name: Bounded SAME-SHA candidate screening (manual only)
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.pilot_only }}
+    name: QWalk5 Hybrid DAG Simulation (experiment only)
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.pilot_only && github.ref == 'refs/heads/experiment/dag-qwalk-hybrid-simulation' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-      BINARY_DIR: src/QuPRS/utils
-      QUPRS_CODSPEED_EXPORT: ${{ github.workspace }}/candidate-pilot-codspeed.json
-      QUPRS_PAPER_GAP_PILOT: ${{ github.event_name == 'workflow_dispatch' && inputs.pilot_group == 'paper_gap' }}
+      QUPRS_SOLVER_PROVISION: external
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          submodules: recursive
           persist-credentials: false
-      - name: Prepare pinned CodSpeed tools before compilation
-        uses: ./.github/actions/prepare-codspeed
+      - uses: ./.github/actions/prepare-codspeed
         with:
-          mode: walltime
-
+          mode: simulation
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Reuse compiled WMC solver tools without changing them
-        uses: actions/cache@v4
-        with:
-          path: ${{ env.BINARY_DIR }}/wmc_tools
-          key: ${{ runner.os }}-${{ runner.arch }}-wmc-tools-v0
       - uses: dtolnay/rust-toolchain@stable
-      - name: Restore pinned Ganak archive when available
-        uses: ./.github/actions/cache-ganak-release
-      - name: Build same-SHA verifier
-        shell: bash
+      - name: Build source-locked verifier and provision pinned GPMC
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
-          sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT sh scripts/install_linux_deps.sh --apt-packages-no-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev
-          python -m pip install --disable-pip-version-check maturin pytest-codspeed==5.0.4
-          export VIRTUAL_ENV="$(dirname "$(dirname "$(command -v python)")")"
-          maturin develop --release -E dev
-          python -m pytest test/test_codspeed_registry.py -q
-          if [ "$QUPRS_PAPER_GAP_PILOT" = "true" ]; then
-            python -m pytest benchmarks/codspeed/test_codspeed_paper_gap_pilot.py -q --collect-only
-          else
-            python -m pytest benchmarks/codspeed/test_codspeed_candidate_pilot.py -q --collect-only
-          fi
-      - name: Run bounded source-pinned candidates with CodSpeed WallTime
+          mkdir -p dag-qwalk-evidence
+          sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT sh scripts/install_linux_deps.sh --apt-packages-no-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev m4 make gcc g++
+          python scripts/web/rawmocs-release.py check
+          python scripts/install_gpmc_release.py --dest "$RUNNER_TEMP/gpmc" > dag-qwalk-evidence/gpmc-provenance.json
+          echo "QUPRS_GPMC_PATH=$RUNNER_TEMP/gpmc" >> "$GITHUB_ENV"
+          cargo build --locked --release --manifest-path rust/Cargo.toml -p quprs --features research-factored-e2e,rawmocs-native --example dag_qwalk_hybrid
+          { git rev-parse HEAD 'HEAD^{tree}'; rustc -Vv; python --version; uname -a; sha256sum rust/Cargo.lock "$RUNNER_TEMP/gpmc" rust/target/release/examples/dag_qwalk_hybrid; } > dag-qwalk-evidence/source.txt
+      - name: Verify actual routes and verdicts outside timed runs
+        run: bash benchmarks/codspeed/dag_qwalk/prepare.sh
+      - name: Measure four complete Hybrid verifications on one runner
+        id: dag_simulation
         uses: ./.github/actions/run-codspeed
         with:
-          gh-matrix: ${{ toJson(matrix) }}
-          gh-strategy: ${{ toJson(strategy) }}
-          mode: walltime
-          run: |
-            if [ "$QUPRS_PAPER_GAP_PILOT" = "true" ]; then
-              python -m pytest benchmarks/codspeed/test_codspeed_paper_gap_pilot.py -q --codspeed --codspeed-warmup-time=0 --codspeed-max-rounds=1 --codspeed-max-time=120
-            else
-              python -m pytest benchmarks/codspeed/test_codspeed_candidate_pilot.py -q --codspeed --codspeed-warmup-time=0 --codspeed-max-rounds=1 --codspeed-max-time=120
-            fi
-      - name: Record pilot source and original measured output
+          gh-matrix: '{}'
+          gh-strategy: '{}'
+          mode: simulation
+          cycle-estimation: 'true'
+          exclude-allocations: 'false'
+          simulation-track-subprocess: 'true'
+          config: dag-qwalk-evidence/exec.yml
+      - name: Read back four exact verdict markers
+        env:
+          RUN_ID: ${{ steps.dag_simulation.outputs.run-id }}
         run: |
-          python scripts/write_codspeed_sha_manifest.py \
-            --sha "$HEAD_SHA" --family candidate-pilot --instrument walltime \
-            --measurement "$QUPRS_CODSPEED_EXPORT" \
-            --output "$RUNNER_TEMP/manifest.json"
+          set -euo pipefail
+          printf '%s\n' "$RUN_ID" > dag-qwalk-evidence/codspeed-id.txt
+          for arm in flat-gpmc factored-gpmc flat-rawmocs factored-rawmocs; do
+            grep -Fx 'DAG_CHECK not_equivalent solver_invoked=true' "dag-qwalk-evidence/$arm.measured.txt"
+          done
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: quprs-codspeed-v3-candidate-pilot
-          path: |
-            ${{ env.QUPRS_CODSPEED_EXPORT }}
-            ${{ runner.temp }}/candidate-pilot-science.jsonl
-            ${{ runner.temp }}/manifest.json
-          if-no-files-found: error
+          name: qwalk5-hybrid-simulation-evidence
+          path: dag-qwalk-evidence/
           retention-days: 14
 
   python-core:

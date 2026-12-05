@@ -792,7 +792,26 @@ fn check_equivalence_with_distance_mode(
 
         {
             let _encode_scope = diagnostics::span("cnf_encode");
-            wmc_mgr.encode_trace(&ps_miter)?;
+            let use_factored = {
+                #[cfg(all(feature="research-factored-e2e", not(target_arch="wasm32")))]
+                { matches!(tool_name, "gpmc" | "rawmocs")
+                    && std::env::var("QUPRS_RESEARCH_ENCODER").as_deref() == Ok("factored")
+                    && wmc_mgr.try_factored(&ps_miter)? }
+                #[cfg(not(all(feature="research-factored-e2e", not(target_arch="wasm32"))))]
+                { false }
+            };
+            if !use_factored {
+                wmc_mgr.encode_trace(&ps_miter)?;
+            }
+            #[cfg(feature = "research-factored-e2e")]
+            if let Ok(expect) = std::env::var("DAG_EXPECT_ACTUAL") {
+                anyhow::ensure!(use_factored == (expect == "factored"), "unexpected encoder route");
+                if std::env::var_os("DAG_PREFLIGHT").is_some() {
+                    eprintln!("DAG_ROUTE applied={} terms={} weights={}", use_factored,
+                              ps_miter.p.terms.len(), wmc_mgr.numerical_weight_count());
+                }
+            }
+
         }
 
         let num_active_vars = ps_miter.v.path_vars.len() - num_qubits;

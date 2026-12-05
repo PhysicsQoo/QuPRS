@@ -49,6 +49,7 @@ proptest = "1.0"
 # Use QUPRS_SOLVER_PROVISION=external to omit solver provisioning in a checkout.
 default = ["high-precision-gpmc"]
 high-precision-gpmc = []
+research-factored-e2e = ["high-precision-gpmc"]
 browser-transport = []
 rawmocs-native = ["dep:rawmocs_mpfr", "high-precision-gpmc"]
 

@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "stable": "v0.18.4",
+  "stable": "v0.18.5",
   "versions": [
     {
       "asset_sha256": "7f378dd476c4ab0058113f876de387b7259ec5a51a541f7758404d61e16403bb",

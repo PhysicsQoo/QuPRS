@@ -164,6 +164,25 @@
         "test/test_MQT.py",
         "benchmarks/codspeed/test_mqt_qasm261_simulation.py"
       ]
+    },
+    {
+      "suite_id": "quprs-solver-inclusive-simulation-44-v2",
+      "version": 2,
+      "state": "candidate-not-promoted",
+      "instrument": "simulation",
+      "measurement_scope": "verification_cpu_subprocess_included",
+      "simulation_track_subprocess": true,
+      "case_count": 44,
+      "shard_count": 5,
+      "canonical_legacy_identity_sha256": "7eb82617bf092c81c6a6bde6e8cd05cec9bab71879f17b2bf315c9c420c7c8ed",
+      "canonical_addon_identity_sha256": "43fbc5cbec40cf83bb62a799f78e69eb29de37fe86cb46c4574e80f680447276",
+      "uri_suffix": "_solver_inclusive_v1",
+      "test_paths": [
+        "test/test_Feynman.py",
+        "test/test_MQT.py",
+        "benchmarks/codspeed/test_mqt_qasm261_simulation.py"
+      ],
+      "addon_suite_id": "qiskit-2.6.1-opt0-v3-cpu"
     }
   ]
 }

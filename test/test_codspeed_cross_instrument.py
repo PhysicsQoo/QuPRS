@@ -98,8 +98,14 @@ def test_source_identity_and_missing_case_block_cross_report(tmp_path, monkeypat
 
 def test_additive_qasm261_12_uris_coexist_with_legacy_32(tmp_path, monkeypatch):
     from benchmarks.codspeed.simulation_addon import (
-        QASM261_COUNT, QASM261_SHA256, QASM261_URIS,
+        QASM261_COUNT, QASM261_NODE_PREFIX, BACKENDS,
     )
+    QASM261_URIS = tuple(
+        f"{QASM261_NODE_PREFIX}[q261_{case}_gpmc_{backend}]"
+        for case in ("ghz32", "graphstate16", "grover4", "qaoa7", "qft16", "vqe4")
+        for backend in BACKENDS
+    )
+    QASM261_SHA256 = "59d46eb951ca5280fddd19000ca14bfc45a71ea22717b178e76b76fd715e9a18"
     fixture_tree(tmp_path, monkeypatch)
     # Reconstruct a complete expanded suite without overwriting legacy data.
     for shard in range(5):
@@ -230,12 +236,21 @@ def test_cross_instrument_accepts_only_explicit_legacy_base_capability_gap(
         module.produce(tmp_path, SHA, BASE)
 
 
-def test_solver_inclusive_migration_is_fail_closed(tmp_path, monkeypatch):
-    from benchmarks.codspeed.simulation_addon import QASM261_COUNT, QASM261_SHA256, QASM261_URIS
-    from benchmarks.codspeed.solver_inclusive_scope import SUITE_ID, SUFFIX
+@pytest.mark.parametrize("current", [False, True])
+def test_solver_inclusive_migration_is_fail_closed(tmp_path, monkeypatch, current):
+    from benchmarks.codspeed.simulation_addon import QASM261_COUNT, QASM261_URIS, QASM261_NODE_PREFIX, QASM261_SUITE_ID, BACKENDS
+    from benchmarks.codspeed.solver_inclusive_scope import SUITE_ID, LEGACY_SUITE_ID, SUFFIX
     from benchmarks.codspeed.suite_compat import load_catalog, suite_spec_digest
     fixture_tree(tmp_path, monkeypatch)
-    suite = next(s for s in load_catalog()["suites"] if s["suite_id"] == SUITE_ID)
+    selected_suite = SUITE_ID if current else LEGACY_SUITE_ID
+    suite = next(s for s in load_catalog()["suites"] if s["suite_id"] == selected_suite)
+    addon_id = QASM261_SUITE_ID if current else "qiskit-2.6.1-opt0-v2-cpu"
+    addon_uris = QASM261_URIS if current else tuple(
+        f"{QASM261_NODE_PREFIX}[q261_{case}_gpmc_{backend}]"
+        for case in ("ghz32", "graphstate16", "grover4", "qaoa7", "qft16", "vqe4")
+        for backend in BACKENDS
+    )
+    addon_digest = suite["canonical_addon_identity_sha256"]
 
     def rewrite(shard, mutate_payload=lambda x: None, mutate_manifest=lambda x: None):
         folder = tmp_path / f"quprs-sha-simulation-{shard}"
@@ -252,7 +267,7 @@ def test_solver_inclusive_migration_is_fail_closed(tmp_path, monkeypatch):
     for shard in range(5):
         def convert(decoded):
             decoded["benchmarks"].extend(
-                {"uri": uri} for i, uri in enumerate(QASM261_URIS) if i % 5 == shard)
+                {"uri": uri} for i, uri in enumerate(addon_uris) if i % 5 == shard)
             metadata = {}
             for row in decoded["benchmarks"]:
                 original = row["uri"]
@@ -267,16 +282,19 @@ def test_solver_inclusive_migration_is_fail_closed(tmp_path, monkeypatch):
             decoded["quprs_verification"] = metadata
 
         def migrate(record):
-            record.update(schema="quprs-codspeed-sha-v3", suite_id=SUITE_ID,
-                suite_version=1, suite_spec_sha256=suite_spec_digest(suite),
+            record.update(schema="quprs-codspeed-sha-v3", suite_id=selected_suite,
+                suite_version=suite["version"], suite_spec_sha256=suite_spec_digest(suite),
                 measurement_scope=suite["measurement_scope"], simulation_track_subprocess=True,
                 metric_units="modeled_cpu_seconds", runner_cohort="test",
-                simulation_addon={"suite": "qiskit-2.6.1-opt0-v2-cpu",
-                    "count": QASM261_COUNT, "identity_sha256": QASM261_SHA256})
+                simulation_addon={"suite": addon_id,
+                    "count": QASM261_COUNT, "identity_sha256": addon_digest})
 
         rewrite(shard, convert, migrate)
 
-    assert len(module.validate_simulation(tmp_path, SHA, require_solver_inclusive=True)) == 44
+    assert len(module.validate_simulation(tmp_path, SHA, require_solver_inclusive=current)) == 44
+    if not current:
+        with pytest.raises(ValueError, match="required solver-inclusive"):
+            module.validate_simulation(tmp_path, SHA, require_solver_inclusive=True)
     # Read-only historical reports remain valid, but never satisfy the new gate.
     folder = tmp_path / "quprs-sha-simulation-0"
     manifest = folder / "manifest.json"
@@ -284,17 +302,17 @@ def test_solver_inclusive_migration_is_fail_closed(tmp_path, monkeypatch):
     saved_manifest, saved_payload = manifest.read_bytes(), payload.read_bytes()
     rewrite(0, mutate_manifest=lambda m: m.pop("simulation_addon"))
     with pytest.raises(ValueError, match="requires all 44"):
-        module.validate_simulation(tmp_path, SHA, require_solver_inclusive=True)
+        module.validate_simulation(tmp_path, SHA, require_solver_inclusive=current)
     manifest.write_bytes(saved_manifest)
     payload.write_bytes(saved_payload)
     rewrite(0, mutate_payload=lambda d: d["quprs_verification"].clear())
     with pytest.raises(ValueError, match="missing per-case solver invocation"):
-        module.validate_simulation(tmp_path, SHA, require_solver_inclusive=True)
+        module.validate_simulation(tmp_path, SHA, require_solver_inclusive=current)
     manifest.write_bytes(saved_manifest)
     payload.write_bytes(saved_payload)
     rewrite(0, mutate_payload=lambda d: next(iter(d["quprs_verification"].values())).update(quprs_verdict="not_equivalent"))
     with pytest.raises(ValueError, match="unqualified negative"):
-        module.validate_simulation(tmp_path, SHA, require_solver_inclusive=True)
+        module.validate_simulation(tmp_path, SHA, require_solver_inclusive=current)
     manifest.write_bytes(saved_manifest)
     payload.write_bytes(saved_payload)
     def limited(d):
@@ -303,16 +321,16 @@ def test_solver_inclusive_migration_is_fail_closed(tmp_path, monkeypatch):
                    quprs_completed_verification_sample=False, quprs_solver_invoked=None)
     rewrite(0, mutate_payload=limited)
     outcomes = {}
-    assert len(module.validate_simulation(tmp_path, SHA, require_solver_inclusive=True, outcomes=outcomes)) == 44
+    assert len(module.validate_simulation(tmp_path, SHA, require_solver_inclusive=current, outcomes=outcomes)) == 44
     assert sum(row["classification"]=="RESOURCE_LIMITED" for row in outcomes.values()) == 1
     rewrite(0, mutate_payload=lambda d: next(iter(d["quprs_verification"].values())).update(quprs_completed_verification_sample=True))
     with pytest.raises(ValueError, match="invalid completion classification"):
-        module.validate_simulation(tmp_path, SHA, require_solver_inclusive=True)
+        module.validate_simulation(tmp_path, SHA, require_solver_inclusive=current)
     manifest.write_bytes(saved_manifest)
     payload.write_bytes(saved_payload)
     rewrite(0, mutate_manifest=lambda m: m.update(schema="quprs-codspeed-sha-v2"))
     with pytest.raises(ValueError, match="mixed Simulation measurement scopes"):
-        module.validate_simulation(tmp_path, SHA, require_solver_inclusive=True)
+        module.validate_simulation(tmp_path, SHA, require_solver_inclusive=current)
 
 
 def test_optional_solver_cpu_uses_only_legacy_logical_cohort(tmp_path, monkeypatch):

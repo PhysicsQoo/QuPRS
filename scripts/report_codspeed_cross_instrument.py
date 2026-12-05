@@ -62,7 +62,11 @@ def load_provenance(folder, family, *, expected_sha, mode=None, count=1):
     return matches
 
 
-from benchmarks.codspeed.solver_inclusive_scope import SUITE_ID as SOLVER_INCLUSIVE_SUITE, canonical_uri
+from benchmarks.codspeed.solver_inclusive_scope import (
+    SUITE_ID as SOLVER_INCLUSIVE_SUITE,
+    LEGACY_SUITE_ID as LEGACY_INCLUSIVE_SUITE,
+    canonical_uri,
+)
 from benchmarks.codspeed.outcome import classify
 
 
@@ -71,8 +75,8 @@ def validate_simulation(folder, sha, *, require_solver_inclusive=False, ci_costs
     scopes = {normalize_manifest(entry)["suite_id"] for entry in entries}
     if len(scopes) != 1:
         raise ValueError("mixed Simulation measurement scopes")
-    inclusive = scopes == {SOLVER_INCLUSIVE_SUITE}
-    if require_solver_inclusive and not inclusive:
+    inclusive = scopes in ({SOLVER_INCLUSIVE_SUITE}, {LEGACY_INCLUSIVE_SUITE})
+    if require_solver_inclusive and scopes != {SOLVER_INCLUSIVE_SUITE}:
         raise ValueError("required solver-inclusive Simulation scope absent")
     if inclusive and any(entry.get("simulation_track_subprocess") is not True for entry in entries):
         raise ValueError("solver-inclusive tracking contract missing")
@@ -175,12 +179,14 @@ def validate_simulation(folder, sha, *, require_solver_inclusive=False, ci_costs
     if inclusive and (len(measurements) != 44 or any(x is None for x in declared)):
         raise ValueError("solver-inclusive scope requires all 44 original/additive identities")
     if any(x is not None for x in declared):
-        expected = {"suite": QASM261_ADDON_ID,
+        suite = next((s for s in load_catalog()["suites"]
+                      if s["suite_id"] in scopes), {})
+        expected = {"suite": suite.get("addon_suite_id", QASM261_ADDON_ID),
                     "count": QASM261_ADDON_COUNT,
-                    "identity_sha256": QASM261_ADDON_SHA}
+                    "identity_sha256": suite.get("canonical_addon_identity_sha256", QASM261_ADDON_SHA)}
         if any(x != expected for x in declared):
             raise ValueError("QASM261 additive provenance mismatch across five shards")
-        if len(addon) != QASM261_ADDON_COUNT or digest(addon) != QASM261_ADDON_SHA:
+        if len(addon) != QASM261_ADDON_COUNT or digest(addon) != expected["identity_sha256"]:
             raise ValueError("incomplete QASM261 additive 12-node Simulation identities")
         if len(measurements) != 32 + QASM261_ADDON_COUNT:
             raise ValueError("incomplete canonical five-shard suite: expected 44 identities")

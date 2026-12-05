@@ -55,11 +55,19 @@ def write_manifest(path, *, expected_sha, family, instrument, shard=None,
     if family == "simulation-shard":
         # v2 manifest remains readable. Explicit source-suite marker makes an
         # incomplete new run distinguishable from archived 32-only runs.
+        from benchmarks.codspeed.solver_inclusive_scope import SUITE_ID
         from benchmarks.codspeed.simulation_addon import QASM261_COUNT, QASM261_SHA256, QASM261_SUITE_ID
-        document["simulation_addon"] = {
-            "suite": QASM261_SUITE_ID, "count": QASM261_COUNT,
-            "identity_sha256": QASM261_SHA256,
-        }
+        if suite_id == SUITE_ID:
+            document["simulation_addon"] = {
+                "suite": QASM261_SUITE_ID, "count": QASM261_COUNT,
+                "identity_sha256": QASM261_SHA256,
+            }
+        else:
+            # Historical replay retains the original cohort identity.
+            document["simulation_addon"] = {
+                "suite": "qiskit-2.6.1-opt0-v2-cpu", "count": 12,
+                "identity_sha256": "59d46eb951ca5280fddd19000ca14bfc45a71ea22717b178e76b76fd715e9a18",
+            }
     if suite_id is not None:
         catalog = load_catalog()
         suite = next(

@@ -199,7 +199,7 @@ def test_legacy_source_sha_contract_is_still_reported_to_existing_callers():
 def test_solver_inclusive_scope_cannot_reuse_legacy():
     from benchmarks.codspeed.solver_inclusive_scope import SUITE_ID, canonical_uri
     suite = next(s for s in load_catalog()["suites"] if s["suite_id"] == SUITE_ID)
-    doc = dict(new_manifest(), suite_id=SUITE_ID, suite_version=1,
+    doc = dict(new_manifest(), suite_id=SUITE_ID, suite_version=suite["version"],
                suite_spec_sha256=suite_spec_digest(suite),
                measurement_scope=suite["measurement_scope"], simulation_track_subprocess=True)
     assert normalize_manifest(doc)["simulation_track_subprocess"] is True

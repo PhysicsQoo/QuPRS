@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Broaden routine CodSpeed coverage without increasing the 44 Python API Simulation measurements: replace QASM261 GHZ32, GraphState16, QFT16 and VQE4 variants with QNN4, Quantum Walk3, QPE-inexact8 and W-state4, each for both backends. Retain the original 32 correctness/measurement cases, native Solver E2E controls, and historical suite identities. No verifier, solver, or numerical contract changes.
+
 ## v0.18.4 — Release reliability and CI efficiency (candidate)
 
 - Consolidate the changes validated in RC1 and RC2: reuse exact pre-Tag delivery artifacts, eliminate redundant source/package matrices and obsolete release recovery paths, and complete the existing Required check only after delivery preparation.

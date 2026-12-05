@@ -1,7 +1,7 @@
 """Original 32 Simulation cases PLUS 12 separately identified Qiskit261 CPU cases.
 
 This module runs as part of CodSpeed. The legacy 12 additive cases use GPMC.
-The versioned solver-inclusive suite preserves these cases and tracks actual
+The versioned solver-inclusive suite rotates overlapping families and tracks actual
 child Solver CPU; native WallTime remains the end-to-end acceptance metric.
 
 The original MQTBench input QASM

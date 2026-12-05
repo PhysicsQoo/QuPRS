@@ -11,7 +11,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_additive_12_cpu_uri_identities_preserve_legacy_32():
-    assert len(QASM261_CASES) == 6
+    assert {case[0] for case in QASM261_CASES} == {
+        "grover4", "qaoa7", "qnn4", "qwalk3", "qpeinexact8", "wstate4",
+    }
     assert len(QASM261_URIS) == len(set(QASM261_URIS)) == QASM261_COUNT == 12
     assert hashlib.sha256(
         "\n".join(sorted(QASM261_URIS)).encode("utf-8")

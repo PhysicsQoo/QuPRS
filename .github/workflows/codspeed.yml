@@ -455,7 +455,7 @@ jobs:
 
       - name: Save original Simulation measurement and SHA
         run: |
-          python scripts/write_codspeed_sha_manifest.py --sha "$HEAD_SHA" --family simulation-shard --instrument simulation --suite-id quprs-solver-inclusive-simulation-44-v1 --num-shards 5 --shard ${{ matrix.shard_id }} --measurement "$QUPRS_CODSPEED_EXPORT" --output "$RUNNER_TEMP/manifest.json"
+          python scripts/write_codspeed_sha_manifest.py --sha "$HEAD_SHA" --family simulation-shard --instrument simulation --suite-id quprs-solver-inclusive-simulation-44-v2 --num-shards 5 --shard ${{ matrix.shard_id }} --measurement "$QUPRS_CODSPEED_EXPORT" --output "$RUNNER_TEMP/manifest.json"
 
       - uses: actions/upload-artifact@v4
         with:

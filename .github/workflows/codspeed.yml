@@ -483,7 +483,7 @@ jobs:
           exclude-allocations: 'false'
           # Full verification CPU, including actual external solver children.
           simulation-track-subprocess: 'true'
-          run: pytest test/test_Feynman.py test/test_MQT.py benchmarks/codspeed/test_mqt_qasm261_simulation.py --codspeed
+          run: pytest test/test_MQT.py benchmarks/codspeed/test_mqt_qasm261_simulation.py --codspeed
 
       - name: Save original Simulation measurement and SHA
         run: |

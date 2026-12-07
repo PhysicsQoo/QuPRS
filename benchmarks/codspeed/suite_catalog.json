@@ -261,6 +261,26 @@
       ],
       "addon_suite_id": "mqtbench-eq-v7-cpu",
       "addon_case_count": 16
+    },
+    {
+      "suite_id": "quprs-solver-inclusive-simulation-48-v7",
+      "version": 7,
+      "state": "candidate-not-promoted",
+      "instrument": "simulation",
+      "measurement_scope": "verification_cpu_subprocess_included",
+      "simulation_track_subprocess": true,
+      "case_count": 48,
+      "shard_count": 5,
+      "canonical_legacy_identity_sha256": "818b4ad72d0a2b3587e681cbe4b2a9362729b5ef86de2a69b9888fb04795b5fa",
+      "canonical_addon_identity_sha256": "a3f9ebff008a1d68bc53f98ef7734c74c8070e1855fe39e4cb30f9aded267927",
+      "uri_suffix": "_solver_inclusive_v1",
+      "test_paths": [
+        "test/test_MQT.py",
+        "benchmarks/codspeed/test_mqt_qasm261_simulation.py"
+      ],
+      "addon_suite_id": "mqtbench-eq-neq-v8-cpu",
+      "addon_case_count": 24,
+      "legacy_case_count": 24
     }
   ]
 }

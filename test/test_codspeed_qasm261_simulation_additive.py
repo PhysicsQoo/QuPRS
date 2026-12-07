@@ -4,7 +4,8 @@ import json
 from pathlib import Path
 
 from benchmarks.codspeed.simulation_addon import (
-    BACKENDS, CORPUS_VERSION, LEGACY_EQ_CASE_IDS, OPTIMIZED_EQ_CASE_IDS, OPTIMIZED_CORPUS, QASM261_CASES, QASM261_COUNT,
+    BACKENDS, CORPUS_VERSION, EQ_CASES, LEGACY_EQ_CASE_IDS, NEGATIVE_CASES, OPTIMIZED_EQ_CASE_IDS,
+    OPTIMIZED_CORPUS, QASM261_CASES, QASM261_COUNT,
     QASM261_SHA256, QASM261_URIS, SOLVERS,
 )
 ROOT = Path(__file__).resolve().parents[1]
@@ -13,8 +14,9 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_additive_primary_solver_matrix_preserves_base_count():
     assert {case[0] for case in QASM261_CASES} == {
         "qnn4_legacy_eq", "qwalk4_opt2_eq", "qpeinexact8_opt2_eq", "wstate8_legacy_eq",
+        "qwalk3_negative", "qpeinexact8_negative",
     }
-    assert len(QASM261_URIS) == len(set(QASM261_URIS)) == QASM261_COUNT == 16
+    assert len(QASM261_URIS) == len(set(QASM261_URIS)) == QASM261_COUNT == 24
     assert hashlib.sha256(
         "\n".join(sorted(QASM261_URIS)).encode("utf-8")
     ).hexdigest() == QASM261_SHA256
@@ -25,7 +27,7 @@ def test_additive_primary_solver_matrix_preserves_base_count():
     # Before v0.14 release, the Ganak aliases were dev-only and retired:
     # Historical host-only additive cohort excluded child Solver CPU; preserve its identity.
     assert all("_ganak_" not in uri for uri in QASM261_URIS)
-    assert all(sum(f"_{solver}_" in uri for uri in QASM261_URIS) == 8 for solver in SOLVERS)
+    assert all(sum(f"_{solver}_" in uri for uri in QASM261_URIS) == 12 for solver in SOLVERS)
 
 
 def test_all_four_additive_pairs_match_pinned_source():
@@ -46,7 +48,7 @@ def test_all_four_additive_pairs_match_pinned_source():
         "wstate8_legacy_eq": "673769a5b211534250f4fe3c7dcd7a9e67f0ce5fd74104e2998eb41ad4216e4c",
     }
     assert set(legacy_eq_hashes) == LEGACY_EQ_CASE_IDS
-    for case_id, filename, strategy, reverse in QASM261_CASES:
+    for case_id, filename, strategy, reverse in EQ_CASES:
         row = index[filename]
         original = ROOT / "benchmarks/MQTBench" / filename
         assert (ROOT / row["source_path"]) == original
@@ -73,6 +75,22 @@ def test_all_four_additive_pairs_match_pinned_source():
         phase /= abs(phase)
         assert np.linalg.norm(right - phase * left) / np.sqrt(len(left)) < 1e-10
 
+
+
+def test_negative_pairs_preserve_source_and_perturbation():
+    root = ROOT / "benchmarks/MQTBench"
+    manifest = json.loads((root / CORPUS_VERSION / "manifest.json").read_text())
+    source_hashes = {row["file"]: row["source_sha256"] for row in manifest["files"]}
+    target_hashes = {
+        "qwalk3_negative": "e12d5e603827136e44b10c05834afbefe49320636fd3278a673cfa6fbd4cc019",
+        "qpeinexact8_negative": "7f48d77c1693c7227e460b3c0a509dbedd4292fcc7571c6bb4a4a97f8d5891b0",
+    }
+    assert {case[0] for case in NEGATIVE_CASES} == set(target_hashes)
+    for case, name, strategy, reverse in NEGATIVE_CASES:
+        assert strategy == "proportional" and reverse is False
+        assert hashlib.sha256((root / name).read_bytes()).hexdigest() == source_hashes[name]
+        target = root / CORPUS_VERSION / "Random_Rotation" / name
+        assert hashlib.sha256(target.read_bytes()).hexdigest() == target_hashes[case]
 
 
 def test_additive_does_not_change_legacy_case_selection():

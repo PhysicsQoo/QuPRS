@@ -69,6 +69,7 @@ from benchmarks.codspeed.solver_inclusive_scope import (
     NEGATIVE_SUITE_ID as NEGATIVE_INCLUSIVE_SUITE,
     MIXED_SUITE_ID as MIXED_INCLUSIVE_SUITE,
     PRIMARY_MIXED_SUITE_ID as PRIMARY_MIXED_INCLUSIVE_SUITE,
+    PRIMARY_EQ_SUITE_ID as PRIMARY_EQ_INCLUSIVE_SUITE,
     canonical_uri,
 )
 from benchmarks.codspeed.outcome import classify
@@ -80,9 +81,10 @@ def validate_simulation(folder, sha, *, require_solver_inclusive=False, ci_costs
     scopes = {normalize_manifest(entry)["suite_id"] for entry in entries}
     if len(scopes) != 1:
         raise ValueError("mixed Simulation measurement scopes")
-    inclusive = scopes in ({SOLVER_INCLUSIVE_SUITE}, {LEGACY_INCLUSIVE_SUITE}, {PREVIOUS_INCLUSIVE_SUITE}, {NEGATIVE_INCLUSIVE_SUITE}, {MIXED_INCLUSIVE_SUITE}, {PRIMARY_MIXED_INCLUSIVE_SUITE})
+    inclusive = scopes in ({SOLVER_INCLUSIVE_SUITE}, {LEGACY_INCLUSIVE_SUITE}, {PREVIOUS_INCLUSIVE_SUITE}, {NEGATIVE_INCLUSIVE_SUITE}, {MIXED_INCLUSIVE_SUITE}, {PRIMARY_MIXED_INCLUSIVE_SUITE}, {PRIMARY_EQ_INCLUSIVE_SUITE})
     suite = next((s for s in load_catalog()["suites"] if s["suite_id"] in scopes), {})
     case_count = suite.get("case_count", 44) if inclusive else 32 + QASM261_ADDON_COUNT
+    canonical_count = suite.get("legacy_case_count", 32)
     addon_count = suite.get("addon_case_count", QASM261_ADDON_COUNT)
     if require_solver_inclusive and scopes != {SOLVER_INCLUSIVE_SUITE}:
         raise ValueError("required solver-inclusive Simulation scope absent")
@@ -157,11 +159,11 @@ def validate_simulation(folder, sha, *, require_solver_inclusive=False, ci_costs
                         "grover-noancilla_nativegates_ibm_qiskit_opt0_4",
                         "vqe_nativegates_ibm_qiskit_opt0_4")))
                 expected_negative = (
-                    (scopes in ({PRIMARY_MIXED_INCLUSIVE_SUITE}, {MIXED_INCLUSIVE_SUITE}) and original in NEGATIVE_URIS)
+                    (scopes in ({SOLVER_INCLUSIVE_SUITE}, {PRIMARY_MIXED_INCLUSIVE_SUITE}, {MIXED_INCLUSIVE_SUITE}) and original in NEGATIVE_URIS)
                     or (scopes == {NEGATIVE_INCLUSIVE_SUITE} and original in V3_NEGATIVE_URIS)
                 )
                 expected_eq = (
-                    (scopes == {SOLVER_INCLUSIVE_SUITE} and original in EQ_URIS)
+                    (scopes in ({SOLVER_INCLUSIVE_SUITE}, {PRIMARY_EQ_INCLUSIVE_SUITE}) and original in EQ_URIS)
                     or (scopes in ({PRIMARY_MIXED_INCLUSIVE_SUITE}, {MIXED_INCLUSIVE_SUITE}) and original in LEGACY_EQ_URIS)
                 )
                 if expected_eq and (verdict not in {"equivalent", "equivalent*"} or invoked is not True):
@@ -193,8 +195,8 @@ def validate_simulation(folder, sha, *, require_solver_inclusive=False, ci_costs
     digest = lambda rows: hashlib.sha256(
         "\n".join(sorted(rows)).encode("utf-8")
     ).hexdigest()
-    if len(legacy) != 32 or digest(legacy) != suite.get("canonical_legacy_identity_sha256", CANONICAL_SHA):
-        raise ValueError("incomplete canonical five-shard suite: original 32 CodSpeed benchmark identities changed")
+    if len(legacy) != canonical_count or digest(legacy) != suite.get("canonical_legacy_identity_sha256", CANONICAL_SHA):
+        raise ValueError(f"incomplete canonical five-shard suite: original {canonical_count} CodSpeed benchmark identities changed")
     declared = [entry.get("simulation_addon") for entry in entries]
     if inclusive and (len(measurements) != case_count or any(x is None for x in declared)):
         raise ValueError(f"solver-inclusive scope requires all {case_count} original/additive identities")
@@ -393,13 +395,14 @@ def produce(folder, sha, base_sha, *, require_solver_cpu=False, require_memory=F
                   if row["classification"] != "DECISIVE"}
     scientific_status = ("BASELINE_ONLY" if wall is None else
                          "PRECISION_LIMITED" if wall["status"] == "PRECISION_LIMITED" else wall["status"])
+    addon_count = sum(uri.startswith(QASM261_PREFIX) for uri in sim)
     report = {
         "schema": "quprs-codspeed-cross-instrument-v2",
         "head_sha": sha, "base_sha": base_sha,
         "simulation_uris": sorted(sim),
         "simulation_scope": ("verification_cpu_subprocess_included" if all("_solver_inclusive_v1[" in uri for uri in sim) else "host_cpu_model_subprocess_excluded"),
-        "five_shard_canonical_count": 32,
-        "qasm261_addon_count": len(sim) - 32,
+        "five_shard_canonical_count": len(sim) - addon_count,
+        "qasm261_addon_count": addon_count,
         "simulation_total_count": len(sim),
         "simulation_completed_verification_count": (sum(row["completed_verification_sample"] for row in outcomes.values()) if outcomes else None),
         "simulation_incomplete_count": len(incomplete) if outcomes else None,
@@ -474,7 +477,7 @@ def main():
     markdown = [
         "## CodSpeed same-SHA cross-instrument v2",
         f"- HEAD: `{a.head_sha}`; base: `{a.base_sha or '(baseline only)'}`",
-        f"- Canonical: 32/32 original CPU Simulation IDs plus "
+        f"- Canonical: {result['five_shard_canonical_count']} core CPU Simulation IDs plus "
         f"{result['qasm261_addon_count']} versioned QASM261 IDs across five shards",
         f"- Completed API verification: {result['simulation_completed_verification_count']}/{result['simulation_total_count']}; "
         f"incomplete: {result['simulation_incomplete_count']}; external print-limited: {result['simulation_print_limited_count']}",

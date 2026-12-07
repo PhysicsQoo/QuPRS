@@ -17,22 +17,18 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-BENCHMARKS = (
-    ROOT / "test/test_Feynman.py",
-    ROOT / "test/test_MQT.py",
-    ROOT / "benchmarks/codspeed/test_mqt_qasm261_simulation.py",
-)
-NUM_SHARDS = 5
-CANONICAL_COUNT = 32
+from benchmarks.codspeed.solver_inclusive_scope import SUITE_ID, canonical_uri
+from benchmarks.codspeed.suite_compat import load_catalog
+
+ACTIVE_SUITE = next(s for s in load_catalog()["suites"] if s["suite_id"] == SUITE_ID)
+BENCHMARKS = tuple(ROOT / path for path in ACTIVE_SUITE["test_paths"])
+NUM_SHARDS = ACTIVE_SUITE["shard_count"]
+CANONICAL_COUNT = ACTIVE_SUITE["legacy_case_count"]
 from benchmarks.codspeed.simulation_addon import QASM261_COUNT as ADDON_COUNT
 TOTAL_COUNT = CANONICAL_COUNT + ADDON_COUNT
 ADDON_PREFIX = "benchmarks/codspeed/test_mqt_qasm261_simulation.py::"
 from benchmarks.codspeed.simulation_addon import QASM261_SHA256 as ADDON_SHA256
-# Immutable 8 Feynman + 24 MQT exact node IDs; changing any ID requires an
-# explicit benchmark-baseline migration, not merely preserving the count.
-from benchmarks.codspeed.solver_inclusive_scope import SUITE_ID, canonical_uri
-from benchmarks.codspeed.suite_compat import load_catalog
-CANONICAL_SHA256 = next(s["canonical_legacy_identity_sha256"] for s in load_catalog()["suites"] if s["suite_id"] == SUITE_ID)
+CANONICAL_SHA256 = ACTIVE_SUITE["canonical_legacy_identity_sha256"]
 
 
 def capture(destination: Path, shard: int | None) -> None:
@@ -75,8 +71,7 @@ def validate() -> None:
         whole = collect(dest / "whole.json", None)
         if not whole or len(whole) != len(set(whole)):
             raise SystemExit("Unsharded collection is empty or has duplicate node IDs")
-        # Keep the main-published original 32 stable AND require every new
-        # Qiskit 2.6.1 Level-0 URI as a separate additive identity.
+        # Retained MQT identities and EQ/NEQ add-ons each have a pinned digest.
         canonical = [canonical_uri(uri) for uri in whole]
         legacy = [uri for uri in canonical if uri.startswith(
             ("test/test_Feynman.py::", "test/test_MQT.py::"))]
@@ -86,7 +81,7 @@ def validate() -> None:
         ).hexdigest()
         if len(legacy) != CANONICAL_COUNT or digest(legacy) != CANONICAL_SHA256:
             raise SystemExit(
-                "Canonical CodSpeed 32-node identity changed: "
+                "Canonical CodSpeed core identity changed: "
                 f"count={len(legacy)}, sha256={digest(legacy)}"
             )
         if len(addon) != ADDON_COUNT or digest(addon) != ADDON_SHA256:
@@ -96,7 +91,7 @@ def validate() -> None:
             )
         if len(whole) != TOTAL_COUNT:
             raise SystemExit(
-                f"Simulation requires 32 legacy + {ADDON_COUNT} QASM261 = {TOTAL_COUNT} "
+                f"Simulation requires {CANONICAL_COUNT} core + {ADDON_COUNT} QASM261 = {TOTAL_COUNT} "
                 f"unique identities; found {len(whole)}"
             )
         full = set(whole)

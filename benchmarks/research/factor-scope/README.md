@@ -5,4 +5,6 @@
 3. Run `python attribution.py TRACE.log ...`. It reconstructs per-operation output cells and pivot branches, separates direct-binary joins/pivots from other operations, and retains the high-visit overlap shapes. Slot visits count potential output cells/branches, not actual nonzero multiplications; live cells are not RSS. A lower direct-binary subtotal can be offset by operations outside that subtotal.
 4. The separate `../affine-interface/affine_lower.py` opt-in lowering projects **unweighted hidden** variables of complete affine packets only. Ordinary CNF constraints, all explicit weights, free multiplicities, and complete parity semantics must be preserved. Compare the rewritten CNF with its source against both solvers; use `python -m unittest test_affine_lower` in the affine-interface directory.
 
+For a separate arithmetic diagnostic, apply `prejoin-arithmetic.patch` **after** the scope patch and enable both `RAWMOCS_RESEARCH_ARITH_TRACE=1` and `RAWMOCS_RESEARCH_SCOPE_TRACE=1`. Run `python arithmetic.py TRACE.log ...`. Full complex products count actual scratch-kernel calls not shortened by zero or identity; absent is a support miss, not numeric zero. Partial generic branches may perform work before an absent factor. The extra counting and trace are excluded from timing.
+
 No routing decisions, automatic rewrite, or default changes.

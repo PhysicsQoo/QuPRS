@@ -1,0 +1,66 @@
+--- a/src/factor_prejoin.rs
++++ b/src/factor_prejoin.rs
+@@ -1192,6 +1192,12 @@
+     let mut binary_join_visits = 0usize;
+     let (mut left, mut right) = (C::one(bits), C::one(bits));
+     let scope_trace = std::env::var("RAWMOCS_RESEARCH_SCOPE_TRACE").as_deref() == Ok("1");
++    let arithmetic_trace = std::env::var("RAWMOCS_RESEARCH_ARITH_TRACE").as_deref() == Ok("1");
++    fn classify_mul(a: &C, b: &C) -> usize {
++        if (a.re == 0 && a.im == 0) || (b.re == 0 && b.im == 0) { 0 }
++        else if (a.re == 1 && a.im == 0) || (b.re == 1 && b.im == 0) { 1 }
++        else { 2 }
++    }
+     for (op_index, op) in p.ops.iter().enumerate() {
+         deadline(d)?;
+         #[allow(unused_mut)]
+@@ -1267,6 +1273,7 @@
+         } else {
+             Vec::with_capacity(size)
+         };
++        let mut arithmetic = [0usize; 5];
+         for m in 0..size {
+             if m % 4096 == 0 {
+                 deadline(d)?;
+@@ -1275,6 +1282,12 @@
+                 if direct {
+                     let a = &bucket[0].values[indices[0] | if positive { pivots[0] } else { 0 }];
+                     let b = &bucket[1].values[indices[1] | if positive { pivots[1] } else { 0 }];
++                    if arithmetic_trace {
++                        match (a, b) {
++                            (Some(a), Some(b)) => arithmetic[classify_mul(a, b)] += 1,
++                            _ => arithmetic[3] += 1,
++                        }
++                    }
+                     return binary_branch(&mut scratch, x, a, b);
+                 }
+                 x.re.assign(1);
+@@ -1282,14 +1295,17 @@
+                 for (i, f) in bucket.iter().enumerate() {
+                     let Some(y) = &f.values[indices[i] | if positive { pivots[i] } else { 0 }]
+                     else {
++                        if arithmetic_trace { arithmetic[3] += 1; }
+                         return false;
+                     };
++                    if arithmetic_trace { arithmetic[classify_mul(x, y)] += 1; }
+                     scratch.multiply(x, y);
+                 }
+                 true
+             };
+             let a = branch(false, &mut left);
+             let b = op.pivot.is_some() && branch(true, &mut right);
++            if arithmetic_trace && a && b { arithmetic[4] += 1; }
+             let result = match (a, b) {
+                 (true, true) => {
+                     left.re += &right.re;
+@@ -1342,6 +1358,11 @@
+                 }
+             }
+         }
++        if arithmetic_trace {
++            eprintln!("PREJOIN_ARITH index={op_index} pivot={} inputs={} direct={direct} zeros={} identity={} cmul={} absent={} merges={}",
++                      op.pivot.is_some(), bucket.len(), arithmetic[0], arithmetic[1],
++                      arithmetic[2], arithmetic[3], arithmetic[4]);
++        }
+         live = live + size - bucket.iter().map(|f| f.values.len()).sum::<usize>();
+         #[cfg(feature = "m2-buffer-reuse")]
+         if let Some(i) = buffer_donor {

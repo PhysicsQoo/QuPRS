@@ -1,0 +1,194 @@
+--- a/src/factor_prejoin.rs
++++ b/src/factor_prejoin.rs
+@@ -1781,0 +1782,107 @@
++// Operation-local cache: ordered IDs refer to bit-exact finite represented
++// inputs, not algebraically simplified values. Collisions only cause misses.
++struct OrderedProducts {
++    slots: Vec<Option<((u32, u32), C)>>,
++    witness: bool,
++    hits: usize,
++    misses: usize,
++}
++impl OrderedProducts {
++    fn new(slots: usize) -> Self {
++        debug_assert!(slots.is_power_of_two());
++        Self {
++            slots: std::iter::repeat_with(|| None).take(slots).collect(),
++            witness: false,
++            hits: 0,
++            misses: 0,
++        }
++    }
++
++    fn eval(&mut self, key: (u32,u32), scratch: &mut Scratch, out: &mut C, a: &C, b: &C) {
++        let hash = (u64::from(key.0) << 32) | u64::from(key.1);
++        let hash = (hash ^ (hash >> 27)).wrapping_mul(0x94d049bb133111eb);
++        let index = ((hash ^ (hash >> 31)) as usize) & (self.slots.len() - 1);
++        let slot = &mut self.slots[index];
++        if let Some((found, value)) = slot {
++            if *found == key {
++                out.re.assign(&value.re);
++                out.im.assign(&value.im);
++                if self.witness { self.hits += 1; }
++                return;
++            }
++        }
++        if self.witness { self.misses += 1; }
++        scratch.multiply_pair(out,a,b);
++        if !out.re.is_finite() || !out.im.is_finite() { return; }
++        if let Some((found, value)) = slot {
++            *found = key;
++            value.re.assign(&out.re);
++            value.im.assign(&out.im);
++        } else {
++            *slot = Some((key, out.clone()));
++        }
++    }
++}
++
++// Exact OrdFloat equality is still authoritative. This word-at-a-time hash
++// only selects buckets in the bounded, per-operation label registry.
++#[derive(Default)]
++struct WordLabelHash(u64);
++
++impl std::hash::Hasher for WordLabelHash {
++    #[inline]
++    fn finish(&self)->u64 {
++        self.0 ^ (self.0 >> 29)
++    }
++    fn write(&mut self, bytes: &[u8]) {
++        let mut words=bytes.chunks_exact(8);
++        for word in words.by_ref() { self.write_u64(u64::from_ne_bytes(word.try_into().unwrap())); }
++        let tail=words.remainder();
++        if !tail.is_empty() {
++            let mut word=[0u8;8];
++            word[..tail.len()].copy_from_slice(tail);
++            self.write_u64(u64::from_ne_bytes(word));
++        }
++    }
++    #[inline]
++    fn write_u64(&mut self, word:u64) {
++        self.0=(self.0.rotate_left(5)^word).wrapping_mul(0x517cc1b727220a95);
++    }
++    #[inline]
++    fn write_i32(&mut self, word:i32) { self.write_u64(word as u32 as u64); }
++    #[inline]
++    fn write_i64(&mut self, word:i64) { self.write_u64(word as u64); }
++    #[inline]
++    fn write_usize(&mut self, word:usize) { self.write_u64(word as u64); }
++}
++
++fn ordered_product_labels_for<H: std::hash::Hasher + Default>(
++    values: &[Cell<C>], d: Control<'_>,
++) -> Result<Vec<u32>,String> {
++    ordered_product_labels_with::<std::hash::BuildHasherDefault<H>>(values,d)
++}
++
++fn ordered_product_labels_with<S: std::hash::BuildHasher + Default>(
++    values: &[Cell<C>], d: Control<'_>,
++) -> Result<Vec<u32>, String> {
++    use std::collections::HashMap;
++    let mut registry=HashMap::with_hasher(S::default());
++    let mut labels=Vec::with_capacity(values.len());
++    let mut next=1;
++    for (i,cell) in values.iter().enumerate() {
++        if i % 256 == 0 { deadline(d)?; }
++        let id=match cell {
++            Some(v) if v.re.is_finite() && v.im.is_finite()
++                && !((v.re == 0 || v.re == 1) && v.im == 0)
++                => *registry.entry((v.re.as_ord(),v.im.as_ord())).or_insert_with(|| {
++                    let id=next;
++                    next+=1;
++                    id
++                }),
++            _=>0, // absence, special identities, and nonfinite use the original path
++        };
++        labels.push(id);
++    }
++    Ok(labels)
++}
++
+@@ -1881 +1988,14 @@
+-    let recycle_cap = 32_768.min(LIVE.saturating_sub(p.cost.peak));
++    let product_reuse = std::env::var_os("RAWMOCS_RESEARCH_ORDERED_PRODUCTS").is_some();
++    let fast_label = product_reuse
++        && std::env::var_os("RAWMOCS_RESEARCH_ORDERED_PRODUCTS_WORD_HASH").is_some();
++    let reuse_witness = product_reuse
++        && std::env::var_os("RAWMOCS_RESEARCH_ORDERED_PRODUCTS_WITNESS").is_some();
++    const REUSE_SLOTS: usize = 4096;
++    const LABEL_CAP: usize = 32_768;
++    // Research-only fixed scratch reservation (in conservative cell-equivalents)
++    // independent of the certified dense plan. Charge it against spare headroom
++    // before granting any of that headroom to the existing recycle pool.
++    const REUSE_RESERVE: usize = 4 * LABEL_CAP + 4 * REUSE_SLOTS;
++    let headroom = LIVE.saturating_sub(p.cost.peak);
++    let reuse_fits = product_reuse && !cfg!(feature = "m2-buffer-reuse") && headroom >= REUSE_RESERVE && bits <= 512;
++    let recycle_cap = 32_768.min(if reuse_fits {headroom - REUSE_RESERVE} else {headroom});
+@@ -1993,0 +2114,11 @@
++        let mut reuse = if reuse_fits && direct && size >= 1024
++            && bucket[0].values.len().saturating_add(bucket[1].values.len()) <= LABEL_CAP
++        {
++            let label = if fast_label {ordered_product_labels_for::<WordLabelHash>}
++                        else {ordered_product_labels_with::<std::collections::hash_map::RandomState>};
++            let a = label(&bucket[0].values,d)?;
++            let b = label(&bucket[1].values,d)?;
++            let mut cache = OrderedProducts::new(REUSE_SLOTS);
++            cache.witness = reuse_witness;
++            Some((a,b,cache))
++        } else { None };
+@@ -2000,2 +2131,13 @@
+-                    let a = &bucket[0].values[indices[0] | if positive { pivots[0] } else { 0 }];
+-                    let b = &bucket[1].values[indices[1] | if positive { pivots[1] } else { 0 }];
++                    let ai = indices[0] | if positive { pivots[0] } else { 0 };
++                    let bi = indices[1] | if positive { pivots[1] } else { 0 };
++                    let a = &bucket[0].values[ai];
++                    let b = &bucket[1].values[bi];
++                    if let Some((al,bl,cache)) = &mut reuse {
++                        let key = (al[ai],bl[bi]);
++                        if key.0 != 0 && key.1 != 0 {
++                            if let (Some(a),Some(b)) = (a,b) {
++                                cache.eval(key,&mut scratch,x,a,b);
++                                return true;
++                            }
++                        }
++                    }
+@@ -2078,0 +2221,6 @@
++        if let Some((a,b,cache)) = reuse {
++            if reuse_witness {
++                eprintln!("ORDERED_PRODUCTS dst={} hits={} misses={} input_cells={} occupied={}",
++                    op.dst,cache.hits,cache.misses,a.len()+b.len(),cache.slots.iter().filter(|s|s.is_some()).count());
++            }
++        }
+@@ -2374,0 +2523,32 @@
++    #[test]
++    fn word_label_hash_still_uses_exact_equality_and_deadline() {
++        let d=(Instant::now()+Duration::from_secs(5)).into();
++        let v=|re,im|Some(C {re:Float::with_val(100,re),im:Float::with_val(100,im)});
++        let near=Some(C {re:Float::with_val(100,2)+Float::with_val(100,(2.0f64).powi(-90)),im:Float::with_val(100,-0.0)});
++        let row=[v(2.0,-0.0),v(2.0,0.0),v(2.0,-0.0),near,v(1.0,-0.0),v(f64::INFINITY,0.0),None];
++        assert_eq!(ordered_product_labels_for::<WordLabelHash>(&row,d).unwrap(),[1,2,1,3,0,0,0]);
++        assert!(ordered_product_labels_for::<WordLabelHash>(&row,Instant::now().into()).is_err());
++    }
++
++    #[test]
++    fn ordered_product_cache_preserves_mpfr_and_capped_collisions() {
++        let bits=100;
++        let a=C {re:Float::with_val(bits, 2), im:Float::with_val(bits, -0.0)};
++        let b=C {re:Float::with_val(bits, -3), im:Float::with_val(bits, -0.0)};
++        let p=C {re:Float::with_val(bits, 2), im:Float::with_val(bits, 0.0)};
++        let mut scratch=Scratch::new(bits);
++        let mut expected=C::one(bits);
++        let mut out=C::one(bits);
++        let mut cache=OrderedProducts::new(1);
++        cache.witness = true;
++        for (i,left) in [(1,&a),(1,&a),(3,&p),(1,&a),(1,&a)] {
++            scratch.multiply_pair(&mut expected,left,&b);
++            cache.eval((i,2),&mut scratch,&mut out,left,&b);
++            assert_eq!(out.re.as_ord(),expected.re.as_ord());
++            assert_eq!(out.im.as_ord(),expected.im.as_ord());
++        }
++        assert_eq!(cache.hits,2);
++        assert_eq!(cache.slots.len(),1);
++        assert_ne!(a.im.as_ord(),p.im.as_ord());
++    }
++

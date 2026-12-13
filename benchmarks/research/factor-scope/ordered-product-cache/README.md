@@ -1,0 +1,9 @@
+# Bounded ordered-product reuse (research only)
+Apply this overlay after committing or replaying the Intermediate Shape Scout overlay from QuPRS research commit `a92edd9`; apply with `git apply --unidiff-zero` in the reconstructed RaWMoCS 0.5.1 source. It adds two focused tests to the existing Prejoin test group.
+
+- All options default off. `RAWMOCS_RESEARCH_ORDERED_PRODUCTS=1` enables a bounded operation-local cache for large direct binary Prejoin operations. The unchanged dense plan reserves headroom before enabling it; capacity and precision checks skip this experiment without changing solver admission.
+- `RAWMOCS_RESEARCH_ORDERED_PRODUCTS_WORD_HASH=1` uses a word-at-a-time hash when interning the exact input values; the hash does not establish equality. Use only in the bounded experimental path. `RAWMOCS_RESEARCH_ORDERED_PRODUCTS_WITNESS=1` emits hit/miss and occupancy counts; leave it unset for timing and Simulation.
+- Each exact finite represented complex input gets an operation-local label; signed zeros remain distinct. Full ordered label pairs are checked before reuse. Misses use the original arithmetic at the same working precision; nonfinite outputs are never cached. Absent inputs, nonfinite operands and zero/one shortcuts use the original branch. Addition and elimination order are unchanged.
+- The scratch reservation is a conservative cell-equivalent guard for the pilot, not a general process RSS guarantee or a new admission rule. The experiment is not used with the in-place M2 donor or above 512 working bits.
+
+Run `cargo test --release --offline --lib factor_prejoin` in the reconstructed solver. Compare baseline, cache, and word-hash on the same fixed weighted CNF, solver route, working precision and budget. Run witnesses separately and verify the signed complex count, not just the equivalence verdict. Do not calculate speedups for incomplete or budget-rejected arms.

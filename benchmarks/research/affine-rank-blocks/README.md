@@ -1,0 +1,1 @@
+Standalone fourth-root WMC prototype and generated positive/negative controls. Run `python3 -m unittest -v` in this directory; optional `python3 pilot.py /path/to/gpmc /new/output` uses a pinned GPMC binary. No runtime integration or performance claim.

@@ -1,0 +1,103 @@
+--- a/src/factor_prejoin.rs
++++ b/src/factor_prejoin.rs
+@@ -202,0 +203,36 @@
++// For canonical a/d + b/D with D=k*d, gcd(k*a+b,k)=1.
++// A single exact divisibility test admits the nested case. Work with
++// the smaller denominator in the last GCD; the pair stays canonical.
++fn exact_align_add<const NESTED: bool>(a: Rational, b: Rational) -> Rational {
++    if a.denom() == &1 || b.denom() == &1 { return a + b; }
++    if a.denom() == b.denom() {
++        let (n,d) = a.into_numer_denom();
++        return Rational::from((n + b.numer(), d));
++    }
++    if !NESTED { return a + b; }
++    let (a,b) = if a.denom() < b.denom() {(a,b)} else {(b,a)};
++    let (k,r) = <(Integer,Integer)>::from(b.denom().div_rem_ref(a.denom()));
++    if r != 0 { return a + b; }
++    let (bn, mut d_big) = b.into_numer_denom();
++    let mut n = Integer::from(a.numer() * k) + bn;
++    let g = Integer::from(n.gcd_ref(a.denom()));
++    if g != 1 {
++        n.div_exact_mut(&g);
++        d_big.div_exact_mut(&g);
++    }
++    // SAFETY: k>0, input denominators are positive, and b is coprime
++    // to D, hence n is coprime to k. gcd(n,d) is therefore gcd(n,D).
++    // Dividing by this gcd produces positive denominator and gcd=1.
++    unsafe { Rational::from_canonical(n,d_big) }
++}
++fn local_add<const ALIGN: u8>(a: Cell<R>,b: Cell<R>) -> Result<Cell<R>,String> {
++    if ALIGN == 0 { return radd(a,b); }
++    match (a,b) {
++        (Some(a),Some(b)) => Ok(Some(checked(if ALIGN == 1 {
++            (exact_align_add::<false>(a.0,b.0),exact_align_add::<false>(a.1,b.1))
++        } else {
++            (exact_align_add::<true>(a.0,b.0),exact_align_add::<true>(a.1,b.1))
++        })?)),
++        (a,None)|(None,a)=>Ok(a),
++    }
++}
+@@ -281,0 +318,7 @@
++    local_contract_policy::<TAGGED,TRACE,0>(bucket,out,v,size,skipped)
++}
++
++fn local_contract_policy<'a,const TAGGED:bool,const TRACE:bool,const ALIGN:u8>(
++    bucket: impl Iterator<Item = (&'a Factor<R>, Option<usize>)> + Clone,
++    out: &[usize], v: usize, size: usize, skipped: &mut usize,
++) -> Result<Factor<R>,String> {
+@@ -319 +362 @@
+-        vals.push(radd(a, b)?);
++        vals.push(local_add::<ALIGN>(a, b)?);
+@@ -762,0 +806,3 @@
++    let align = match std::env::var("RAWMOCS_RESEARCH_ALIGN_EXACT_ADD").as_deref() {
++        Ok("equal")=>1, Ok("nested")=>2, _=>0,
++    };
+@@ -1046 +1092 @@
+-                else if hard_masks.is_empty(){local_contract(bucket.iter(), &out, v, size)?}
++                else if hard_masks.is_empty() && align==0 {local_contract(bucket.iter(), &out, v, size)?}
+@@ -1053 +1099,12 @@
+-                    if hard_unit && trace {
++                    macro_rules! contract { ($mode:literal) => {{
++                        if hard_unit && trace {
++                            local_contract_policy::<true,true,$mode>(cells,&out,v,size,&mut hard_unit_skipped)?
++                        } else if hard_unit {
++                            local_contract_policy::<true,false,$mode>(cells,&out,v,size,&mut hard_unit_skipped)?
++                        } else {
++                            local_contract_policy::<false,false,$mode>(cells,&out,v,size,&mut hard_unit_skipped)?
++                        }
++                    }} }
++                    if align==1 { contract!(1) }
++                    else if align==2 { contract!(2) }
++                    else if hard_unit && trace {
+@@ -3082,0 +3140,31 @@
++}
++
++#[test]
++fn nested_exact_sum_keeps_canonical_value_and_bit_cap() {
++    for a in -12..=12 {
++        for b in -12..=12 {
++            for d in [1, 8, 9, 25, 42, 50] {
++                for k in [1, 2, 5, 16, 125] {
++                    let x=Rational::from((a,d));
++                    for e in [d*k,d+1] {
++                        let y=Rational::from((b,e));
++                        let expected=Rational::from(&x+&y);
++                        assert_eq!(exact_align_add::<true>(x.clone(),y.clone()),expected);
++                        assert_eq!(exact_align_add::<true>(y.clone(),x.clone()),expected);
++                        assert_eq!(exact_align_add::<false>(x.clone(),y),expected);
++                    }
++                }
++            }
++        }
++    }
++    let d = Integer::from(1) << 1023_u32;
++    let x=Rational::from((1,d.clone()));
++    let y=Rational::from((-3,Integer::from(&d*2_u32)));
++    assert_eq!(exact_align_add::<true>(x.clone(),y.clone()), x+y);
++    let d = Integer::from(1) << (EXACT_BITS as u32 - 1);
++    let y = Rational::from((Integer::from(&d - 1_u32),d));
++    let x = Rational::from((2,3));
++    let base=radd(Some((x.clone(),Rational::from(0))),Some((y.clone(),Rational::from(0))));
++    let candidate=checked((exact_align_add::<true>(x,y),Rational::from(0))).map(Some);
++    assert!(base.is_err());
++    assert_eq!(base,candidate);

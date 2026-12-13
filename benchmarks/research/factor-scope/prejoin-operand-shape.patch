@@ -1,0 +1,64 @@
+--- a/src/factor_prejoin.rs
++++ b/src/factor_prejoin.rs
+@@ -1197,6 +1197,12 @@
+     // from optional kernel features as a fresh Vec allocation.
+     let heap_trace = !cfg!(feature = "m1-last-use-reuse")
+         && std::env::var("RAWMOCS_RESEARCH_HEAP_TRACE").as_deref() == Ok("1");
++    fn operand_axes(a: &C, b: &C) -> usize {
++        fn axis(x: &C) -> usize {
++            if x.im == 0 { 0 } else if x.re == 0 { 1 } else { 2 }
++        }
++        axis(a) * 3 + axis(b)
++    }
+     fn classify_mul(a: &C, b: &C) -> usize {
+         if (a.re == 0 && a.im == 0) || (b.re == 0 && b.im == 0) { 0 }
+         else if (a.re == 1 && a.im == 0) || (b.re == 1 && b.im == 0) { 1 }
+@@ -1282,6 +1288,8 @@
+         let pool_before = if heap_trace { recycle.len() } else { 0 };
+         let loop_start = heap_trace.then(Instant::now);
+         let mut arithmetic = [0usize; 5];
++        let mut axes = [0usize; 9];
++        let mut identical = 0usize;
+         for m in 0..size {
+             if m % 4096 == 0 {
+                 deadline(d)?;
+@@ -1292,7 +1300,14 @@
+                     let b = &bucket[1].values[indices[1] | if positive { pivots[1] } else { 0 }];
+                     if arithmetic_trace {
+                         match (a, b) {
+-                            (Some(a), Some(b)) => arithmetic[classify_mul(a, b)] += 1,
++                            (Some(a), Some(b)) => {
++                                let class = classify_mul(a, b);
++                                arithmetic[class] += 1;
++                                if class == 2 {
++                                    axes[operand_axes(a, b)] += 1;
++                                    identical += usize::from(a.re == b.re && a.im == b.im);
++                                }
++                            }
+                             _ => arithmetic[3] += 1,
+                         }
+                     }
+@@ -1306,7 +1321,14 @@
+                         if arithmetic_trace { arithmetic[3] += 1; }
+                         return false;
+                     };
+-                    if arithmetic_trace { arithmetic[classify_mul(x, y)] += 1; }
++                    if arithmetic_trace {
++                        let class = classify_mul(x, y);
++                        arithmetic[class] += 1;
++                        if class == 2 {
++                            axes[operand_axes(x, y)] += 1;
++                            identical += usize::from(x.re == y.re && x.im == y.im);
++                        }
++                    }
+                     scratch.multiply(x, y);
+                 }
+                 true
+@@ -1372,6 +1394,7 @@
+                 values.len(), values.capacity() * std::mem::size_of::<Cell<C>>(), pool_before - recycle.len());
+         }
+         if arithmetic_trace {
++            eprintln!("PREJOIN_AXES index={op_index} cells={size} direct={direct} identical={identical} axes={axes:?}");
+             eprintln!("PREJOIN_ARITH index={op_index} pivot={} inputs={} direct={direct} zeros={} identity={} cmul={} absent={} merges={}",
+                       op.pivot.is_some(), bucket.len(), arithmetic[0], arithmetic[1],
+                       arithmetic[2], arithmetic[3], arithmetic[4]);

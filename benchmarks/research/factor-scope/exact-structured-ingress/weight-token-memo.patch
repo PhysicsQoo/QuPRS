@@ -1,0 +1,118 @@
+--- a/src/structured_research.rs
++++ b/src/structured_research.rs
+@@ -9,8 +9,40 @@
+     *n=n.checked_add(next).ok_or("source bytes cap")?;
+     if *n > MAX_SOURCE_BYTES as usize { Err("source bytes cap".into()) } else { Ok(()) }
+ }
+ 
++// Research-only token memo. The key is the original validated ASCII
++// spelling, so no rounding, normalization, or alternate grammar is involved.
++struct ExactTokens<'a>{
++    entries:std::collections::HashMap<&'a str,rug::Rational>,
++    cap:usize,
++    hits:usize,
++    parses:usize,
++    constants:usize,
++}
++impl<'a> ExactTokens<'a> {
++    fn new(cap:usize)->Self {
++        Self{entries:Default::default(),cap,hits:0,parses:0,constants:0}
++    }
++    fn get(&mut self,s:&'a str)->Result<rug::Rational,String>{
++        if s=="0.0" || s=="1.0" {
++            self.constants+=1;
++            return Ok(rug::Rational::from(i32::from(s=="1.0")));
++        }
++        if let Some(value)=self.entries.get(s) {
++            self.hits+=1;
++            return Ok(value.clone());
++        }
++        self.parses+=1;
++        let value=factor_prejoin::decimal(s)?;
++        if self.entries.len()<self.cap && s.len()<=96 && value.numer().significant_bits()<=512
++            && value.denom().significant_bits()<=512 {
++            self.entries.insert(s,value.clone());
++        }
++        Ok(value)
++    }
++}
++
+ // Validate the canonical generated WMC form without allocating a text copy.
+ // It uses one separator per field and one final newline per record.
+ fn prepare<'a>(
+     n: usize, clauses: Vec<Clause>, rows: impl IntoIterator<Item=(i32,&'a str,&'a str)>,
+@@ -20,8 +52,15 @@
+     if n>4096 || clauses.len()>50_000 { return Err("oversize CNF".into()); }
+     let mut bytes="p cnf  \nc t wmc\n".len()+signed_len(n as i32)+signed_len(clauses.len() as i32);
+     let mut exact=vec![[factor_prejoin::one(), factor_prejoin::one()];n];
+     let mut assigned=vec![[false;2];n];
++    let policy=std::env::var("RAWMOCS_RESEARCH_EXACT_TOKENS");
++    let mut memo=match policy.as_deref() {
++        Ok("constants")=>Some(ExactTokens::new(0)),
++        Ok("memo")=>Some(ExactTokens::new(128)),
++        _=>None,
++    };
++    let mut default_rows=0usize;
+     let mut conversion_ns=0;
+     for (lit,re,im) in rows {
+         control.check("solver deadline")?;
+         let v=lit.unsigned_abs() as usize;
+@@ -31,12 +70,29 @@
+         check_bytes(&mut bytes,"c p weight    0\n".len()+signed_len(lit))?;
+         check_bytes(&mut bytes,re.len())?;
+         check_bytes(&mut bytes,im.len())?;
+         let t=Instant::now();
+-        let eval=|s|factor_prejoin::decimal(s).map_err(|e|format!("INPUT: {e}"));
+-        exact[v-1][j]=(eval(re)?,eval(im)?);
++        if let Some(ref mut cache)=memo {
++            if re=="1.0" && im=="0.0" {
++                // The initializer already has this value. Validation and
++                // byte/duplicate accounting above still see the record.
++                default_rows+=1;
++            } else {
++                let mut eval=|s|cache.get(s).map_err(|e|format!("INPUT: {e}"));
++                exact[v-1][j]=(eval(re)?,eval(im)?);
++            }
++        } else {
++            let eval=|s|factor_prejoin::decimal(s).map_err(|e|format!("INPUT: {e}"));
++            exact[v-1][j]=(eval(re)?,eval(im)?);
++        }
+         conversion_ns+=t.elapsed().as_nanos();
+     }
++    if std::env::var_os("RAWMOCS_RESEARCH_EXACT_TOKENS_WITNESS").is_some() {
++        if let Some(cache)=memo {
++            eprintln!("EXACT_TOKENS default_rows={default_rows} constants={} parses={} hits={} unique={}",
++                cache.constants,cache.parses,cache.hits,cache.entries.len());
++        }
++    }
+     // Each roster is sorted and disjoint; the two rosters cannot alias
+     // the same empty placeholder. Reject malformed metadata before decoding.
+     for (r,span) in [(recipes.and,3),(recipes.xor,4)] {
+         let mut previous_end=0usize;
+@@ -207,4 +263,26 @@
+             Err(failure)
+         }
+     }
+ }
++
++#[cfg(test)]
++mod token_tests {
++    use super::*;
++    #[test]
++    fn exact_tokens_are_bounded_and_never_alias_invalid_input() {
++        let mut cache=ExactTokens::new(1);
++        let a="3.14159265358979323846264338327950e-21";
++        let b="3.14159265358979323846264338327951e-21";
++        assert_eq!(cache.get(a).unwrap(),factor_prejoin::decimal(a).unwrap());
++        assert_eq!(cache.get(a).unwrap(),factor_prejoin::decimal(a).unwrap());
++        assert_ne!(cache.get(a).unwrap(),cache.get(b).unwrap());
++        assert_eq!(cache.entries.len(),1);
++        assert_eq!(cache.hits,2);
++        assert_eq!(cache.get("-0.0").unwrap(),factor_prejoin::decimal("-0.0").unwrap());
++        assert!(cache.get("1e4097").is_err());
++        assert!(cache.get("1e1e2").is_err());
++        let mut large=ExactTokens::new(5);
++        assert_eq!(large.get("1e4096").unwrap(),factor_prejoin::decimal("1e4096").unwrap());
++        assert!(large.entries.is_empty());
++    }
++}

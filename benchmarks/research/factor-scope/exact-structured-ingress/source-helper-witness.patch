@@ -1,0 +1,17 @@
+--- a/rust/quprs/src/rawmocs_native.rs
++++ b/rust/quprs/src/rawmocs_native.rs
+@@ -30,6 +30,14 @@
+     let ms=budget.as_millis().min(86_400_000) as u64;
+     if ms==0 {return Err(NativeCounterError::Timeout);}
+     let (n,cs,w,recipes,xor_recipes)=mgr.into_research_precise_parts().map_err(NativeCounterError::Failure)?;
++    if std::env::var("QUPRS_RESEARCH_SOURCE_HELPER_WITNESS").as_deref()==Ok("1"){
++        for &(i,[z,a,b]) in &recipes {
++            eprintln!("SOURCE_HELPER AND {i} {z} {a} {b}");
++        }
++        for &(i,[z,a,b]) in &xor_recipes {
++            eprintln!("SOURCE_HELPER XOR {i} {z} {a} {b}");
++        }
++    }
+     let rows=w.iter().flat_map(|(&v,(re,im))|[(v,re.as_str(),im.as_str()),(-v,"1.0","0.0")]);
+     let mode=std::env::var("QUPRS_RESEARCH_HANDOFF");
+     if !matches!(mode.as_deref(),Ok("and-source"|"and-source-provenance"|"and-shared-incidence"|"and-neutral-xor-filter"|"and-xor-source")) && !recipes.is_empty(){

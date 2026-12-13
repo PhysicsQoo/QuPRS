@@ -1,0 +1,85 @@
+--- a/src/structured_research.rs
++++ b/src/structured_research.rs
+@@ -41,8 +41,17 @@
+         Ok(value)
+     }
+ }
+ 
++// Canonical virtual rows have already passed descriptor/scope checks.
++fn helper_group_bytes([z,a,b]:[i32;3],xor:bool)->usize {
++    let digits=|v:i32|signed_len(v)-usize::from(v<0);
++    let (z,a,b)=(digits(z),digits(a),digits(b));
++    // The output has 2/2 negative occurrences in XOR and 2/1 in AND.
++    // The two inputs each occur equally often in both polarities.
++    if xor {4*(z+a+b)+26} else {3*z+2*a+2*b+17}
++}
++
+ // Validate the canonical generated WMC form without allocating a text copy.
+ // It uses one separator per field and one final newline per record.
+ fn prepare<'a>(
+     n: usize, clauses: Vec<Clause>, rows: impl IntoIterator<Item=(i32,&'a str,&'a str)>,
+@@ -114,18 +123,32 @@
+         if recipes.and.get(k).is_some_and(|(j,_)|*j<start+4) {
+             return Err("INPUT: overlapping AND and XOR descriptors".into());
+         }
+     }
+-    for j in 0..clauses.len() {
+-        let c=factor_prejoin::clause_row(&clauses,recipes,j);
++    let folding=std::env::var_os("RAWMOCS_RESEARCH_FOLD_HELPER_BYTES").is_some();
++    let (mut and_index,mut xor_index,mut j)=(0,0,0);
++    while j<clauses.len() {
+         control.check("solver deadline")?;
++        if folding {
++            if let Some(&(i,pins))=recipes.and.get(and_index) {
++                if i==j {check_bytes(&mut bytes,helper_group_bytes(pins,false))?; and_index+=1;j+=3;continue;}
++            }
++            if let Some(&(i,pins))=recipes.xor.get(xor_index) {
++                if i==j {check_bytes(&mut bytes,helper_group_bytes(pins,true))?; xor_index+=1;j+=4;continue;}
++            }
++        }
++        let c=factor_prejoin::clause_row(&clauses,recipes,j);
+         check_bytes(&mut bytes,2)?;
+         for (i,&lit) in c.iter().enumerate() {
+             if i & 1023 == 0 { control.check("solver deadline")?; }
+             let v=lit.unsigned_abs() as usize;
+             if v==0 || v>n {return Err("INPUT: invalid clause literal".into());}
+             check_bytes(&mut bytes,signed_len(lit)+1)?;
+         }
++        j+=1;
++    }
++    if folding && std::env::var_os("RAWMOCS_RESEARCH_FOLD_HELPER_BYTES_WITNESS").is_some() {
++        eprintln!("FOLD_HELPER_BYTES and={and_index} xor={xor_index} rows={} bytes={bytes}",and_index*3+xor_index*4);
+     }
+     Ok((Problem{n,clauses,weights:Vec::new()},exact,conversion_ns))
+ }
+ 
+@@ -285,4 +308,29 @@
+         assert_eq!(large.get("1e4096").unwrap(),factor_prejoin::decimal("1e4096").unwrap());
+         assert!(large.entries.is_empty());
+     }
+ }
++
++#[cfg(test)]
++mod helper_byte_tests {
++    use super::*;
++    #[test]
++    fn closed_form_helper_size_matches_rendered_rows() {
++        let vals=[1i32,9,10,99,100,999,1000,4096];
++        let render=|rows:&[Vec<i32>]|rows.iter().map(|c| {
++            let body=c.iter().map(i32::to_string).collect::<Vec<_>>().join(" ");
++            format!("{body} 0\n").len()
++        }).sum::<usize>();
++        for z in vals {for x in vals{for y in vals {
++            if z==x || z==y || x==y {continue;}
++            for a in [x,-x] {for b in [y,-y] {
++                assert_eq!(helper_group_bytes([z,a,b],false),render(&[vec![-z,a],vec![-z,b],vec![z,-a,-b]]));
++                assert_eq!(helper_group_bytes([z,a,b],true),render(&[
++                    vec![-a,-b,-z],vec![a,b,-z],vec![a,-b,z],vec![-a,b,z],
++                ]));
++            }}
++        }}}
++        let mut at=MAX_SOURCE_BYTES as usize-helper_group_bytes([19,-20,300],true);
++        assert!(check_bytes(&mut at,helper_group_bytes([19,-20,300],true)).is_ok());
++        assert!(check_bytes(&mut at,1).is_err());
++    }
++}

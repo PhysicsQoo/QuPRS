@@ -1,0 +1,192 @@
+--- a/src/factor_prejoin.rs
++++ b/src/factor_prejoin.rs
+@@ -354,0 +355 @@
++        None,
+@@ -620,0 +622 @@
++    tail_masks: Option<&mut BTreeMap<usize, usize>>,
+@@ -1076,0 +1079 @@
++    let mut tail_by_id = BTreeMap::new();
+@@ -1079,0 +1083,5 @@
++        if tail_masks.is_some() {
++            if let XorDeferred::HardClause { forbidden, .. } = &recipe {
++                tail_by_id.insert(id, *forbidden);
++            }
++        }
+@@ -1092,0 +1101,7 @@
++    if let Some(masks) = tail_masks {
++        for (i, id) in tables.keys().enumerate() {
++            if let Some(&mask) = tail_by_id.get(id) {
++                masks.insert(i, mask);
++            }
++        }
++    }
+@@ -1104,15 +1119 @@
+-        let mut f = f.clone();
+-        for (i, v) in cuts.iter().enumerate() {
+-            if let Ok(j) = f.scope.binary_search(v) {
+-                let bit = 1 << j;
+-                let value = m & (1 << i) != 0;
+-                f.scope.remove(j);
+-                f.values = f
+-                    .values
+-                    .into_iter()
+-                    .enumerate()
+-                    .filter_map(|(a, x)| ((a & bit != 0) == value).then_some(x))
+-                    .collect();
+-            }
+-        }
+-        let f = reduce_axes(f);
++        let f = restrict_factor(f, cuts, m);
+@@ -1126,0 +1128,59 @@
++fn restrict_factor(f: &Factor<R>, cuts: &[usize], m: usize) -> Factor<R> {
++    let mut f = f.clone();
++    for (i, v) in cuts.iter().enumerate() {
++        if let Ok(j) = f.scope.binary_search(v) {
++            let bit = 1 << j;
++            let value = m & (1 << i) != 0;
++            f.scope.remove(j);
++            f.values = f
++                .values
++                .into_iter()
++                .enumerate()
++                .filter_map(|(a, x)| ((a & bit != 0) == value).then_some(x))
++                .collect();
++        }
++    }
++    reduce_axes(f)
++}
++
++type Shapes = Vec<(Vec<usize>, usize)>;
++
++// Only planning can discard the forbidden index after projecting the clause:
++// the actual restricted numerical factors are still built once for execution.
++fn restrict_shapes(
++    fs: &[Factor<R>], scalar: &Cell<R>, cuts: &[usize], m: usize,
++    masks: &BTreeMap<usize, usize>,
++) -> Result<(Shapes, Cell<R>, usize), String> {
++    let mut shapes = Vec::new();
++    let mut scalar = scalar.clone();
++    let mut skipped = 0;
++    for (i, f) in fs.iter().enumerate() {
++        if let Some(&mask) = masks.get(&i) {
++            let mut scope = f.scope.clone();
++            skipped += f.values.len();
++            let mut satisfied = false;
++            scope.retain(|v| {
++                let Some(j) = cuts.iter().position(|cut| cut == v) else {return true};
++                let k = f.scope.binary_search(v).expect("existing clause pin");
++                satisfied |= ((m >> j) ^ (mask >> k)) & 1 != 0;
++                false
++            });
++            if satisfied {
++                scalar = rscalar(scalar, Some(one()))?;
++            } else if scope.is_empty() {
++                scalar = None;
++            } else {
++                let cells = 1 << scope.len();
++                shapes.push((scope, cells));
++            }
++        } else {
++            let f = restrict_factor(f, cuts, m);
++            if f.scope.is_empty() {
++                scalar = rscalar(scalar, f.values.into_iter().next().unwrap())?;
++            } else {
++                shapes.push((f.scope, f.values.len()));
++            }
++        }
++    }
++    Ok((shapes, scalar, skipped))
++}
+@@ -1236,5 +1296,11 @@
+-    let mut scopes: BTreeMap<usize, Scope> = fs
+-        .iter()
+-        .enumerate()
+-        .map(|(i, f)| (i, f.scope.iter().copied().collect()))
+-        .collect();
++    plan_shapes::<N, MASK_PAIRS>(fs.iter().map(|f| (f.scope.as_slice(), f.values.len())), nodes, policy, retained, d)
++}
++fn plan_shapes<'a, const N: usize, const MASK_PAIRS: bool>(
++    fs: impl Iterator<Item=(&'a [usize], usize)> + Clone,
++    nodes: &Scope,
++    policy: (Option<usize>, bool),
++    retained: usize,
++    d: Control<'_>,
++) -> Result<Option<Plan>, String> {
++    let mut scopes: BTreeMap<usize, Scope> = fs.clone().enumerate()
++        .map(|(i, (scope, _))| (i, scope.iter().copied().collect())).collect();
+@@ -1261 +1327 @@
+-    let mut live = fs.iter().map(|f| f.values.len()).sum::<usize>();
++    let mut live = fs.map(|(_, n)| n).sum::<usize>();
+@@ -1392,0 +1459,6 @@
++    choose_with_masks(fs, nodes, scalar, local, d, &BTreeMap::new(), &mut 0)
++}
++fn choose_with_masks(
++    fs: &[Factor<R>], nodes: &Scope, scalar: &Cell<R>, local: &Cost, d: Control<'_>,
++    masks: &BTreeMap<usize, usize>, skipped: &mut usize,
++) -> Result<Selected, String> {
+@@ -1426 +1498,10 @@
+-                let (f, _) = restrict(fs, scalar, &cuts, m)?;
++                let (f, shapes);
++                if masks.is_empty() {
++                    (f, _) = restrict(fs, scalar, &cuts, m)?;
++                    shapes = Vec::new();
++                } else {
++                    let (candidate, _, saved) = restrict_shapes(fs, scalar, &cuts, m, masks)?;
++                    *skipped += saved;
++                    shapes = candidate;
++                    f = Vec::new();
++                }
+@@ -1430 +1511,11 @@
+-                        if let Some(x) = plan(&f, &ns, (p, reverse), retained, d)? {
++                        let candidate = if masks.is_empty() {
++                            plan(&f, &ns, (p, reverse), retained, d)?
++                        } else {
++                            let iter = shapes.iter().map(|(s, n)| (s.as_slice(), *n));
++                            if ns.len() <= 64 {
++                                plan_shapes::<1, true>(iter, &ns, (p, reverse), retained, d)?
++                            } else {
++                                plan_shapes::<4, true>(iter, &ns, (p, reverse), retained, d)?
++                            }
++                        };
++                        if let Some(x) = candidate {
+@@ -1883,0 +1975,2 @@
++    let tail_shapes = std::env::var_os("RAWMOCS_RESEARCH_TAIL_SHAPES").is_some();
++    let mut masks = BTreeMap::new();
+@@ -1894,0 +1988 @@
++        tail_shapes.then_some(&mut masks),
+@@ -1899 +1993,9 @@
+-    let (cuts, plans, cost) = choose(&fs, &nodes, &scalar, &local, pd).map_err(planning_error)?;
++    let mut skipped = 0;
++    let (cuts, plans, cost) = if masks.is_empty() {
++        choose(&fs, &nodes, &scalar, &local, pd)
++    } else {
++        choose_with_masks(&fs, &nodes, &scalar, &local, pd, &masks, &mut skipped)
++    }.map_err(planning_error)?;
++    if tail_shapes && std::env::var_os("RESEARCH_ORDER_WITNESS").is_some() {
++        eprintln!("TAIL_SHAPES masks={} skipped_cloned_cells={skipped}", masks.len());
++    }
+@@ -2766,0 +2869,24 @@
++        }
++    }
++}
++
++#[cfg(test)]
++#[test]
++fn hard_tail_shapes_match_dense_restriction_and_preserve_scalar() {
++    for n in 2..=3 {
++        for forbidden in 0..(1 << n) {
++            let clause=Factor {scope:(1..=n).collect(),values:XorDeferred::HardClause{forbidden,arity:n}.into_values()};
++            let scalar=Some((Rational::from(-3), Rational::from(2)));
++            // Mixed with distinct dense weighted, removable constant, and structural-zero cells.
++            let dense=Factor {scope:vec![1],values:vec![Some((Rational::from(0),Rational::from(0))),None]};
++            let fs=[dense,clause,Factor {scope:vec![n],values:vec![Some(one()),Some(one())]}];
++            for subset in 0..(1 << n) {
++                let cuts:Vec<_>=(1..=n).filter(|v|subset & (1 << (v-1)) != 0).collect();
++                for m in 0..(1 << cuts.len()) {
++                    let (old,old_scalar)=restrict(&fs,&scalar,&cuts,m).unwrap();
++                    let (new,new_scalar,skipped)=restrict_shapes(&fs,&scalar,&cuts,m,&BTreeMap::from([(1,forbidden)])).unwrap();
++                    assert_eq!(old.into_iter().map(|f|(f.scope,f.values.len())).collect::<Vec<_>>(),new);
++                    assert_eq!(old_scalar,new_scalar);
++                    assert_eq!(skipped,1 << n);
++                }
++            }

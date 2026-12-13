@@ -1,0 +1,12 @@
+--- a/rust/quprs/src/lib.rs
++++ b/rust/quprs/src/lib.rs
+@@ -894 +894 @@
+-                matches!(std::env::var("QUPRS_RESEARCH_HANDOFF").as_deref(),Ok("direct"|"symbolic"|"xor"));
++                matches!(std::env::var("QUPRS_RESEARCH_HANDOFF").as_deref(),Ok("direct"|"symbolic"|"xor"|"ordered"));
+--- a/rust/quprs/src/rawmocs_native.rs
++++ b/rust/quprs/src/rawmocs_native.rs
+@@ -35 +35,3 @@
+-    let report=if mode.as_deref()==Ok("xor"){
++    let report=if mode.as_deref()==Ok("ordered"){
++        rawmocs_mpfr::research_solve_prejoin_xor_ordered(n,cs,rows,Precision::Digits30,ms,None)
++    }else if mode.as_deref()==Ok("xor"){

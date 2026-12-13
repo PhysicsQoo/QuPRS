@@ -1,0 +1,150 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -3 +3 @@
+-pub use structured_research::{research_solve_prejoin_structured,research_solve_prejoin_symbolic,research_solve_prejoin_xor};
++pub use structured_research::{research_solve_prejoin_structured,research_solve_prejoin_symbolic,research_solve_prejoin_xor,research_solve_prejoin_xor_ordered};
+@@ -906,0 +907,2 @@
++    pub(crate) research_xor_at_pivot:bool,
++    #[doc(hidden)] pub research_xor_fallback_tables:Option<usize>,
+--- a/src/factor_prejoin.rs
++++ b/src/factor_prejoin.rs
+@@ -360,0 +361,3 @@
++struct XorSite {
++    v:usize, parents:Vec<usize>, flip:usize, forbidden:Vec<(usize,usize)>,
++}
+@@ -362,2 +365,2 @@
+-fn xor_seeds(p:&Problem, scopes:&[Vec<usize>], weights:&[[R;2]], d:Control<'_>)
+-    -> Result<XorSeeds,String>{
++fn xor_sites(p:&Problem, scopes:&[Vec<usize>], weights:&[[R;2]], d:Control<'_>)
++    ->Result<Vec<XorSite>,String>{
+@@ -375,2 +378 @@
+-    let mut skip=vec![false;p.clauses.len()];
+-    let mut fill=BTreeMap::new(); let mut eliminated=Scope::new();
++    let mut sites=Vec::new();
+@@ -382,0 +385,12 @@
++        let parents=scope.into_iter().filter(|&u|u!=v).collect();
++        sites.push(XorSite{v,parents,flip,forbidden:r});
++    }
++    Ok(sites)
++}
++fn xor_values(w:&[R;2], flip:usize)->Vec<Cell<R>>{
++    (0..4usize).map(|a|Some(w[(a.count_ones() as usize&1)^flip].clone())).collect()
++}
++fn xor_seeds(p:&Problem, scopes:&[Vec<usize>], weights:&[[R;2]], d:Control<'_>)
++    -> Result<XorSeeds,String>{
++    let mut skip=vec![false;p.clauses.len()];let mut fill=BTreeMap::new();let mut eliminated=Scope::new();
++    for XorSite{v,parents,flip,forbidden} in xor_sites(p,scopes,weights,d)? {
+@@ -384,5 +398,2 @@
+-        let c=scope.iter().copied().filter(|&u|u!=v).collect();
+-        let values=(0usize..4).map(|a|Some(weights[v-1][(a.count_ones() as usize&1)^flip].clone())).collect();
+-        for &(i,_) in &r{skip[i]=true;}
+-        let first=r[0].0;
+-        fill.insert(first,(v,Factor{scope:c,values}));
++        for &(i,_) in &forbidden {skip[i]=true;}
++        fill.insert(forbidden[0].0,(v,Factor{scope:parents,values:xor_values(&weights[v-1],flip)}));
+@@ -391,0 +403,10 @@
++enum XorDeferred { Clause(usize), Weight([R;2]) }
++impl XorDeferred {
++    fn into_values(self)->Vec<Cell<R>>{
++        match self{
++            Self::Clause(m)=>(0..8).map(|i|(i!=m).then(one)).collect(),
++            Self::Weight([a,b])=>vec![Some(a),Some(b)],
++        }
++    }
++}
++struct XorBucket { ids:Scope, parents:Vec<usize>, flip:usize }
+@@ -475,0 +497,12 @@
++    let ordered=diagnostics.research_xor_at_pivot && !stop_at_bit_cap;
++    let mut pending=BTreeMap::<usize,XorDeferred>::new();
++    let mut meta=BTreeMap::<usize,XorBucket>::new();
++    let mut clause_meta=BTreeMap::<usize,(usize,usize)>::new();
++    let (mut ordered_hits,mut ordered_fallback)=(0,0);
++    let trace=std::env::var_os("RESEARCH_ORDER_WITNESS").is_some();
++    if ordered{
++        for XorSite{v,parents,flip,forbidden} in xor_sites(p,&scopes,&weights,d)? {
++            meta.insert(v,XorBucket{ids:Scope::new(),parents,flip});
++            for (i,mask) in forbidden {clause_meta.insert(i,(v,mask));}
++        }
++    }
+@@ -487,0 +521,7 @@
++        if let Some((helper,mask))=clause_meta.remove(&index){
++            let id=fs.len();
++            meta.get_mut(&helper).unwrap().ids.insert(id);
++            pending.insert(id,XorDeferred::Clause(mask));
++            fs.push(Factor{scope,values:Vec::new()});
++            continue;
++        }
+@@ -514,0 +555,6 @@
++        if let Some(g)=meta.get_mut(&(i+1)){
++            let id=fs.len();g.ids.insert(id);
++            pending.insert(id,XorDeferred::Weight([a,b]));
++            fs.push(Factor{scope:vec![i+1],values:Vec::new()});
++            continue;
++        }
+@@ -552 +598 @@
+-        live += f.values.len();
++        live += if pending.contains_key(&id){1<<f.scope.len()}else{f.values.len()};
+@@ -634,0 +681,18 @@
++        if trace {eprintln!("ORDER_WITNESS step={steps} pivot={v} bucket={} neighbors={nb:?}",owners[v].len());}
++        let lowered=if let Some(g)=meta.remove(&v){
++            if g.ids.len()==5 && g.ids==owners[v] && out==g.parents &&
++                g.ids.iter().all(|id|pending.contains_key(id)) {
++                let wid=*g.ids.last().unwrap();
++                let Some(XorDeferred::Weight(w))=pending.get(&wid) else{return Err("XOR ordered weight id".into());};
++                ordered_hits+=1;
++                Some(reduce_axes(Factor{scope:g.parents,values:xor_values(w,g.flip)}))
++            }else{None}
++        }else{None};
++        if lowered.is_none(){
++            for id in &owners[v] {
++                if let Some(recipe)=pending.remove(id) {
++                    tables.get_mut(id).ok_or("XOR recipe owner")?.values=recipe.into_values();
++                    ordered_fallback+=1;
++                }
++            }
++        }
+@@ -681 +745 @@
+-            live -= f.values.len();
++            live -= if pending.remove(&id).is_some(){1<<f.scope.len()}else{f.values.len()};
+@@ -690 +754 @@
+-            bucket.push(f);
++            if lowered.is_none(){bucket.push(f);}
+@@ -698 +762 @@
+-            None => (local_contract(bucket.iter(), &out, v, size)?, None),
++            None => (if let Some(f)=lowered{f}else{local_contract(bucket.iter(), &out, v, size)?}, None),
+@@ -738,0 +803,9 @@
++    for (id,recipe) in pending {
++        deadline(d)?;
++        tables.get_mut(&id).ok_or("XOR residual recipe owner")?.values=recipe.into_values();
++        ordered_fallback+=1;
++    }
++    if ordered{
++        diagnostics.research_xor_sites=Some(ordered_hits);
++        diagnostics.research_xor_fallback_tables=Some(ordered_fallback);
++    }
+@@ -1545,0 +1619 @@
++    if std::env::var_os("RESEARCH_ORDER_WITNESS").is_some(){eprintln!("PLAN_WITNESS {cuts:?} {plans:?} {cost:?}");}
+--- a/src/structured_research.rs
++++ b/src/structured_research.rs
+@@ -59 +59 @@
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,false,false)
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,false,false,false)
+@@ -68 +68 @@
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false)
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,false)
+@@ -77 +77,9 @@
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,true)
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,true,false)
++}
++/// Research: leave the original queue and scopes intact; only lower at the helper pivot.
++#[doc(hidden)]
++pub fn research_solve_prejoin_xor_ordered<'a>(
++    n:usize, clauses:Vec<Vec<i32>>, rows:impl IntoIterator<Item=(i32,&'a str,&'a str)>,
++    precision:Precision, timeout_ms:u64, token:Option<&CancellationToken>
++)->Result<SolveReport,SolveFailure>{
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true)
+@@ -81 +89 @@
+-    precision:Precision, timeout_ms:u64, token:Option<&CancellationToken>, symbolic:bool, xor:bool
++    precision:Precision, timeout_ms:u64, token:Option<&CancellationToken>, symbolic:bool, xor:bool, ordered:bool
+@@ -85,0 +94 @@
++    diagnostics.research_xor_at_pivot=ordered;

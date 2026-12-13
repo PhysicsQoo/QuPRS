@@ -1,0 +1,16 @@
+--- a/rust/quprs/src/lib.rs
++++ b/rust/quprs/src/lib.rs
+@@ -894 +894 @@
+-                std::env::var("QUPRS_RESEARCH_HANDOFF").as_deref()==Ok("direct");
++                matches!(std::env::var("QUPRS_RESEARCH_HANDOFF").as_deref(),Ok("direct"|"symbolic"|"xor"));
+--- a/rust/quprs/src/rawmocs_native.rs
++++ b/rust/quprs/src/rawmocs_native.rs
+@@ -34 +34,7 @@
+-    checked_report(rawmocs_mpfr::research_solve_prejoin_structured(n,cs,rows,Precision::Digits30,ms,None))
++    let mode=std::env::var("QUPRS_RESEARCH_HANDOFF");
++    let report=if mode.as_deref()==Ok("xor"){
++        rawmocs_mpfr::research_solve_prejoin_xor(n,cs,rows,Precision::Digits30,ms,None)
++    }else if mode.as_deref()==Ok("symbolic"){
++        rawmocs_mpfr::research_solve_prejoin_symbolic(n,cs,rows,Precision::Digits30,ms,None)
++    }else{rawmocs_mpfr::research_solve_prejoin_structured(n,cs,rows,Precision::Digits30,ms,None)};
++    checked_report(report)

@@ -1,0 +1,148 @@
+--- a/src/factor_prejoin.rs
++++ b/src/factor_prejoin.rs
+@@ -788,6 +788,19 @@
+     retained: usize,
+     d: Control<'_>,
+ ) -> Result<Option<Plan>, String> {
++    plan_research_impl::<N, MASK_PAIRS>(fs, nodes, policy, retained, d, &[], false)
++}
++
++// Applies only to a separately replayed, cut-free research plan.
++fn plan_research_impl<const N: usize, const MASK_PAIRS: bool>(
++    fs: &[Factor<R>],
++    nodes: &Scope,
++    policy: (Option<usize>, bool),
++    retained: usize,
++    d: Control<'_>,
++    prefix: &[usize],
++    inspect: bool,
++) -> Result<Option<Plan>, String> {
+     let mut scopes: BTreeMap<usize, Scope> = fs
+         .iter()
+         .enumerate()
+@@ -823,7 +836,10 @@
+     let mut next = scopes.len();
+     while active.count() != 0 {
+         deadline(d)?;
+-        let i = active
++        let step = vars.len() - active.count();
++        let i = if let Some(forced) = prefix.get(step) {
++            active.indices().find(|&i| vars[i] == *forced).ok_or("research inactive pivot")?
++        } else { active
+             .indices()
+             .min_by_key(|&i| {
+                 let nb = graph[i];
+@@ -840,7 +856,16 @@
+                     if policy.1 { usize::MAX - v } else { v },
+                 )
+             })
+-            .ok_or("plan pivot")?;
++            .ok_or("plan pivot")? };
++        if inspect {
++            let width = graph[i].count();
++            for j in active.indices().filter(|&j| graph[j].count().abs_diff(width)<=1) {
++                let v = vars[j];
++                let arity = scopes.values().filter(|s| s.contains(&v)).count();
++                let fill = fill_words(&graph,graph[j]);
++                eprintln!("PIVOT_CANDIDATE step={step} id={v} chosen={} width={} arity={arity} fill={fill}", i==j, graph[j].count());
++            }
++        }
+         let v = vars[i];
+         let neighbors = graph[i];
+         let nb: Scope = neighbors.indices().map(|j| vars[j]).collect();
+@@ -1329,6 +1354,8 @@
+         // eligible calls, cache hits, insert copies, fresh clone, keys examined, comparisons
+         let mut cache_counts = [0usize; 6];
+         let mut arithmetic = [0usize; 5];
++        let mut nonzero_products = 0usize;
++        let mut nonzero_outputs = 0usize;
+         let mut axes = [0usize; 9];
+         // Operation-local IDs are exact at the fixed working precision
+         // and preserve signed zero. No diagnostic data affects the plan.
+@@ -1435,7 +1462,11 @@
+             };
+             let a = branch(false, &mut left);
+             let b = op.pivot.is_some() && branch(true, &mut right);
+-            if arithmetic_trace && a && b { arithmetic[4] += 1; }
++            if arithmetic_trace {
++                if a && b { arithmetic[4] += 1; }
++                nonzero_products += usize::from(a && !(left.re.is_zero() && left.im.is_zero()))
++                    + usize::from(b && !(right.re.is_zero() && right.im.is_zero()));
++            }
+             let result = match (a, b) {
+                 (true, true) => {
+                     left.re += &right.re;
+@@ -1446,6 +1477,9 @@
+                 (false, true) => Some(&right),
+                 _ => None,
+             };
++            if arithmetic_trace {
++                nonzero_outputs += usize::from(result.is_some_and(|x| !(x.re.is_zero() && x.im.is_zero())));
++            }
+             let cell = result.map(|x| {
+                 #[cfg(feature = "m1-last-use-reuse")]
+                 if recycle.is_empty() {
+@@ -1501,6 +1535,7 @@
+             if reuse_trace && !stream.is_empty() {
+                 eprintln!("PREJOIN_REUSE index={op_index} pivot={} arity={} calls={} stream={stream:?}", op.pivot.is_some(), bucket.len(), arithmetic[2]);
+             }
++            eprintln!("PIVOT_DENSITY index={op_index} products={nonzero_products} outputs={nonzero_outputs}");
+             eprintln!("PREJOIN_AXES index={op_index} cells={size} direct={direct} identical={identical} axes={axes:?}");
+             eprintln!("PREJOIN_ARITH index={op_index} pivot={} inputs={} direct={direct} zeros={} identity={} cmul={} absent={} merges={}",
+                       op.pivot.is_some(), bucket.len(), arithmetic[0], arithmetic[1],
+@@ -1616,7 +1651,54 @@
+     .map_err(planning_error)?;
+     let local_ns = start.elapsed().as_nanos();
+     let phase = Instant::now();
+-    let (cuts, plans, cost) = choose(&fs, &nodes, &scalar, &local, pd).map_err(planning_error)?;
++    let (cuts, mut plans, mut cost) = choose(&fs, &nodes, &scalar, &local, pd).map_err(planning_error)?;
++    if let Ok(request) = std::env::var("RAWMOCS_RESEARCH_PIVOT_INTERVENTION") {
++        if !cuts.is_empty() || plans.len()!=1 {
++            return Err("pivot research requires one uncut leaf".into());
++        }
++        let retained = fs.iter().map(|f| f.values.len()).sum::<usize>();
++        let (f, _) = restrict(&fs, &scalar, &[], 0)?;
++        let replay = |policy, forced: &[usize], inspect| {
++            if nodes.len() <= 64 { plan_research_impl::<1,true>(&f,&nodes,policy,retained,pd,forced,inspect) }
++            else { plan_research_impl::<4,true>(&f,&nodes,policy,retained,pd,forced,inspect) }
++        };
++        // Recover the chosen tie policy by exact plan equality (not by cost).
++        let mut matched=None;
++        'policies: for p in [Some(0),Some(4),None] { for reverse in [true,false] {
++            let policy=(p,reverse);
++            if replay(policy,&[],false)?.as_ref()==Some(&plans[0]) {
++                matched=Some(policy);
++                break 'policies;
++            }
++        }}
++        let policy=matched.ok_or("pivot research missing original policy")?;
++        if request=="discover" {
++            if replay(policy,&[],true)?.as_ref()!=Some(&plans[0]) { return Err("pivot research discover drift".into()); }
++        } else {
++            let (step,id)=request.split_once(':').ok_or("pivot research expected step:id")?;
++            let step=step.parse::<usize>().map_err(|_| "pivot research invalid step")?;
++            let id=id.parse::<usize>().map_err(|_| "pivot research invalid id")?;
++            let original: Vec<_>=plans[0].ops.iter().filter_map(|o|o.pivot).collect();
++            if step>=original.len() || original[step]==id || original[..step].contains(&id) {
++                return Err("pivot research invalid substitution".into());
++            }
++            let mut forced=original[..step].to_vec();
++            forced.push(id);
++            let new=replay(policy,&forced,false)?.ok_or("pivot research counterfactual rejected by plan cap")?;
++            // Ensure arithmetic execution has the identical complete prefix.
++            let n=step.checked_sub(1).and_then(|prior| plans[0].ops.iter().enumerate().filter(|(_,o)|o.pivot.is_some()).nth(prior)).map_or(0,|(i,_)|i+1);
++            if new.ops.get(..n)!=plans[0].ops.get(..n) { return Err("pivot research prefix drift".into()); }
++            cost=local.clone();
++            cost.work+=new.cost.work+retained;
++            cost.peak=cost.peak.max(new.cost.peak);
++            cost.width=cost.width.max(new.cost.width);
++            cost.joins+=new.cost.joins;
++            if cost.work>WORK || cost.peak>LIVE { return Err("pivot research counterfactual rejected by full cap".into()); }
++            eprintln!("PIVOT_INTERVENTION step={step} old={} new={id} prefix_ops={n} work={} peak={} width={} joins={}",original[step],cost.work,cost.peak,cost.width,cost.joins);
++            plans[0]=new;
++        }
++        eprintln!("PIVOT_PLAN work={} peak={} width={} joins={}",cost.work,cost.peak,cost.width,cost.joins);
++    }
+     let choose_ns = phase.elapsed().as_nanos();
+     let plan_ns = start.elapsed().as_nanos();
+     let mut out = None;

@@ -791,6 +791,8 @@ fn check_equivalence_with_distance_mode(
         }
 
         {
+            #[cfg(all(feature = "research-factored-e2e", not(target_arch = "wasm32")))]
+            let t0 = (std::env::var("QUPRS_RESEARCH_PROFILE").as_deref() == Ok("1")).then(Instant::now);
             let _encode_scope = diagnostics::span("cnf_encode");
             let use_factored = {
                 #[cfg(all(feature="research-factored-e2e", not(target_arch="wasm32")))]
@@ -810,7 +812,10 @@ fn check_equivalence_with_distance_mode(
             if !use_factored {
                 wmc_mgr.encode_trace(&ps_miter)?;
             }
-            #[cfg(feature = "research-factored-e2e")]
+            #[cfg(all(feature = "research-factored-e2e", not(target_arch = "wasm32")))]
+            if let Some(t0) = t0 {
+                eprintln!("ENC_NS {} applied={}", t0.elapsed().as_nanos(), use_factored);
+            }
             if let Ok(expect) = std::env::var("DAG_EXPECT_ACTUAL") {
                 anyhow::ensure!(use_factored == (expect == "factored"), "unexpected encoder route");
                 if std::env::var_os("DAG_PREFLIGHT").is_some() {

@@ -81,6 +81,12 @@ impl PhasePolynomial {
             return;
         }
 
+        if (extracted.len()>64 || sub_poly.len()>7) && phase_research("MUL"){
+            if let Some(result)=mul_parity(&extracted,sub_poly){
+                for (m,c) in result{self.add_term(m,c)}
+                return
+            }
+        }
         // Split the Boolean and phase domains by their true cost:
         // - Clifford/symbolic-only coefficients can profit from reusing one
         //   bounded integer XOR expansion across affected source terms.
@@ -182,6 +188,12 @@ impl AddAssign<(&FxHashSet<Monomial>, PhaseCoeff)> for PhasePolynomial {
     fn add_assign(&mut self, (poly, phase): (&FxHashSet<Monomial>, PhaseCoeff)) {
         if poly.is_empty() || phase.is_zero() { return; }
 
+        if poly.len()>7 && phase_research("LIFT"){
+            if let Some(result)=mul_parity(&[(vec![],phase.clone())],poly){
+                for (m,c) in result{self.add_term(m,c)}
+                return
+            }
+        }
         let max_order = phase_xor_max_order(&phase);
         let arith_poly = expand_xor_to_arithmetic(poly, max_order);
 
@@ -412,5 +424,132 @@ mod substitution_tests {
         // (z AND y) XOR (z AND y AND z) = 0 in Boolean algebra.
         poly.substitute_var_with_poly(0, &substitution);
         assert!(poly.terms.is_empty());
+    }
+}
+
+// Keep the standalone PhasePolynomial API/layout unchanged. The research method
+// must be requested explicitly.
+#[inline]
+fn phase_research(arm: &str) -> bool {
+    cfg!(all(feature = "research-factored-e2e", not(target_arch = "wasm32")))
+        && std::env::var("QUPRS_RESEARCH_PHASE_MUL").as_deref() == Ok("1")
+        && std::env::var("QUPRS_RESEARCH_ENCODER").as_deref() == Ok("factored")
+        && std::env::var_os(arm).is_some()
+}
+
+// Multiply an entire phase by a Boolean parity without expanding each
+// product independently. Work in the idempotent monomial ring.
+type Grid = (i64,i128);
+fn mul_parity(src:&[(Monomial,PhaseCoeff)],g:&FxHashSet<Monomial>)->Option<Vec<(Monomial,PhaseCoeff)>>{
+    use num_integer::Integer;
+    use num_traits::ToPrimitive;
+    use crate::rational::Rational;
+    if src.is_empty() || g.is_empty(){return Some(vec![])}
+    let mut vars=FxHashSet::default();
+    let mut d=1i128;let mut turn=1i64;
+    for (m,c) in src{
+        if !c.symbols.is_empty() || c.constant.denom<=0{return None}
+        turn=turn.checked_div(turn.gcd(&c.constant.denom))?.checked_mul(c.constant.denom)?;
+        if turn>1<<30{return None}
+        if let Some(q)=&c.radians{
+            let k=q.denom().to_i128()?;
+            d=(d/d.gcd(&k)).checked_mul(k)?;
+        }
+        vars.extend(m.iter().copied());
+    }
+    for m in g{vars.extend(m.iter().copied())}
+    if vars.len()>128{return None}
+    let mut ids=vars.into_iter().collect::<Vec<_>>();ids.sort_unstable();
+    let ix:FxHashMap<_,_>=ids.iter().enumerate().map(|(i,&x)|(x,1u128<<i)).collect();
+    let mask=|m:&Monomial|m.iter().fold(0u128,|a,x|a|ix[x]);
+    let mut base=Vec::with_capacity(src.len());
+    for (m,c) in src{
+        let a=c.constant.numer.checked_mul(turn/c.constant.denom)?;
+        let b=if let Some(q)=&c.radians{
+            q.numer().to_i128()?.checked_mul(d/q.denom().to_i128()?)?
+        }else{0};
+        base.push((mask(m),(a,b)));
+    }
+    let mut parity=g.iter().map(mask).collect::<Vec<_>>();parity.sort_unstable();
+    let mut q=FxHashMap::<u128,Grid>::default();
+    let mut buf=Vec::new();let mut work=0usize;
+    for z in parity{
+        work+=base.len()+q.len();if work>8_000_000{return None}
+        buf.clear();buf.extend(q.iter().map(|(&m,&c)|(m,c)));
+        for (rows,k) in [(&base,1i64),(&buf,-2)]{
+            for &(m,(a,b)) in rows {
+                let key=m|z;
+                let entry=q.entry(key).or_default();
+                entry.0=(entry.0+k*a).rem_euclid(turn);
+                entry.1=entry.1.checked_add(b.checked_mul(k as i128)?)?;
+                if *entry==(0,0){q.remove(&key);}
+            }
+        }
+        if q.len()>500_000{return None}
+    }
+    let mut cache=FxHashMap::default();
+    let mut out=Vec::with_capacity(q.len());
+    for (mut m,(a,b)) in q{
+        let mut row=Vec::with_capacity(m.count_ones() as usize);
+        while m!=0{row.push(ids[m.trailing_zeros() as usize]);m&=m-1;}
+        let c=cache.entry((a,b)).or_insert_with(||{
+            let mut c=PhaseCoeff::new_constant(Rational::new(a,turn));
+            if b!=0 {c.radians=Some(num_rational::BigRational::new(b.into(),d.into()));}
+            c
+        });
+        out.push((row,c.clone()));
+    }
+    if phase_research("FUSE_PROFILE"){
+        eprintln!("MUL input={} g={} output={} classes={} work={}",src.len(),g.len(),out.len(),cache.len(),work);
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod parity_validation {
+    use super::*;
+    use crate::rational::Rational;
+    use num_rational::BigRational;
+
+    fn mono(m:u32)->Monomial{(0..6).filter(|i| m>>i&1!=0).collect()}
+    fn sat(m:&Monomial,x:u32)->bool{m.iter().all(|i|x>>i&1==1)}
+    fn eval(p:&[(Monomial,PhaseCoeff)],x:u32)->(Rational,BigRational){
+        let mut turn=Rational::ZERO;
+        let mut rad=BigRational::from_integer(0.into());
+        for (m,c) in p{
+            if sat(m,x){
+                turn+=c.constant;
+                if let Some(r)=&c.radians{rad+=r;}
+            }
+        }
+        (turn,rad)
+    }
+    #[test]
+    fn exhaustive_mixed() {
+        let mut seed=277u32;
+        let mut rand=||{seed=seed.wrapping_mul(1664525).wrapping_add(1013904223);seed>>12};
+        for h in 0..64{
+            let g=(0..h%17).map(|_| mono(rand()%64)).collect::<FxHashSet<_>>();
+            let src=(0..21).map(|_| {
+                let mut c=PhaseCoeff::new_constant(Rational::new(rand() as i64,1<<(rand()%7)));
+                c.radians=Some(BigRational::new(((rand()%99) as i64-49).into(),(1+rand()%11).into()));
+                (mono(rand()%64),c)
+            }).collect::<Vec<_>>();
+            let got=mul_parity(&src,&g).unwrap();
+            for x in 0..64{
+                let on=g.iter().filter(|m|sat(m,x)).count()%2==1;
+                assert_eq!(eval(&got,x),eval(if on{&src}else{&[]},x));
+            }
+        }
+    }
+    #[test]
+    fn safe_declines() {
+        let mut c=PhaseCoeff::new_constant(Rational::HALF);
+        let g=[vec![0],vec![1]].into_iter().collect();
+        assert!(mul_parity(&[((0..129).collect(),c.clone())],&g).is_none());
+        c.radians=Some(BigRational::from_integer(i128::MAX.into()));
+        assert!(mul_parity(&[(vec![],c)],&g).is_none());
+        let c=PhaseCoeff::new_constant(Rational::new(1,(1<<30)+1));
+        assert!(mul_parity(&[(vec![],c)],&g).is_none());
     }
 }

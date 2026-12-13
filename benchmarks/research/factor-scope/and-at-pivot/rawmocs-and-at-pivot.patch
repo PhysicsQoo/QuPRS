@@ -1,0 +1,280 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1,6 +1,6 @@
+ //! Shared MPFR production solver for full signed-complex weighted CNF.
+ mod structured_research;
+-pub use structured_research::{research_solve_prejoin_structured,research_solve_prejoin_symbolic,research_solve_prejoin_xor,research_solve_prejoin_xor_ordered};
++pub use structured_research::{research_solve_prejoin_structured,research_solve_prejoin_symbolic,research_solve_prejoin_xor,research_solve_prejoin_xor_ordered,research_solve_prejoin_and_ordered,research_solve_prejoin_xor_and_ordered};
+ use num_rational::BigRational;
+ use rug::Float;
+ use std::borrow::Cow;
+@@ -905,6 +905,8 @@
+     pub(crate) research_skip_constants: bool,
+     pub(crate) research_lower_xor: bool,
+     pub(crate) research_xor_at_pivot:bool,
++    pub(crate) research_and_at_pivot:bool,
++    #[doc(hidden)] pub research_and_sites:Option<usize>,
+     #[doc(hidden)] pub research_xor_fallback_tables:Option<usize>,
+     #[doc(hidden)] pub research_xor_sites: Option<usize>,
+     pub fallback: Option<FallbackInfo>,
+--- a/src/factor_prejoin.rs
++++ b/src/factor_prejoin.rs
+@@ -400,16 +400,58 @@
+     }
+     Ok((skip,fill,eliminated))
+ }
+-enum XorDeferred { Clause(usize), Weight([R;2]) }
++// Positive output AND only. Count all incidences (including malformed
++// clauses) before matching the three defining clauses. The two signed
++// pins and positive output are recovered from the ternary clause.
++fn and_sites(p:&Problem,scopes:&[Vec<usize>],weights:&[[R;2]],d:Control<'_>)
++    ->Result<Vec<(usize,Vec<usize>,usize,Vec<(usize,usize)>)>,String>{
++    let mut occurrences=vec![[0usize;4];p.n+1];
++    for (i,scope) in scopes.iter().enumerate(){
++        deadline(d)?;
++        for &v in scope {
++            let seen=occurrences[v][0];
++            if seen<3 { occurrences[v][seen+1]=i; }
++            occurrences[v][0]=seen.saturating_add(1).min(4);
++        }
++    }
++    let mut result=Vec::new();
++    for (v,inc) in occurrences.into_iter().enumerate().skip(1){
++        deadline(d)?;
++        if inc[0]!=3 || weights[v-1][0]==weights[v-1][1]{continue;}
++        let ids=&inc[1..];
++        if ids.iter().any(|&i|p.clauses[i].len()!=scopes[i].len()){continue;}
++        let Some(&i)=ids.iter().find(|&&i|scopes[i].len()==3) else{continue};
++        let out=v as i32;
++        if !p.clauses[i].contains(&out){continue;}
++        let mut pins:Vec<i32>=p.clauses[i].iter().copied().filter(|&l|l!=out).map(|l|-l).collect();
++        pins.sort_unstable_by_key(|l|l.unsigned_abs());
++        if !pins.iter().all(|&pin|ids.iter().any(|&j|{
++            let c=&p.clauses[j];
++            c.len()==2 && c.contains(&(-out)) && c.contains(&pin)
++        })){continue;}
++        let parents=pins.iter().map(|l|l.unsigned_abs() as usize).collect();
++        // Exactly one parent assignment gives h=1. The other three give
++        // h=0. Every assignment has one extension, not an extra factor of 2.
++        let true_assignment=usize::from(pins[0]>0)|usize::from(pins[1]>0)<<1;
++        let clauses=ids.iter().map(|&j|{
++            let forbidden=p.clauses[j].iter().fold(0usize,|m,l|m|(usize::from(*l<0)
++                <<scopes[j].binary_search(&(l.unsigned_abs() as usize)).unwrap()));
++            (j,forbidden)
++        }).collect();
++        result.push((v,parents,true_assignment,clauses));
++    }
++    Ok(result)
++}
++enum XorDeferred { Clause{forbidden:usize, arity:usize}, Weight([R;2]) }
+ impl XorDeferred {
+     fn into_values(self)->Vec<Cell<R>>{
+         match self{
+-            Self::Clause(m)=>(0..8).map(|i|(i!=m).then(one)).collect(),
++            Self::Clause{forbidden,arity}=>(0..1usize<<arity).map(|i|(i!=forbidden).then(one)).collect(),
+             Self::Weight([a,b])=>vec![Some(a),Some(b)],
+         }
+     }
+ }
+-struct XorBucket { ids:Scope, parents:Vec<usize>, flip:usize }
++struct XorBucket { ids:Scope, parents:Vec<usize>, flip:usize, and:bool }
+ fn local_frontier_diagnostic<const PROFILE: bool, const ADJ: bool>(
+     p: &Problem,
+     weight_input: WeightInput<'_>,
+@@ -495,14 +537,22 @@
+             Ok(())
+         };
+     let ordered=diagnostics.research_xor_at_pivot && !stop_at_bit_cap;
++    let and_ordered=diagnostics.research_and_at_pivot && !stop_at_bit_cap;
+     let mut pending=BTreeMap::<usize,XorDeferred>::new();
+     let mut meta=BTreeMap::<usize,XorBucket>::new();
+     let mut clause_meta=BTreeMap::<usize,(usize,usize)>::new();
+-    let (mut ordered_hits,mut ordered_fallback)=(0,0);
++    let (mut ordered_hits,mut and_hits,mut ordered_fallback)=(0,0,0);
+     let trace=std::env::var_os("RESEARCH_ORDER_WITNESS").is_some();
+     if ordered{
+         for XorSite{v,parents,flip,forbidden} in xor_sites(p,&scopes,&weights,d)? {
+-            meta.insert(v,XorBucket{ids:Scope::new(),parents,flip});
++            meta.insert(v,XorBucket{ids:Scope::new(),parents,flip,and:false});
++            for (i,mask) in forbidden {clause_meta.insert(i,(v,mask));}
++        }
++    }
++    if and_ordered {
++        for (v,parents,flip,forbidden) in and_sites(p,&scopes,&weights,d)? {
++            if meta.contains_key(&v) || forbidden.iter().any(|(i,_)|clause_meta.contains_key(i)){continue;}
++            meta.insert(v,XorBucket{ids:Scope::new(),parents,flip,and:true});
+             for (i,mask) in forbidden {clause_meta.insert(i,(v,mask));}
+         }
+     }
+@@ -521,7 +571,7 @@
+         if let Some((helper,mask))=clause_meta.remove(&index){
+             let id=fs.len();
+             meta.get_mut(&helper).unwrap().ids.insert(id);
+-            pending.insert(id,XorDeferred::Clause(mask));
++            pending.insert(id,XorDeferred::Clause{forbidden:mask,arity:scope.len()});
+             fs.push(Factor{scope,values:Vec::new()});
+             continue;
+         }
+@@ -680,12 +730,18 @@
+         }
+         if trace {eprintln!("ORDER_WITNESS step={steps} pivot={v} bucket={} neighbors={nb:?}",owners[v].len());}
+         let lowered=if let Some(g)=meta.remove(&v){
+-            if g.ids.len()==5 && g.ids==owners[v] && out==g.parents &&
++            if g.ids.len()==(if g.and {4}else{5}) && g.ids==owners[v] && out==g.parents &&
+                 g.ids.iter().all(|id|pending.contains_key(id)) {
+                 let wid=*g.ids.last().unwrap();
+                 let Some(XorDeferred::Weight(w))=pending.get(&wid) else{return Err("XOR ordered weight id".into());};
+-                ordered_hits+=1;
+-                Some(reduce_axes(Factor{scope:g.parents,values:xor_values(w,g.flip)}))
++                let values=if g.and {
++                    and_hits+=1;
++                    (0..4).map(|i|Some(w[usize::from(i==g.flip)].clone())).collect()
++                }else{
++                    ordered_hits+=1;
++                    xor_values(w,g.flip)
++                };
++                Some(reduce_axes(Factor{scope:g.parents,values}))
+             }else{None}
+         }else{None};
+         if lowered.is_none(){
+@@ -807,8 +863,9 @@
+     }
+     if ordered{
+         diagnostics.research_xor_sites=Some(ordered_hits);
+-        diagnostics.research_xor_fallback_tables=Some(ordered_fallback);
+-    }
++    }
++    if and_ordered {diagnostics.research_and_sites=Some(and_hits);}
++    if ordered || and_ordered {diagnostics.research_xor_fallback_tables=Some(ordered_fallback);}
+     Ok((tables.into_values().collect(), nodes, scalar, cost))
+ }
+ fn restrict(
+--- a/src/structured_research.rs
++++ b/src/structured_research.rs
+@@ -56,7 +56,7 @@
+     n: usize, clauses: Vec<Vec<i32>>, rows: impl IntoIterator<Item=(i32,&'a str,&'a str)>,
+     precision: Precision, timeout_ms: u64, token: Option<&CancellationToken>,
+ ) -> Result<SolveReport,SolveFailure>{
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,false,false,false)
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,false,false,false,false)
+ }
+
+ /// Research-only exact neutral/constant factor generation. Same caps, order and number type.
+@@ -65,7 +65,7 @@
+     n:usize, clauses:Vec<Vec<i32>>, rows:impl IntoIterator<Item=(i32,&'a str,&'a str)>,
+     precision:Precision, timeout_ms:u64, token:Option<&CancellationToken>
+ )->Result<SolveReport,SolveFailure>{
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,false)
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,false,false)
+ }
+
+ /// Candidate for isolated four-clause XOR helpers. Still explicit research only.
+@@ -74,7 +74,7 @@
+     n:usize, clauses:Vec<Vec<i32>>, rows:impl IntoIterator<Item=(i32,&'a str,&'a str)>,
+     precision:Precision, timeout_ms:u64, token:Option<&CancellationToken>
+ )->Result<SolveReport,SolveFailure>{
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,true,false)
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,true,false,false)
+ }
+ /// Research: leave the original queue and scopes intact; only lower at the helper pivot.
+ #[doc(hidden)]
+@@ -82,16 +82,33 @@
+     n:usize, clauses:Vec<Vec<i32>>, rows:impl IntoIterator<Item=(i32,&'a str,&'a str)>,
+     precision:Precision, timeout_ms:u64, token:Option<&CancellationToken>
+ )->Result<SolveReport,SolveFailure>{
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true)
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,false)
++}
++/// Research: leave the original queue and scopes intact; only lower at the helper pivot.
++#[doc(hidden)]
++pub fn research_solve_prejoin_xor_and_ordered<'a>(
++    n:usize, clauses:Vec<Vec<i32>>, rows:impl IntoIterator<Item=(i32,&'a str,&'a str)>,
++    precision:Precision, timeout_ms:u64, token:Option<&CancellationToken>
++)->Result<SolveReport,SolveFailure>{
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,true)
++}
++/// Research: leave the original queue and scopes intact; only lower at the helper pivot.
++#[doc(hidden)]
++pub fn research_solve_prejoin_and_ordered<'a>(
++    n:usize, clauses:Vec<Vec<i32>>, rows:impl IntoIterator<Item=(i32,&'a str,&'a str)>,
++    precision:Precision, timeout_ms:u64, token:Option<&CancellationToken>
++)->Result<SolveReport,SolveFailure>{
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,false,true)
+ }
+ fn solve_handoff<'a>(
+     n:usize, clauses:Vec<Vec<i32>>, rows:impl IntoIterator<Item=(i32,&'a str,&'a str)>,
+-    precision:Precision, timeout_ms:u64, token:Option<&CancellationToken>, symbolic:bool, xor:bool, ordered:bool
++    precision:Precision, timeout_ms:u64, token:Option<&CancellationToken>, symbolic:bool, xor:bool, ordered:bool, and_ordered:bool
+ )->Result<SolveReport,SolveFailure>{
+     let mut diagnostics=SolveDiagnostics::default();
+     diagnostics.research_skip_constants=symbolic;
+     diagnostics.research_lower_xor=xor;
+     diagnostics.research_xor_at_pivot=ordered;
++    diagnostics.research_and_at_pivot=and_ordered;
+     let start=Instant::now();
+     let result=(||{
+         check_cancel(token)?;
+--- a/examples/order_check.rs
++++ b/examples/order_check.rs
+@@ -1,4 +1,4 @@
+-use rawmocs::{research_solve_prejoin_xor_ordered,research_solve_prejoin_xor,research_solve_prejoin_symbolic,research_solve_prejoin_once, research_solve_prejoin_structured, Precision, SolveReport};
++use rawmocs::{research_solve_prejoin_and_ordered,research_solve_prejoin_xor_and_ordered,research_solve_prejoin_xor_ordered,research_solve_prejoin_xor,research_solve_prejoin_symbolic,research_solve_prejoin_once, research_solve_prejoin_structured, Precision, SolveReport};
+ use std::{fmt::Write,time::{Instant,Duration}};
+
+ type Rows<'a> = Vec<(i32,&'a str,&'a str)>;
+@@ -38,12 +38,12 @@
+ }
+ fn main() {
+     let args:Vec<_>=std::env::args().skip(1).collect();
+-    assert!(args.len()==4, "FILE DIGITS ROUNDS paired|text|direct");
++    assert!(args.len()==4, "FILE DIGITS ROUNDS paired|symbolic|ordered|and|both");
+     let fixture=std::fs::read_to_string(&args[0]).unwrap();
+     let precision=Precision::from_digits(args[1].parse().unwrap()).unwrap();
+     let rounds=args[2].parse().unwrap();
+     let mode=&args[3];
+-    assert!(["paired","symbolic","xor","ordered"].contains(&mode.as_str()));
++    assert!(["paired","symbolic","xor","ordered","and","both"].contains(&mode.as_str()));
+     // Replay uses one frozen output of the RR/encoder, decoded once outside
+     // both measurements. Re-encode and prove equality of the original
+     // records, including order, literal signs, and exact decimal lexemes.
+@@ -56,8 +56,8 @@
+     let mut ref_report:Option<SolveReport>=None;
+     for i in 0usize..rounds {
+       let seq:Vec<_>=match mode.as_str(){
+-        "paired" if i%2==0=>vec!["symbolic","ordered","xor"],
+-        "paired"=>vec!["xor","ordered","symbolic"],
++        "paired" if i%2==0=>vec!["symbolic","ordered","and","both"],
++        "paired"=>vec!["both","and","ordered","symbolic"],
+         m=>vec![m],
+       };
+       for lane in seq {
+@@ -71,6 +71,10 @@
+             (start.elapsed().as_nanos(),research_solve_prejoin_once(&raw,precision,budget(),None))
+         } else if lane=="ordered" {
+             (0,research_solve_prejoin_xor_ordered(n,cs,rows.iter().copied(),precision,budget(),None))
++        } else if lane=="and" {
++            (0,research_solve_prejoin_and_ordered(n,cs,rows.iter().copied(),precision,budget(),None))
++        } else if lane=="both" {
++            (0,research_solve_prejoin_xor_and_ordered(n,cs,rows.iter().copied(),precision,budget(),None))
+         } else if lane=="xor" {
+             (0,research_solve_prejoin_xor(n,cs,rows.iter().copied(),precision,budget(),None))
+         } else if lane=="symbolic" {
+@@ -89,7 +93,7 @@
+         let factor=r.diagnostics.research_factor_init_ns.unwrap();
+         let stats=r.diagnostics.prejoin.as_ref().unwrap();
+         println!("RESULT round={i} lane={lane} status=ok fixture_copy_ns={copy} serialize_ns={serialize} ingress_ns={ingress} decimal_ns={weights} allocation_ns={factor} local_ns={} choose_ns={} restrict_ns={} execute_ns={} solve_total_ns={} elapsed_ns={elapsed} sat={} re={} im={} work={} peak={}",stats.local_ns,stats.choose_ns,stats.restrict_ns,stats.execute_ns,r.solve_ns,r.sat,r.real,r.imag,stats.work,stats.peak);
+-        if let Some((a,b,c))=r.diagnostics.research_symbolic_skip {println!("SKIP round={i} clauses={a} weights={b} cells={c} xor={:?} fallback={:?} binary={:?}",r.diagnostics.research_xor_sites,r.diagnostics.research_xor_fallback_tables,r.diagnostics.binary);}
++        if let Some((a,b,c))=r.diagnostics.research_symbolic_skip {println!("SKIP round={i} clauses={a} weights={b} cells={c} xor={:?} and={:?} fallback={:?} binary={:?}",r.diagnostics.research_xor_sites,r.diagnostics.research_and_sites,r.diagnostics.research_xor_fallback_tables,r.diagnostics.binary);}
+         if lane!="xor" {if let Some(prior)=&ref_report{assert!(same(prior,&r));}else{ref_report=Some(r);}}
+       }
+     }
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -121,3 +121,7 @@
+ [[example]]
+ name = "order_check"
+ path = "examples/order_check.rs"
++
++[[test]]
++name = "and_at_pivot"
++path = "tests/and_at_pivot.rs"

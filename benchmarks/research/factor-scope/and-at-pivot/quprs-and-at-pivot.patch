@@ -1,0 +1,26 @@
+--- a/rust/quprs/src/lib.rs
++++ b/rust/quprs/src/lib.rs
+@@ -891,7 +891,7 @@
+             let grammar = if native_counter.is_some() { "gpmc" } else { tool_name };
+             #[cfg(all(feature="rawmocs-native",feature="research-factored-e2e",not(target_arch="wasm32")))]
+             let direct_study=native_counter.is_some() &&
+-                matches!(std::env::var("QUPRS_RESEARCH_HANDOFF").as_deref(),Ok("direct"|"symbolic"|"xor"|"ordered"));
++                matches!(std::env::var("QUPRS_RESEARCH_HANDOFF").as_deref(),Ok("direct"|"symbolic"|"xor"|"ordered"|"and"|"both"));
+             #[cfg(not(all(feature="rawmocs-native",feature="research-factored-e2e",not(target_arch="wasm32"))))]
+             let direct_study=false;
+             let cnf_string=if !direct_study || std::env::var_os("QUPRS_DIRECT_SHADOW").is_some() {
+--- a/rust/quprs/src/rawmocs_native.rs
++++ b/rust/quprs/src/rawmocs_native.rs
+@@ -32,7 +32,11 @@
+     let (n,cs,w)=mgr.into_research_precise_parts().map_err(NativeCounterError::Failure)?;
+     let rows=w.iter().flat_map(|(&v,(re,im))|[(v,re.as_str(),im.as_str()),(-v,"1.0","0.0")]);
+     let mode=std::env::var("QUPRS_RESEARCH_HANDOFF");
+-    let report=if mode.as_deref()==Ok("ordered"){
++    let report=if mode.as_deref()==Ok("both"){
++        rawmocs_mpfr::research_solve_prejoin_xor_and_ordered(n,cs,rows,Precision::Digits30,ms,None)
++    }else if mode.as_deref()==Ok("and"){
++        rawmocs_mpfr::research_solve_prejoin_and_ordered(n,cs,rows,Precision::Digits30,ms,None)
++    }else if mode.as_deref()==Ok("ordered"){
+         rawmocs_mpfr::research_solve_prejoin_xor_ordered(n,cs,rows,Precision::Digits30,ms,None)
+     }else if mode.as_deref()==Ok("xor"){
+         rawmocs_mpfr::research_solve_prejoin_xor(n,cs,rows,Precision::Digits30,ms,None)

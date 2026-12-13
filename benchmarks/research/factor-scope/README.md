@@ -1,0 +1,8 @@
+# Fixed-CNF scope attribution (research only)
+
+1. Fix the RR residual and the phase-mode setting. Lower separately to Flat and Factored with the same precision; verify that recorded residual fingerprints match. The output is ordinary weighted CNF.
+2. Run unmodified GPMC with `-mode=1` and RaWMoCS with the same six-second budget against each saved CNF. Verify complex sums before performance comparisons. For a separate last-mile trace, apply `prejoin-scope.patch` to the pinned RaWMoCS **v0.5.1** source and add `scope_probe.rs` as a binary or example; set `RAWMOCS_RESEARCH_SCOPE_TRACE=1` and run `scope_probe prejoin INPUT.cnf`. Do not use traced output for timing. This is not the published solver route or a memory guarantee.
+3. Run `python attribution.py TRACE.log ...`. It reconstructs per-operation output cells and pivot branches, separates direct-binary joins/pivots from other operations, and retains the high-visit overlap shapes. Slot visits count potential output cells/branches, not actual nonzero multiplications; live cells are not RSS. A lower direct-binary subtotal can be offset by operations outside that subtotal.
+4. The separate `../affine-interface/affine_lower.py` opt-in lowering projects **unweighted hidden** variables of complete affine packets only. Ordinary CNF constraints, all explicit weights, free multiplicities, and complete parity semantics must be preserved. Compare the rewritten CNF with its source against both solvers; use `python -m unittest test_affine_lower` in the affine-interface directory.
+
+No routing decisions, automatic rewrite, or default changes.

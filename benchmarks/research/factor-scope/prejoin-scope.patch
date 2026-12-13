@@ -1,0 +1,23 @@
+--- a/src/factor_prejoin.rs
++++ b/src/factor_prejoin.rs
+@@ -1191,7 +1191,8 @@
+     let mut binary_visits = 0usize;
+     let mut binary_join_visits = 0usize;
+     let (mut left, mut right) = (C::one(bits), C::one(bits));
+-    for op in &p.ops {
++    let scope_trace = std::env::var("RAWMOCS_RESEARCH_SCOPE_TRACE").as_deref() == Ok("1");
++    for (op_index, op) in p.ops.iter().enumerate() {
+         deadline(d)?;
+         #[allow(unused_mut)]
+         let mut bucket: Vec<_> = op
+@@ -1247,6 +1248,10 @@
+             pivots[i] == 0 && bucket[i].values.len() == size && bucket[i].values.capacity() == size
+         });
+         let direct = BINARY && bucket.len() == 2;
++        if scope_trace {
++            let input_scopes: Vec<_> = bucket.iter().map(|f| &f.scope).collect();
++            eprintln!("PREJOIN_SCOPE index={op_index} pivot={:?} output={:?} input={input_scopes:?} cells={size} direct={direct} live={live}", op.pivot, op.out);
++        }
+         if direct {
+             binary_ops += 1;
+             binary_visits += size * if op.pivot.is_some() { 2 } else { 1 };

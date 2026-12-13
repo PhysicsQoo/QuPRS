@@ -1,0 +1,133 @@
+--- a/src/factor_prejoin.rs
++++ b/src/factor_prejoin.rs
+@@ -2033,0 +2034,6 @@
++    let row_eval=!PACKED && BINARY && bits<=512
++        && !cfg!(feature="m1-last-use-reuse") && !cfg!(feature="m2-buffer-reuse")
++        && LIVE.saturating_sub(p.cost.peak)>=65_536
++        && std::env::var_os("RAWMOCS_RESEARCH_ORDERED_PRODUCTS").is_none()
++        && std::env::var_os("RAWMOCS_RESEARCH_ROW_RESULT").is_some();
++    let row_witness=row_eval && std::env::var_os("RAWMOCS_RESEARCH_ROW_RESULT_WITNESS").is_some();
+@@ -2147 +2153 @@
+-        let mut values = if packed_output.is_some() {Vec::new()} else {Vec::with_capacity(size)};
++        let mut values: Vec<Cell<C>> = if packed_output.is_some() {Vec::new()} else {Vec::with_capacity(size)};
+@@ -2149 +2155 @@
+-        let mut values = if buffer_donor.is_some() {
++        let mut values: Vec<Cell<C>> = if buffer_donor.is_some() {
+@@ -2164,0 +2171,8 @@
++        let mut row_memo=if row_eval && direct && (1024..=8192).contains(&size)
++            && bucket[0].values.len()+bucket[1].values.len()<=size/2 {
++            match (recipe_all_labels(&bucket[0].values,d)?,recipe_all_labels(&bucket[1].values,d)?) {
++                (Some(a),Some(b))=>Some((a,b,RowResults::new(size/4))),
++                _=>None,
++            }
++        } else {None};
++        let (mut hits,mut avoided_branches,mut avoided_sums)=(0,0,0);
+@@ -2206,11 +2220,39 @@
+-            let a = branch(false, &mut left);
+-            let b = op.pivot.is_some() && branch(true, &mut right);
+-            let result = match (a, b) {
+-                (true, true) => {
+-                    left.re += &right.re;
+-                    left.im += &right.im;
+-                    Some(&left)
+-                }
+-                (true, false) => Some(&left),
+-                (false, true) => Some(&right),
+-                _ => None,
++            let mut absent=false;
++            let mut previous=None;
++            if let Some((al,bl,memo))=&mut row_memo {
++                if !memo.saturated {
++                    let pair=|positive| {
++                        let a=al[indices[0] | if positive {pivots[0]} else {0}];
++                        let b=bl[indices[1] | if positive {pivots[1]} else {0}];
++                        (a!=0 && b!=0).then_some((a,b))
++                    };
++                    let recipe=ordered_row_recipe(pair(false),if op.pivot.is_some() {pair(true)} else {None});
++                    absent=recipe.0.is_none() && recipe.1.is_none();
++                    if !absent {previous=memo.previous(recipe,m);}
++                    if row_witness && previous.is_some() {
++                        hits+=1;
++                        avoided_branches+=usize::from(recipe.0.is_some())+usize::from(recipe.1.is_some());
++                        avoided_sums+=usize::from(recipe.0.is_some() && recipe.1.is_some());
++                    }
++                }
++            }
++            if let Some(j)=previous {
++                debug_assert!(values[j].is_some());
++                let cell=values[j].as_ref().map(|x|recycle_copy(&mut recycle,x));
++                values.push(cell);
++            } else {
++            let result=if absent {
++                None
++            } else {
++                let a = branch(false, &mut left);
++                let b = op.pivot.is_some() && branch(true, &mut right);
++                match (a, b) {
++                    (true, true) => {
++                        left.re += &right.re;
++                        left.im += &right.im;
++                        Some(&left)
++                    }
++                    (true, false) => Some(&left),
++                    (false, true) => Some(&right),
++                    _ => None,
++                }
+@@ -2217,0 +2260,5 @@
++            if let Some((_,_,memo))=&mut row_memo {
++                if !memo.saturated && result.is_some_and(|x| !x.re.is_finite() || !x.im.is_finite()) {
++                    memo.saturated=true;
++                }
++            }
+@@ -2273,0 +2321 @@
++            }
+@@ -2280,0 +2329,5 @@
++        if row_witness {
++            if let Some((a,b,memo))=&row_memo {
++                eprintln!("ROW_RESULT dst={} rows={} input={} entries={} disabled={} hits={hits} avoided_branches={avoided_branches} avoided_sums={avoided_sums}",op.dst,size,a.len()+b.len(),memo.rows.len(),memo.saturated);
++            }
++        }
+@@ -2616,0 +2670,29 @@
++// Each exact key points to a previously emitted dense row; no extra MPFR
++// value copy or operation reassociation. Zero labels encode absent inputs.
++struct RowResults {
++    rows: std::collections::HashMap<(u64,u64),usize,std::hash::BuildHasherDefault<WordLabelHash>>,
++    cap: usize,
++    saturated: bool,
++}
++
++impl RowResults {
++    fn new(cap:usize)->Self {
++        Self{rows:Default::default(),cap,saturated:false}
++    }
++
++    #[inline]
++    fn previous(&mut self,recipe:RowRecipe,m:usize)->Option<usize> {
++        if self.saturated {return None;}
++        let word=|p:Option<(u32,u32)>|p.map_or(0,|(x,y)| (u64::from(x)<<32)|u64::from(y));
++        let key=(word(recipe.0),word(recipe.1));
++        let room=self.rows.len()<self.cap;
++        match self.rows.entry(key) {
++            std::collections::hash_map::Entry::Occupied(e)=>Some(*e.get()),
++            std::collections::hash_map::Entry::Vacant(e)=>{
++                if room {e.insert(m);} else {self.saturated=true;}
++                None
++            }
++        }
++    }
++}
++
+@@ -2738,0 +2821,13 @@
++    #[test]
++    fn row_result_memo_exact_order_and_cap() {
++        let mut memo=RowResults::new(1);
++        let hit=ordered_row_recipe(Some((1,2)),Some((3,4)));
++        let reverse=ordered_row_recipe(hit.1,hit.0);
++        assert_eq!(memo.previous(hit,8),None);
++        assert_eq!(memo.previous(hit,20),Some(8));
++        assert_eq!(memo.previous(reverse,21),None);
++        assert!(memo.saturated);
++        assert_eq!(memo.previous(hit,22),None);
++        assert_eq!(memo.rows.len(),1);
++    }
++

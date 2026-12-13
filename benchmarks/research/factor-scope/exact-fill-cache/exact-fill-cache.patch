@@ -1,0 +1,108 @@
+--- a/src/factor_prejoin.rs
++++ b/src/factor_prejoin.rs
+@@ -1409,6 +1409,21 @@
+     }
+     fill
+ }
++// After eliminating pivot, its neighbors' own neighborhoods change.
++// Outside that set, only endpoints of a new edge already in the same
++// neighborhood can change that vertex's count of missing edges.
++fn fill_dirty<const N: usize>(graph: &[Mask<N>], neighbors: Mask<N>) -> Mask<N> {
++    let mut dirty=neighbors;
++    let mut remaining=neighbors;
++    for a in neighbors.indices() {
++        remaining.remove(a);
++        let added=Mask::<N>(std::array::from_fn(|i| remaining.0[i] & !graph[a].0[i]));
++        for b in added.indices() {
++            dirty.union(Mask(std::array::from_fn(|i| graph[a].0[i] & graph[b].0[i])));
++        }
++    }
++    dirty
++}
+ #[cfg(test)]
+ fn fill_count(graph: &[u64], nb: u64) -> usize {
+     let graph: Vec<_> = graph.iter().map(|&w| Mask([w])).collect();
+@@ -1482,15 +1497,27 @@
+     };
+     let mut ops = Vec::new();
+     let mut next = scopes.len();
++    let cache_fill=policy.0.is_some() && std::env::var_os("RAWMOCS_RESEARCH_EXACT_FILL_CACHE").as_deref()
++        == Some(std::ffi::OsStr::new("1"));
++    let mut scores=cache_fill.then(||vec![0usize;vars.len()]);
++    let mut dirty=active;
++    let (mut recalculated,mut possible)=(0usize,0usize);
+     while active.count() != 0 {
+         deadline(d)?;
++        if let Some(scores)=scores.as_mut() {
++            for j in dirty.indices() {
++                scores[j]=fill_words(&graph,graph[j]);
++                recalculated+=1;
++            }
++            possible+=active.count();
++        }
+         let i = active
+             .indices()
+             .min_by_key(|&i| {
+                 let nb = graph[i];
+                 let degree = nb.count();
+                 let fill = if policy.0.is_some() {
+-                    fill_words(&graph, nb)
++                    scores.as_ref().map_or_else(||fill_words(&graph, nb),|s|s[i])
+                 } else {
+                     0
+                 };
+@@ -1589,6 +1616,10 @@
+         });
+         scopes.insert(next, nb.clone());
+         next += 1;
++        if cache_fill {
++            dirty=fill_dirty(&graph,neighbors);
++            for j in 0..N { dirty.0[j]&=active.0[j]; }
++        }
+         for j in neighbors.indices() {
+             graph[j].remove(i);
+             let mut fill = neighbors;
+@@ -1596,6 +1627,9 @@
+             graph[j].union(fill);
+         }
+     }
++    if cache_fill && std::env::var_os("RAWMOCS_RESEARCH_EXACT_FILL_WITNESS").is_some() {
++        eprintln!("EXACT_FILL_CACHE full={possible} evaluated={recalculated}");
++    }
+     Ok(Some(Plan { ops, cost, extra }))
+ }
+ type Selected = (Vec<usize>, Vec<Plan>, Cost);
+@@ -3414,6 +3448,33 @@
+         assert_eq!(run(false),run(true));
+     }
+ 
++    #[test]
++    fn fill_dirty_covers_exact_changes_for_every_five_vertex_graph() {
++        let n=5usize;
++        let edges:Vec<_>=(0..n).flat_map(|a|(a+1..n).map(move|b|(a,b))).collect();
++        for bits in 0..(1<<edges.len()) {
++            let mut graph=vec![Mask::<1>::empty();n];
++            for (k,&(a,b)) in edges.iter().enumerate() {
++                if bits & (1<<k) != 0 { graph[a].insert(b);graph[b].insert(a); }
++            }
++            for i in 0..n {
++                let nb=graph[i];
++                let dirty=fill_dirty(&graph,nb);
++                let mut later=graph.clone();
++                later[i]=Mask::empty();
++                for j in nb.indices() {
++                    later[j].remove(i);
++                    let mut f=nb; f.remove(j);
++                    later[j].union(f);
++                }
++                for j in 0..n {
++                    if j==i || dirty.indices().any(|k|k==j) {continue;}
++                    assert_eq!(fill_words(&graph,graph[j]),fill_words(&later,later[j]));
++                }
++            }
++        }
++    }
++
+     // A selector-dependent clique forces a genuine planner cut at the
+     // width boundary, but each selected leaf contracts only unary factors.
+     #[test]

@@ -1,0 +1,130 @@
+--- a/src/factor_prejoin.rs
++++ b/src/factor_prejoin.rs
+@@ -1611,29 +1611,53 @@
+ fn choose_with_masks(
+     fs: &[Factor<R>], nodes: &Scope, scalar: &Cell<R>, local: &Cost, d: Control<'_>,
+     masks: &BTreeMap<usize, usize>, skipped: &mut usize,
+-    mut borrowed: Option<(bool, &mut BorrowMetrics)>,
++    borrowed: Option<(bool, &mut BorrowMetrics)>,
++) -> Result<Selected, String> {
++    let defer = std::env::var_os("RAWMOCS_RESEARCH_DEFER_CUT_PAIR_RANK").as_deref()
++        == Some(std::ffi::OsStr::new("1"));
++    choose_with_masks_mode(fs, nodes, scalar, local, d, masks, skipped, borrowed, defer)
++}
++
++fn choose_with_masks_mode(
++    fs: &[Factor<R>], nodes: &Scope, scalar: &Cell<R>, local: &Cost, d: Control<'_>,
++    masks: &BTreeMap<usize, usize>, skipped: &mut usize,
++    mut borrowed: Option<(bool, &mut BorrowMetrics)>, defer_pairs: bool,
+ ) -> Result<Selected, String> {
+     let retained = fs.iter().map(|f| f.values.len()).sum::<usize>();
+-    let mut high: Vec<_> = nodes.iter().copied().collect();
+-    high.sort_by_key(|v| {
+-        let nb: Scope = fs
+-            .iter()
+-            .filter(|f| f.scope.contains(v))
+-            .flat_map(|f| f.scope.iter().copied())
+-            .filter(|u| u != v)
+-            .collect();
+-        (usize::MAX - nb.len(), *v)
+-    });
+-    high.truncate(12);
++    let rank_cut_pair_vars = || {
++        let mut high: Vec<_> = nodes.iter().copied().collect();
++        high.sort_by_key(|v| {
++            let nb: Scope = fs
++                .iter()
++                .filter(|f| f.scope.contains(v))
++                .flat_map(|f| f.scope.iter().copied())
++                .filter(|u| u != v)
++                .collect();
++            (usize::MAX - nb.len(), *v)
++        });
++        high.truncate(12);
++        high
++    };
++    let eager_pairs = (!defer_pairs).then(&rank_cut_pair_vars);
+     for n in 0..=2 {
+         let candidates: Vec<Vec<usize>> = match n {
+             0 => vec![vec![]],
+             1 => nodes.iter().map(|&v| vec![v]).collect(),
+-            _ => high
+-                .iter()
+-                .enumerate()
+-                .flat_map(|(i, &v)| high.iter().skip(i + 1).map(move |&u| vec![v, u]))
+-                .collect(),
++            _ => {
++                // Pair ranking does not affect the zero-/one-cut candidates.
++                // Defer it until those arms both decline.
++                if defer_pairs { deadline(d)?; }
++                let late;
++                let high = match eager_pairs.as_ref() {
++                    Some(high) => high,
++                    None => { late = rank_cut_pair_vars(); &late }
++                };
++                high
++                    .iter()
++                    .enumerate()
++                    .flat_map(|(i, &v)| high.iter().skip(i + 1).map(move |&u| vec![v, u]))
++                    .collect()
++            }
+         };
+         let mut best: Option<Selected> = None;
+         for cuts in candidates {
+@@ -3340,6 +3364,56 @@
+         }
+     }
+ 
++    // Two disjoint width-boundary cliques need both selector cuts. Neither
++    // zero cuts nor cutting either selector alone can meet the width cap.
++    #[test]
++    fn defer_cut_pair_preserves_two_cut_plan_and_signed_count() {
++        let n = WIDTH + 2;
++        let nodes: Scope = (1..=2*n+2).collect();
++        let mut fs = Vec::new();
++        for base in [0,n] {
++            for v in 2..=n {
++                for u in v+1..=n {
++                    fs.push(Factor {
++                        scope: vec![base+1,base+v,base+u],
++                        values: (0..8).map(|m|
++                            (m & if m & 1 == 0 {2} else {4} != 0).then(one)
++                        ).collect(),
++                    });
++                }
++            }
++            // One equality leaf per selector breaks the degree tie without
++            // changing multiplicity: every selector value fixes its leaf.
++            fs.push(Factor {
++                scope: vec![base+1,2*n+1+base/n],
++                values: vec![Some(one()),None,None,Some(one())],
++            });
++            fs.push(Factor {
++                scope: vec![base+1],
++                values: vec![Some(one()),Some((decimal("-2").unwrap(),decimal("3").unwrap()))],
++            });
++        }
++        let run = |defer| {
++            let d = Control::from(Instant::now()+Duration::from_secs(6));
++            let (cuts, plans, cost) = choose_with_masks_mode(
++                &fs,&nodes,&Some(one()),&Cost::default(),d,&BTreeMap::new(),&mut 0,None,defer
++            ).unwrap();
++            assert_eq!(cuts,vec![1,n+1]);
++            assert_eq!(plans.len(),4);
++            let mut total = None;
++            for (m, plan) in plans.iter().enumerate() {
++                let (f,scalar)=restrict(&fs,&Some(one()),&cuts,m).unwrap();
++                total=cadd(total,execute_diagnostic(f,scalar,plan,100,d,&mut SolveDiagnostics::default()).unwrap());
++            }
++            let total=total.unwrap();
++            // Each block contributes (-2+6i), independently. Square exactly.
++            assert_eq!(total.re,Float::with_val(100,-32));
++            assert_eq!(total.im,Float::with_val(100,-24));
++            (format!("{:?}", plans.iter().map(|p| &p.ops).collect::<Vec<_>>()),cost.work,cost.peak,cost.width)
++        };
++        assert_eq!(run(false),run(true));
++    }
++
+     // A selector-dependent clique forces a genuine planner cut at the
+     // width boundary, but each selected leaf contracts only unary factors.
+     #[test]

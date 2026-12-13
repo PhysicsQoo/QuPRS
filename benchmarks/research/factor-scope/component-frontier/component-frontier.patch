@@ -1,0 +1,183 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -990 +990 @@
+-    ResearchExactPrejoin(&'a str),
++    ResearchExactPrejoin(&'a str, bool),
+@@ -1024 +1024,12 @@
+-    solve_source(Source::ResearchExactPrejoin(raw), options.into(),
++    solve_source(Source::ResearchExactPrejoin(raw, false), options.into(),
++        SolveDiagnostics::default(), token)
++}
++
++/// Research-only sequential post-frontier partition.
++#[doc(hidden)]
++pub fn research_solve_prejoin_components(
++    raw: &str, precision: Precision, timeout_ms: u64, token: Option<&CancellationToken>,
++) -> Result<SolveReport, SolveFailure> {
++    let options = SolveOptions { mode: SolverMode::Prejoin, precision,
++        timeout_ms: Some(timeout_ms), large_general: false };
++    solve_source(Source::ResearchExactPrejoin(raw, true), options.into(),
+@@ -1138 +1149 @@
+-            Source::Text(text) | Source::ResearchExactPrejoin(text) => {
++            Source::Text(text) | Source::ResearchExactPrejoin(text, _) => {
+@@ -1147 +1158 @@
+-    let mut exact = matches!(source, Source::ResearchExactPrejoin(_)).then(Vec::new);
++    let mut exact = matches!(source, Source::ResearchExactPrejoin(..)).then(Vec::new);
+@@ -1155 +1166 @@
+-            Source::Text(text) | Source::ResearchExactPrejoin(text) => {
++            Source::Text(text) | Source::ResearchExactPrejoin(text, _) => {
+@@ -1222,2 +1233,2 @@
+-        (factor_prejoin::solve_weight_input(&problem, factor_prejoin::WeightInput::Exact(weights),
+-            bits, deadline, false, diagnostics)?, "prejoin")
++        (factor_prejoin::solve_weight_input_research(&problem, factor_prejoin::WeightInput::Exact(weights),
++            bits, deadline, false, diagnostics, matches!(source, Source::ResearchExactPrejoin(_, true)))?, "prejoin")
+--- a/src/factor_prejoin.rs
++++ b/src/factor_prejoin.rs
+@@ -1448,0 +1449,7 @@
++    solve_weight_input_research(p,input,bits,d,frontier,diagnostics,false)
++}
++
++pub(crate) fn solve_weight_input_research(
++    p: &Problem, input: WeightInput<'_>, bits: u32, d: Control<'_>,
++    frontier: bool, diagnostics: &mut SolveDiagnostics, split: bool,
++) -> Result<Outcome,String> {
+@@ -1473,0 +1481,63 @@
++    if split {
++        let t=Instant::now();
++        let roots=component_roots(p.n,&fs,&nodes);
++        let first=nodes.first().map(|&v|roots[v]);
++        if nodes.iter().any(|&v|Some(roots[v])!=first) {
++            let mut groups:BTreeMap<usize,(Scope,Vec<Factor<R>>)>=BTreeMap::new();
++            for v in nodes { groups.entry(roots[v]).or_default().0.insert(v); }
++            for f in fs { groups.get_mut(&roots[f.scope[0]]).unwrap().1.push(f); }
++            let n=groups.len();
++            let total_retained=groups.values().flat_map(|(_,f)|f).map(|f|f.values.len()).sum::<usize>();
++            let residual=groups.values().map(|(ns,_)|ns.len()).sum();
++            let partition_ns=t.elapsed().as_nanos();
++            let (mut choose_ns,mut restrict_ns,mut execute_ns)=(0,0,0);
++            let mut cost=local;
++            let mut phase_cuts=0;
++            let mut leaves=0;
++            let mut out=mpfr(scalar,bits);
++            // Reserve global frontier occupancy while any per-part plan runs.
++            // One deadline and aggregate work/width/cuts, never reset per part.
++            for (_, (ns, f)) in groups {
++                let t=Instant::now();
++                let t_before_choose=t;
++                let caps=cost.clone();
++                let unit=Some(one());
++                let (cuts,plans,mut next)=choose(&f,&ns,&unit,&caps,pd).map_err(planning_error)?;
++                choose_ns+=t_before_choose.elapsed().as_nanos();
++                let others=total_retained-f.iter().map(|x|x.values.len()).sum::<usize>();
++                if next.peak.saturating_add(others)>LIVE || phase_cuts+cuts.len()>2 {
++                    return Err("component aggregate admission".into());
++                }
++                // Keep the pre-existing peak, plus this part's active peak and
++                // the remaining frontier; avoid adding others repeatedly.
++                next.peak=cost.peak.max(plans.iter().map(|p|p.cost.peak+others).max().unwrap_or(0));
++                phase_cuts+=cuts.len();
++                leaves+=plans.len();
++                let mut count=None;
++                for (m,plan) in plans.iter().enumerate(){
++                    let t=Instant::now();
++                    let (rf,s)=restrict(&f,&unit,&cuts,m)?;
++                    restrict_ns+=t.elapsed().as_nanos();
++                    let t=Instant::now();
++                    count=cadd(count,execute_diagnostic(rf,s,plan,bits,d,diagnostics)?);
++                    execute_ns+=t.elapsed().as_nanos();
++                }
++                out=match (out,count) {
++                    (Some(a),Some(b))=>Some(a.mul(&b,bits)),
++                    _=>None,
++                };
++                cost=next;
++            }
++            deadline(d)?;
++            eprintln!("PARTITION components={n} partition_ns={partition_ns}");
++            diagnostics.prejoin=Some(PrejoinStats{residual,cuts:phase_cuts,leaves,width:cost.width,
++                work:cost.work,peak:cost.peak,joins:cost.joins,
++                plan_ns:local_ns+partition_ns+choose_ns,local_ns,choose_ns,restrict_ns,execute_ns});
++            return match out {
++                None=>Ok(Outcome::unsat(bits)),
++                Some(count) if count.re.is_finite() && count.im.is_finite()=>Ok(Outcome{sat:true,count}),
++                _=>Err("nonfinite prejoin".into()),
++            };
++        }
++        eprintln!("PARTITION components={} partition_ns={}",usize::from(first.is_some()),t.elapsed().as_nanos());
++    }
+@@ -2343,0 +2414,65 @@
++}
++
++#[cfg(test)]
++#[test]
++fn research_frontier_census() {
++    let filename=std::env::var("RESEARCH_INPUT").expect("fixed weighted CNF path");
++    let raw=std::fs::read_to_string(filename).unwrap();
++    let start=Instant::now();
++    let p=crate::parse_emitted(&raw,100).unwrap();
++    let parse=start.elapsed().as_nanos();
++    let start=Instant::now();
++    let (fs, nodes, scalar, local)=local_frontier(&p,&raw,
++        (start+Duration::from_secs(6)).into(),true,true).unwrap();
++    let elapsed=start.elapsed().as_nanos();
++    let census_start=Instant::now();
++    let mut g: BTreeMap<usize,Scope> = nodes.iter().map(|&x|(x,Scope::new())).collect();
++    for f in &fs {
++        if let Some((&h,t))=f.scope.split_first() {
++            for &x in t {
++                g.get_mut(&h).unwrap().insert(x);
++                g.get_mut(&x).unwrap().insert(h);
++            }
++        }
++    }
++    let mut remaining=nodes.clone();
++    let mut counts=Vec::new();
++    while let Some(v)=remaining.pop_first(){
++        let mut search=vec![v]; let mut component=Scope::from([v]);
++        while let Some(x)=search.pop(){
++            for &y in &g[&x] {
++                if remaining.remove(&y){
++                    search.push(y);
++                    component.insert(y);
++                }
++            }
++        }
++        let f:Vec<_>=fs.iter().filter(|f|component.contains(&f.scope[0])).collect();
++        assert!(f.iter().all(|x|x.scope.iter().all(|v|component.contains(v))));
++        counts.push((component.len(),f.len(),f.iter().map(|x|x.values.len()).sum::<usize>()));
++    }
++    let deadline=Control::from(start+Duration::from_secs(6));
++    let census=census_start.elapsed().as_nanos();
++    let t=Instant::now();
++    let (cuts, plans, cost)=choose(&fs,&nodes,&scalar,&local,deadline).unwrap();
++    eprintln!("FRONTIER raw_n={} raw_clauses={} residual={} factors={} components={counts:?} parse_ns={parse} local_ns={elapsed} census_ns={census} choose_ns={} cuts={} plans={} local_cost={local:?} total_cost={cost:?}",p.n,p.clauses.len(),nodes.len(),fs.len(),t.elapsed().as_nanos(),cuts.len(),plans.len());
++}
++
++// Research-only decomposition of the exact local frontier. Product assembly
++// below uses the existing working precision, not an exact rational result.
++fn component_roots(n: usize, fs: &[Factor<R>], nodes: &Scope) -> Vec<usize> {
++    let mut p:Vec<_>=(0..=n).collect();
++    fn root(p: &mut [usize], mut x:usize)->usize {
++        while p[x]!=x { p[x]=p[p[x]]; x=p[x]; }
++        x
++    }
++    for f in fs {
++        if let Some((&h,t))=f.scope.split_first(){
++            for &x in t {
++                let a=root(&mut p,h); let b=root(&mut p,x);
++                if a!=b { p[a.max(b)]=a.min(b); }
++            }
++        }
++    }
++    for &v in nodes { let r=root(&mut p,v); p[v]=r; }
++    p
+--- a/examples/one_pass.rs
++++ b/examples/one_pass.rs
+@@ -1 +1 @@
+-use rawmocs::{research_solve_prejoin_once, solve_text, Precision, SolveOptions, SolverMode};
++use rawmocs::{research_solve_prejoin_components,research_solve_prejoin_once, solve_text, Precision, SolveOptions, SolverMode};
+@@ -16,0 +17 @@
++        "split"=>research_solve_prejoin_components(&raw,precision,remaining,None),
+@@ -24 +25 @@
+-        Ok(r)=>println!("sat={} re={} im={} elapsed_ns={}",r.sat,r.real,r.imag,start.elapsed().as_nanos()),
++        Ok(r)=>{ eprintln!("BEFORE_SOLVE_PROXY_NS {}",start.elapsed().as_nanos().saturating_sub(r.solve_ns)); eprintln!("METRICS {:?}",r.diagnostics.prejoin); eprintln!("BINARY {:?}",r.diagnostics.binary); println!("sat={} re={} im={} elapsed_ns={}",r.sat,r.real,r.imag,start.elapsed().as_nanos()); },

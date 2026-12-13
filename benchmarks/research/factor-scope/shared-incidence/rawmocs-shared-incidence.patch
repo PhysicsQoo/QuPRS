@@ -1,0 +1,155 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -3 +3 @@
+-pub use structured_research::{research_solve_prejoin_structured,research_solve_prejoin_symbolic,research_solve_prejoin_xor,research_solve_prejoin_xor_ordered,research_solve_prejoin_and_ordered,research_solve_prejoin_xor_and_ordered,research_solve_prejoin_and_recipes,research_solve_prejoin_and_provenance};
++pub use structured_research::{research_solve_prejoin_structured,research_solve_prejoin_symbolic,research_solve_prejoin_xor,research_solve_prejoin_xor_ordered,research_solve_prejoin_and_ordered,research_solve_prejoin_xor_and_ordered,research_solve_prejoin_and_recipes,research_solve_prejoin_and_provenance,research_solve_prejoin_shared_incidence};
+@@ -911,0 +912,2 @@
++    pub(crate) research_use_shared_incidence:bool,
++    #[doc(hidden)] pub research_shared_incidence_visits:Option<usize>,
+--- a/src/factor_prejoin.rs
++++ b/src/factor_prejoin.rs
+@@ -391,0 +392 @@
++type HelperIncidence = [usize;4];
+@@ -393 +394 @@
+-fn xor_sites(p:&Problem, scopes:&[Vec<usize>], weights:&[[R;2]], d:Control<'_>, recipes:&[(usize,[i32;3])])
++fn xor_sites(p:&Problem, scopes:&[Vec<usize>], weights:&[[R;2]], d:Control<'_>, recipes:&[(usize,[i32;3])],mut shared:Option<&mut [HelperIncidence]>)
+@@ -396 +397 @@
+-    let mut occurrences=vec![0usize;p.n+1];
++    let mut occurrences=if shared.is_some(){Vec::new()}else{vec![0usize;p.n+1]};
+@@ -400 +401,12 @@
+-        for &v in scope {occurrences[v]+=1;}
++        if let Some(rows)=shared.as_deref_mut(){
++            for &v in scope{
++                let row=&mut rows[v];
++                let seen=row[0];
++                if seen<3 {row[seen+1]=index;}
++                // The matchers ask exactly 3 (AND) and exactly 4
++                // (XOR). A 5+ sentinel is not equal to either.
++                row[0]=(seen+1).min(5);
++            }
++        } else {
++            for &v in scope {occurrences[v]+=1;}
++        }
+@@ -413 +425 @@
+-        let Some(v)=scope.iter().copied().find(|&v|occurrences[v]==4 && weights[v-1][0]!=weights[v-1][1]) else {continue};
++        let Some(v)=scope.iter().copied().find(|&v|shared.as_deref().map_or_else(||occurrences[v],|rows|rows[v][0])==4 && weights[v-1][0]!=weights[v-1][1]) else {continue};
+@@ -425 +437 @@
+-    for XorSite{v,parents,flip,forbidden} in xor_sites(p,scopes,weights,d,recipes)? {
++    for XorSite{v,parents,flip,forbidden} in xor_sites(p,scopes,weights,d,recipes,None)? {
+@@ -435 +447 @@
+-fn and_sites(p:&Problem,scopes:&[Vec<usize>],weights:&[[R;2]],d:Control<'_>,recipes:&[(usize,[i32;3])],reused:&mut Option<usize>)
++fn and_sites(p:&Problem,scopes:&[Vec<usize>],weights:&[[R;2]],d:Control<'_>,recipes:&[(usize,[i32;3])],reused:&mut Option<usize>,shared:Option<Vec<HelperIncidence>>)
+@@ -437,9 +449,12 @@
+-    let mut occurrences=vec![[0usize;4];p.n+1];
+-    for (i,scope) in scopes.iter().enumerate(){
+-        deadline(d)?;
+-        for &v in scope {
+-            let seen=occurrences[v][0];
+-            if seen<3 { occurrences[v][seen+1]=i; }
+-            occurrences[v][0]=seen.saturating_add(1).min(4);
+-        }
+-    }
++    let occurrences=if let Some(rows)=shared {rows}else{
++        let mut occurrences=vec![[0usize;4];p.n+1];
++        for (i,scope) in scopes.iter().enumerate(){
++            deadline(d)?;
++            for &v in scope {
++                let seen=occurrences[v][0];
++                if seen<3 { occurrences[v][seen+1]=i; }
++                occurrences[v][0]=seen.saturating_add(1).min(4);
++            }
++        }
++        occurrences
++    };
+@@ -579 +594,6 @@
+-    let initial = 2 * p.n + scopes.iter().map(|s| 1usize << s.len()).sum::<usize>();
++    let incidence_enabled=diagnostics.research_use_shared_incidence && diagnostics.research_xor_at_pivot
++        && diagnostics.research_and_at_pivot && !stop_at_bit_cap;
++    let (clause_cells,incidence_visits)=if incidence_enabled{
++        scopes.iter().fold((0usize,0usize),|(c,v),s|(c+(1usize<<s.len()),v+s.len()))
++    }else{(scopes.iter().map(|s|1usize<<s.len()).sum(),0)};
++    let initial=2*p.n+clause_cells;
+@@ -601,0 +622,2 @@
++    let share_incidence=incidence_enabled;
++    let mut shared=share_incidence.then(||vec![[0;4];p.n+1]);
+@@ -603 +625 @@
+-        for XorSite{v,parents,flip,forbidden} in xor_sites(p,&scopes,&weights,d,recipes)? {
++        for XorSite{v,parents,flip,forbidden} in xor_sites(p,&scopes,&weights,d,recipes,shared.as_deref_mut())? {
+@@ -610 +632,6 @@
+-        let sites=and_sites(p,&scopes,&weights,d,recipes,&mut reused)?;
++        // Count the skipped scan's inputs separately from timing; this
++        // does not claim that all its work vanished (XOR now retains ordinals).
++        if share_incidence{
++            diagnostics.research_shared_incidence_visits=Some(incidence_visits);
++        }
++        let sites=and_sites(p,&scopes,&weights,d,recipes,&mut reused,shared)?;
+--- a/src/structured_research.rs
++++ b/src/structured_research.rs
+@@ -72 +72 @@
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,false,false,false,false,&[],false)
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,false,false,false,false,&[],false,false)
+@@ -81 +81 @@
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,false,false,&[],false)
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,false,false,&[],false,false)
+@@ -90 +90 @@
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,true,false,false,&[],false)
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,true,false,false,&[],false,false)
+@@ -98 +98 @@
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,false,&[],false)
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,false,&[],false,false)
+@@ -106 +106 @@
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,true,&[],false)
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,true,&[],false,false)
+@@ -114 +114 @@
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,false,true,&[],false)
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,false,true,&[],false,false)
+@@ -123 +123 @@
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,true,recipes,false)
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,true,recipes,false,false)
+@@ -132 +132,10 @@
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,true,recipes,true)
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,true,recipes,true,false)
++}
++/// Research-only: share the complete clause incidence scan between the existing AND and XOR detectors.
++#[doc(hidden)]
++pub fn research_solve_prejoin_shared_incidence<'a>(
++    n:usize,clauses:Vec<Vec<i32>>,recipes:&[(usize,[i32;3])],
++    rows:impl IntoIterator<Item=(i32,&'a str,&'a str)>,
++    precision:Precision, timeout_ms:u64, token:Option<&CancellationToken>,
++)->Result<SolveReport,SolveFailure>{
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,true,recipes,true,true)
+@@ -136 +145 @@
+-    precision:Precision, timeout_ms:u64, token:Option<&CancellationToken>, symbolic:bool, xor:bool, ordered:bool, and_ordered:bool, recipes:&[(usize,[i32;3])], use_and_provenance:bool,
++    precision:Precision, timeout_ms:u64, token:Option<&CancellationToken>, symbolic:bool, xor:bool, ordered:bool, and_ordered:bool, recipes:&[(usize,[i32;3])], use_and_provenance:bool, use_shared_incidence:bool,
+@@ -143,0 +153 @@
++    diagnostics.research_use_shared_incidence=use_shared_incidence;
+--- a/tests/and_recipe_source.rs
++++ b/tests/and_recipe_source.rs
+@@ -72,0 +73,27 @@
++
++#[test]
++fn shared_incidence_preserves_exact_three_four_and_overflow() {
++    use rawmocs::{research_solve_prejoin_and_provenance as base,research_solve_prejoin_shared_incidence as shared};
++    let weights=[(3,"0.6","-0.5"), (6,"0.75","0.125")];
++    for extra in 0..=3 {
++        let mut cs=vec![
++            vec![],vec![],vec![],
++            vec![-4,5,6],vec![4,-5,6],vec![4,5,-6],vec![-4,-5,-6],
++        ];
++        for _ in 0..3 {cs.extend([vec![1],vec![2],vec![4],vec![5]]);}
++        // Repeated literals still contribute only one incidence per clause;
++        // an additional distinct clause always disqualifies the helper.
++        for _ in 0..extra {cs.push(vec![6,6,4]);}
++        let recipes=[(0,[3,1,2])];
++        let a=base(6,cs.clone(),&recipes,weights,Precision::Digits30,6000,None).unwrap();
++        let b=shared(6,cs,&recipes,weights,Precision::Digits30,6000,None).unwrap();
++        assert_eq!(a.real_mpfr().binary(),b.real_mpfr().binary());
++        assert_eq!(a.imag_mpfr().binary(),b.imag_mpfr().binary());
++        assert_eq!(a.sat,b.sat);
++        assert_eq!(a.diagnostics.research_and_sites,b.diagnostics.research_and_sites);
++        assert_eq!(a.diagnostics.research_xor_sites,b.diagnostics.research_xor_sites);
++        assert_eq!(b.diagnostics.research_xor_sites,Some(usize::from(extra==0)));
++        assert_eq!(b.diagnostics.research_reused_and_provenance,Some(1));
++        assert_eq!(b.diagnostics.research_shared_incidence_visits,Some(31+2*extra));
++    }
++}

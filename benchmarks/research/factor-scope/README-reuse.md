@@ -1,0 +1,7 @@
+# Exact product reuse pilot (fixed weighted CNF)
+Apply the existing scope, arithmetic, allocation, and operand-shape patches to the same RaWMoCS v0.5.1 baseline in that order; apply `operand-reuse.patch`, then optionally `product-cache4.patch`. The standalone `scope_probe.rs` pins Digits30 and a six-second solver deadline. This is not a promoted feature or a route change.
+
+* For exact-value diagnostics only, set `RAWMOCS_RESEARCH_ARITH_TRACE=1` and `RAWMOCS_RESEARCH_REUSE_TRACE=1`; feed stderr to `operand_reuse.py`. IDs are local to each operation. The analyzer distinguishes ordered, commuted-only (upper bound), common one-sided values, and distance/finite LRU. Counter traces can be slower; never compare their timings.
+* Default-off `RAWMOCS_RESEARCH_CACHE4=1` enables the bounded direct-binary pilot for output tables with at least 64 cells and no last-use donor. It does not memoize exceptional or zero-component results. `cache_replay.py BINARY CNF...` exercises reference vs cache and checks cache hits by independent recomputation. Use your original GPMC `-mode=1` baseline for cross-solver checks; do not equate an unavailable Prejoin route to solver failure.
+* For profiling, leave all TRACE, PROBE and SHADOW flags off; keep the same executable, options, input bytes and machine. Do not compare incomplete arms.
+* Compile `factor_rounding_witness.rs` as a standalone example with the pinned Rug/MPFR. It gives a deterministic counterexample to common-factor reassociation at working precision. It is not a general statement about exact symbolic arithmetic.

@@ -1,0 +1,116 @@
+--- a/src/factor_prejoin.rs
++++ b/src/factor_prejoin.rs
+@@ -1096,6 +1096,16 @@
+     }
+ }
+
++// Research only: borrow stable source cells by index, never the mutable
++// Scratch result. Work precision and operand order are fixed for the cache.
++fn cache_equal(a: &C, b: &C, comparisons: &mut usize) -> bool {
++    fn equal(a: &Float, b: &Float, comparisons: &mut usize) -> bool {
++        *comparisons += 1;
++        a == b && (a != &0 || a.is_sign_negative() == b.is_sign_negative())
++    }
++    equal(&a.re, &b.re, comparisons) && equal(&a.im, &b.im, comparisons)
++}
++
+ // Reuse only dead table entries, at the same precision. Support remains
+ // Option<C>; a numeric zero must never become an absent entry.
+ fn recycle_copy(pool: &mut Vec<C>, x: &C) -> C {
+@@ -1198,6 +1208,11 @@
+     let heap_trace = !cfg!(feature = "m1-last-use-reuse")
+         && std::env::var("RAWMOCS_RESEARCH_HEAP_TRACE").as_deref() == Ok("1");
+     let reuse_trace = std::env::var("RAWMOCS_RESEARCH_REUSE_TRACE").as_deref() == Ok("1");
++    let cache4 = !cfg!(feature = "m1-last-use-reuse")
++        && std::env::var("RAWMOCS_RESEARCH_CACHE4").as_deref() == Ok("1");
++    let cache_probe = cache4 && std::env::var("RAWMOCS_RESEARCH_CACHE_PROBE").as_deref() == Ok("1");
++    let cache_shadow = cache4 && std::env::var("RAWMOCS_RESEARCH_CACHE_SHADOW").as_deref() == Ok("1");
++    let finite = |c: &C| c.re.is_finite() && c.im.is_finite();
+     fn exact_key(x: &C) -> Option<(rug::Integer, i32, bool, rug::Integer, i32, bool)> {
+         let (a, ea) = x.re.to_integer_exp()?;
+         let (b, eb) = x.im.to_integer_exp()?;
+@@ -1293,6 +1308,10 @@
+         let alloc_ns = alloc_start.map(|t| t.elapsed().as_nanos());
+         let pool_before = if heap_trace { recycle.len() } else { 0 };
+         let loop_start = heap_trace.then(Instant::now);
++        let use_cache = cache4 && direct && size >= 64;
++        let mut cache = if use_cache { Vec::<(usize, usize, C)>::with_capacity(4) } else { Vec::new() };
++        // eligible calls, cache hits, insert copies, fresh clone, keys examined, comparisons
++        let mut cache_counts = [0usize; 6];
+         let mut arithmetic = [0usize; 5];
+         let mut axes = [0usize; 9];
+         // Operation-local IDs are exact at the fixed working precision
+@@ -1314,8 +1333,10 @@
+             }
+             let mut branch = |positive: bool, x: &mut C| {
+                 if direct {
+-                    let a = &bucket[0].values[indices[0] | if positive { pivots[0] } else { 0 }];
+-                    let b = &bucket[1].values[indices[1] | if positive { pivots[1] } else { 0 }];
++                    let ia = indices[0] | if positive { pivots[0] } else { 0 };
++                    let ib = indices[1] | if positive { pivots[1] } else { 0 };
++                    let a = &bucket[0].values[ia];
++                    let b = &bucket[1].values[ib];
+                     if arithmetic_trace {
+                         match (a, b) {
+                             (Some(a), Some(b)) => {
+@@ -1330,6 +1351,49 @@
+                             _ => arithmetic[3] += 1,
+                         }
+                     }
++                    if use_cache {
++                        if let (Some(a),Some(b)) = (a,b) {
++                            if classify_mul(a,b)==2 && finite(a) && finite(b) {
++                                if cache_probe { cache_counts[0]+=1; }
++                                let mut compared=0;
++                                let mut examined=0;
++                                let hit=cache.iter().rposition(|(ka,kb,_)| {
++                                    examined += 1;
++                                    (*kb == ib || cache_equal(b,bucket[1].values[*kb].as_ref().unwrap(), &mut compared))
++                                    && (*ka == ia || cache_equal(a,bucket[0].values[*ka].as_ref().unwrap(), &mut compared))
++                                });
++                                if cache_probe { cache_counts[4]+=examined; cache_counts[5]+=compared; }
++                                if let Some(i)=hit {
++                                    if cache_probe { cache_counts[1]+=1; }
++                                    let item=cache.remove(i);
++                                    x.re.assign(&item.2.re);
++                                    x.im.assign(&item.2.im);
++                                    if cache_shadow {
++                                        let mut expected=C::one(bits);
++                                        scratch.multiply_pair(&mut expected,a,b);
++                                        assert!(cache_equal(x,&expected,&mut 0));
++                                    }
++                                    cache.push(item);
++                                    return true;
++                                }
++                                scratch.multiply_pair(x,a,b);
++                                // Avoid caching nonfinite or zero components in this pilot;
++                                // no dependence on recomputation of exceptional values.
++                                if finite(x) && x.re != 0 && x.im != 0 {
++                                    if cache_probe { cache_counts[2]+=1; }
++                                    if cache.len()==4 {
++                                        let (_,_,mut cached)=cache.remove(0);
++                                        cached.re.assign(&x.re);cached.im.assign(&x.im);
++                                        cache.push((ia,ib,cached));
++                                    } else {
++                                        if cache_probe { cache_counts[3]+=1; }
++                                        cache.push((ia,ib,x.clone()));
++                                    }
++                                }
++                                return true;
++                            }
++                        }
++                    }
+                     return binary_branch(&mut scratch, x, a, b);
+                 }
+                 x.re.assign(1);
+@@ -1408,6 +1472,10 @@
+                 }
+             }
+         }
++        if cache_probe && use_cache {
++            eprintln!("PREJOIN_CACHE4 index={op_index} count={cache_counts:?} table_bytes={}",
++                cache.capacity() * std::mem::size_of::<(usize,usize,C)>());
++        }
+         if let Some(alloc_ns) = alloc_ns {
+             let loop_ns = loop_start.expect("heap measurement timer").elapsed().as_nanos();
+             eprintln!("PREJOIN_HEAP index={op_index} slots={} table_bytes={} reuse={} alloc_ns={alloc_ns} loop_ns={loop_ns}",

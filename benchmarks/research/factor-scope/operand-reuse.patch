@@ -1,0 +1,60 @@
+--- a/src/factor_prejoin.rs
++++ b/src/factor_prejoin.rs
+@@ -1197,6 +1197,12 @@
+     // from optional kernel features as a fresh Vec allocation.
+     let heap_trace = !cfg!(feature = "m1-last-use-reuse")
+         && std::env::var("RAWMOCS_RESEARCH_HEAP_TRACE").as_deref() == Ok("1");
++    let reuse_trace = std::env::var("RAWMOCS_RESEARCH_REUSE_TRACE").as_deref() == Ok("1");
++    fn exact_key(x: &C) -> Option<(rug::Integer, i32, bool, rug::Integer, i32, bool)> {
++        let (a, ea) = x.re.to_integer_exp()?;
++        let (b, eb) = x.im.to_integer_exp()?;
++        Some((a, ea, x.re.is_sign_negative(), b, eb, x.im.is_sign_negative()))
++    }
+     fn operand_axes(a: &C, b: &C) -> usize {
+         fn axis(x: &C) -> usize {
+             if x.im == 0 { 0 } else if x.re == 0 { 1 } else { 2 }
+@@ -1289,6 +1295,18 @@
+         let loop_start = heap_trace.then(Instant::now);
+         let mut arithmetic = [0usize; 5];
+         let mut axes = [0usize; 9];
++        // Operation-local IDs are exact at the fixed working precision
++        // and preserve signed zero. No diagnostic data affects the plan.
++        let mut intern = std::collections::HashMap::new();
++        let mut stream = Vec::new();
++        let mut observe = |row: usize, positive: bool, a: &C, b: &C| {
++            let (Some(a), Some(b)) = (exact_key(a), exact_key(b)) else { return; };
++            let mut id = |key| {
++                let next = intern.len();
++                *intern.entry(key).or_insert(next)
++            };
++            stream.push((row, positive, id(a), id(b)));
++        };
+         let mut identical = 0usize;
+         for m in 0..size {
+             if m % 4096 == 0 {
+@@ -1302,6 +1320,7 @@
+                         match (a, b) {
+                             (Some(a), Some(b)) => {
+                                 let class = classify_mul(a, b);
++                                if reuse_trace && class == 2 { observe(m, positive, a, b); }
+                                 arithmetic[class] += 1;
+                                 if class == 2 {
+                                     axes[operand_axes(a, b)] += 1;
+@@ -1323,6 +1342,7 @@
+                     };
+                     if arithmetic_trace {
+                         let class = classify_mul(x, y);
++                        if reuse_trace && class == 2 { observe(m, positive, x, y); }
+                         arithmetic[class] += 1;
+                         if class == 2 {
+                             axes[operand_axes(x, y)] += 1;
+@@ -1394,6 +1414,9 @@
+                 values.len(), values.capacity() * std::mem::size_of::<Cell<C>>(), pool_before - recycle.len());
+         }
+         if arithmetic_trace {
++            if reuse_trace && !stream.is_empty() {
++                eprintln!("PREJOIN_REUSE index={op_index} pivot={} arity={} calls={} stream={stream:?}", op.pivot.is_some(), bucket.len(), arithmetic[2]);
++            }
+             eprintln!("PREJOIN_AXES index={op_index} cells={size} direct={direct} identical={identical} axes={axes:?}");
+             eprintln!("PREJOIN_ARITH index={op_index} pivot={} inputs={} direct={direct} zeros={} identity={} cmul={} absent={} merges={}",
+                       op.pivot.is_some(), bucket.len(), arithmetic[0], arithmetic[1],

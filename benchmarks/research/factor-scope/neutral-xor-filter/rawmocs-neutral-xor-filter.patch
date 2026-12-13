@@ -1,0 +1,99 @@
+--- a/src/factor_prejoin.rs
++++ b/src/factor_prejoin.rs
+@@ -394 +394 @@
+-fn xor_sites(p:&Problem, scopes:&[Vec<usize>], weights:&[[R;2]], d:Control<'_>, recipes:&[(usize,[i32;3])],mut shared:Option<&mut [HelperIncidence]>)
++fn xor_sites(p:&Problem, scopes:&[Vec<usize>], weights:&[[R;2]], d:Control<'_>, recipes:&[(usize,[i32;3])],mut shared:Option<&mut [HelperIncidence]>, mut skipped_neutral:Option<&mut usize>)
+@@ -397,0 +398 @@
++    let unequal=skipped_neutral.is_some().then(||weights.iter().map(|w|w[0]!=w[1]).collect::<Vec<_>>());
+@@ -414,0 +416,6 @@
++            // Retain all incidence and clauses. Only omit grouping when
++            // no variable in this scope could be selected as a weighted helper.
++            if unequal.as_ref().is_some_and(|w|v.iter().all(|&id|!w[id-1])) {
++                *skipped_neutral.as_deref_mut().unwrap()+=1;
++                continue;
++            }
+@@ -425 +432 @@
+-        let Some(v)=scope.iter().copied().find(|&v|shared.as_deref().map_or_else(||occurrences[v],|rows|rows[v][0])==4 && weights[v-1][0]!=weights[v-1][1]) else {continue};
++        let Some(v)=scope.iter().copied().find(|&v|shared.as_deref().map_or_else(||occurrences[v],|rows|rows[v][0])==4 && unequal.as_ref().map_or_else(||weights[v-1][0]!=weights[v-1][1],|w|w[v-1])) else {continue};
+@@ -437 +444 @@
+-    for XorSite{v,parents,flip,forbidden} in xor_sites(p,scopes,weights,d,recipes,None)? {
++    for XorSite{v,parents,flip,forbidden} in xor_sites(p,scopes,weights,d,recipes,None,None)? {
+@@ -625 +632 @@
+-        for XorSite{v,parents,flip,forbidden} in xor_sites(p,&scopes,&weights,d,recipes,shared.as_deref_mut())? {
++        for XorSite{v,parents,flip,forbidden} in xor_sites(p,&scopes,&weights,d,recipes,shared.as_deref_mut(),diagnostics.research_neutral_xor_rows.as_mut())? {
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -3 +3 @@
+-pub use structured_research::{research_solve_prejoin_structured,research_solve_prejoin_symbolic,research_solve_prejoin_xor,research_solve_prejoin_xor_ordered,research_solve_prejoin_and_ordered,research_solve_prejoin_xor_and_ordered,research_solve_prejoin_and_recipes,research_solve_prejoin_and_provenance,research_solve_prejoin_shared_incidence};
++pub use structured_research::{research_solve_prejoin_structured,research_solve_prejoin_symbolic,research_solve_prejoin_xor,research_solve_prejoin_xor_ordered,research_solve_prejoin_and_ordered,research_solve_prejoin_xor_and_ordered,research_solve_prejoin_and_recipes,research_solve_prejoin_and_provenance,research_solve_prejoin_shared_incidence,research_solve_prejoin_neutral_xor_filter};
+@@ -913,0 +914 @@
++    #[doc(hidden)] pub research_neutral_xor_rows:Option<usize>,
+--- a/src/structured_research.rs
++++ b/src/structured_research.rs
+@@ -72 +72 @@
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,false,false,false,false,&[],false,false)
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,false,false,false,false,&[],false,false,false)
+@@ -81 +81 @@
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,false,false,&[],false,false)
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,false,false,&[],false,false,false)
+@@ -90 +90 @@
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,true,false,false,&[],false,false)
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,true,false,false,&[],false,false,false)
+@@ -98 +98 @@
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,false,&[],false,false)
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,false,&[],false,false,false)
+@@ -106 +106 @@
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,true,&[],false,false)
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,true,&[],false,false,false)
+@@ -114 +114 @@
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,false,true,&[],false,false)
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,false,true,&[],false,false,false)
+@@ -123 +123 @@
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,true,recipes,false,false)
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,true,recipes,false,false,false)
+@@ -132 +132 @@
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,true,recipes,true,false)
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,true,recipes,true,false,false)
+@@ -141 +141,10 @@
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,true,recipes,true,true)
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,true,recipes,true,true,false)
++}
++/// Research-only: skip XOR grouping for scopes with no polarity-dependent literal weights.
++#[doc(hidden)]
++pub fn research_solve_prejoin_neutral_xor_filter<'a>(
++    n:usize,clauses:Vec<Vec<i32>>,recipes:&[(usize,[i32;3])],
++    rows:impl IntoIterator<Item=(i32,&'a str,&'a str)>,
++    precision:Precision, timeout_ms:u64, token:Option<&CancellationToken>,
++)->Result<SolveReport,SolveFailure>{
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,true,recipes,true,true,true)
+@@ -145 +154 @@
+-    precision:Precision, timeout_ms:u64, token:Option<&CancellationToken>, symbolic:bool, xor:bool, ordered:bool, and_ordered:bool, recipes:&[(usize,[i32;3])], use_and_provenance:bool, use_shared_incidence:bool,
++    precision:Precision, timeout_ms:u64, token:Option<&CancellationToken>, symbolic:bool, xor:bool, ordered:bool, and_ordered:bool, recipes:&[(usize,[i32;3])], use_and_provenance:bool, use_shared_incidence:bool, filter_neutral_xor:bool,
+@@ -153,0 +163 @@
++    diagnostics.research_neutral_xor_rows=filter_neutral_xor.then_some(0);
+--- a/tests/and_recipe_source.rs
++++ b/tests/and_recipe_source.rs
+@@ -99,0 +100,23 @@
++
++#[test]
++fn neutral_xor_filter_keeps_rows_and_all_occurrences() {
++    use rawmocs::{research_solve_prejoin_shared_incidence as base,
++                  research_solve_prejoin_neutral_xor_filter as filter};
++    let parity=|a:i32,b:i32,c:i32| vec![vec![-a,b,c],vec![a,-b,c],vec![a,b,-c],vec![-a,-b,-c]];
++    for add_reference in [false,true] {
++        let mut cs=parity(1_i32,2_i32,3_i32);
++        cs.extend(parity(4,5,6));
++        cs.extend([vec![1],vec![2],vec![4],vec![5]]);
++        if add_reference {cs.push(vec![6,6,4]);}
++        let weights=[(3,"-2.25","0.5"),(-3,"-2.250","0.50"),(6,"0.75","0.125")];
++        let a=base(6,cs.clone(),&[],weights,Precision::Digits30,6000,None).unwrap();
++        let b=filter(6,cs,&[],weights,Precision::Digits30,6000,None).unwrap();
++        assert_eq!(a.sat,b.sat);
++        assert_eq!(a.real_mpfr().binary(),b.real_mpfr().binary());
++        assert_eq!(a.imag_mpfr().binary(),b.imag_mpfr().binary());
++        assert_eq!(a.diagnostics.research_xor_sites,b.diagnostics.research_xor_sites);
++        assert_eq!(b.diagnostics.research_xor_sites,Some(usize::from(!add_reference)));
++        assert_eq!(b.diagnostics.research_neutral_xor_rows,Some(4));
++        assert_eq!(a.diagnostics.research_shared_incidence_visits,b.diagnostics.research_shared_incidence_visits);
++    }
++}

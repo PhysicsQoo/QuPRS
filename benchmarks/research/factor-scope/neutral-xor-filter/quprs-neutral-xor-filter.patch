@@ -1,0 +1,18 @@
+--- a/quprs/src/lib.rs
++++ b/quprs/src/lib.rs
+@@ -821 +821 @@
+-        if native_counter.is_some() && std::env::var("QUPRS_RESEARCH_HANDOFF").as_deref().is_ok_and(|x|matches!(x,"and-source"|"and-source-provenance"|"and-shared-incidence")){
++        if native_counter.is_some() && std::env::var("QUPRS_RESEARCH_HANDOFF").as_deref().is_ok_and(|x|matches!(x,"and-source"|"and-source-provenance"|"and-shared-incidence"|"and-neutral-xor-filter")){
+@@ -898 +898 @@
+-                matches!(std::env::var("QUPRS_RESEARCH_HANDOFF").as_deref(),Ok("direct"|"symbolic"|"xor"|"ordered"|"and"|"both"|"and-source"|"and-source-provenance"|"and-shared-incidence"));
++                matches!(std::env::var("QUPRS_RESEARCH_HANDOFF").as_deref(),Ok("direct"|"symbolic"|"xor"|"ordered"|"and"|"both"|"and-source"|"and-source-provenance"|"and-shared-incidence"|"and-neutral-xor-filter"));
+--- a/quprs/src/rawmocs_native.rs
++++ b/quprs/src/rawmocs_native.rs
+@@ -35 +35 @@
+-    if !matches!(mode.as_deref(),Ok("and-source"|"and-source-provenance"|"and-shared-incidence")) && !recipes.is_empty(){
++    if !matches!(mode.as_deref(),Ok("and-source"|"and-source-provenance"|"and-shared-incidence"|"and-neutral-xor-filter")) && !recipes.is_empty(){
+@@ -38 +38,3 @@
+-    let report=if mode.as_deref()==Ok("and-shared-incidence"){
++    let report=if mode.as_deref()==Ok("and-neutral-xor-filter"){
++        rawmocs_mpfr::research_solve_prejoin_neutral_xor_filter(n,cs,&recipes,rows,Precision::Digits30,ms,None)
++    }else if mode.as_deref()==Ok("and-shared-incidence"){

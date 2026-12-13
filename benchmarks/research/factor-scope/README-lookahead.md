@@ -1,0 +1,7 @@
+# Scope-only one-step lookahead (offline diagnostic)
+Use the fixed-prefix pivot research and frozen weighted CNFs. Preserve the reference ordering and the underlying numerical executor. This analyzer does not choose a solver or change an elimination order.
+
+1. Run the existing discover/replay scripts for each artifact set. On validation sets, use `lookahead_pivot_reference.py` to **record** reference misses without stopping other cases. Its relative limit is unchanged at 1e-24, and both baseline and alternate must pass; only reference PASS rows feed the lookahead summary.
+2. Run `python structural_lookahead.py pivot-deltas.jsonl` from the artifact directory (or pass `checked.jsonl`). It reconstructs live scope multisets from trace topology, checks actual before/after shapes on both arms, computes all features before reading outcome fields, and reports direction comparisons by distinct cost, preserving prediction and outcome ties.
+3. Traditional means lexicographic (width, fill, bucket arity). Additional features cover scope overlap, logical footprint delta, next affected-neighbor min/max width, and a dense work proxy on affected neighbors. A lower proxy is evaluated as a lower cost prediction without fitting. None of these are counts of numerical arithmetic.
+4. Python diagnostic timings separate scope-index building, the baseline feature extraction, and the extra features on the same context. They are not CodSpeed, native planner timing, or end-to-end acceleration. Use `python -m unittest test_structural_lookahead` for structure controls.

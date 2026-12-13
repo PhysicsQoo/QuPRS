@@ -197,7 +197,31 @@ impl PathSum {
         self.stats.record_attempt(RuleType::HH);
         let mut timer = crate::diagnostics::time_rule("hh", reducible_vars.len());
 
+        // A valid HH substitution needs a singleton {v} in Phi after
+        // removing y. Only a degree-two {y,v} monomial can make it.
+        // Keep the original candidate order and all coefficient checks.
+        let hh_pair_candidates = (cfg!(all(feature = "research-factored-e2e",
+            not(target_arch = "wasm32")))
+            && std::env::var("QUPRS_RESEARCH_HH_PAIR_FILTER").as_deref() == Ok("1"))
+            .then(|| {
+                let candidates: FxHashSet<u32> = reducible_vars.iter().copied().collect();
+                let mut possible = FxHashSet::default();
+                let internal = |v: u32| {
+                    v as usize >= self.v.num_qubits && self.v.path_vars.contains(&v)
+                };
+                for mono in self.p.terms.keys() {
+                    if let [x, y] = mono.as_slice() {
+                        if candidates.contains(x) && internal(*y) { possible.insert(*x); }
+                        if candidates.contains(y) && internal(*x) { possible.insert(*y); }
+                        if possible.len() == candidates.len() { break; }
+                    }
+                }
+                possible
+            });
         for &var in reducible_vars {
+            if hh_pair_candidates.as_ref().is_some_and(|possible| !possible.contains(&var)) {
+                continue;
+            }
             // Step 1: Extract Phi polynomial and verify coefficients
             let mut phi: FxHashSet<Monomial> = FxHashSet::default();
             let mut is_valid_hh = true;

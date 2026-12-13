@@ -30,6 +30,26 @@ fn main() -> anyhow::Result<()> {
     if let Some(ledger) = &r.stage_ledger {
         eprintln!("E2E_LEDGER overlap={} closure_s={} seconds={:?}",
                   ledger.has_stage_overlap, ledger.closure_error_seconds, ledger.seconds);
+        if ledger.elim_timing_enabled || ledger.other_rule_timing_enabled {
+            // These durations are nested inside Reduction. Never add them to E2E.
+            let mut rows = std::collections::BTreeMap::<_, (usize, u128)>::new();
+            for sample in &ledger.elim_attempt_timings {
+                let row = rows.entry(("elim", sample.success)).or_default();
+                row.0 += 1;
+                row.1 += u128::from(sample.elapsed_ns);
+            }
+            for sample in &ledger.other_rule_timings {
+                if !sample.within_reduction {
+                    continue;
+                }
+                let row = rows.entry((sample.rule, sample.success)).or_default();
+                row.0 += 1;
+                row.1 += u128::from(sample.elapsed_ns);
+            }
+            for ((rule, success), (attempts, ns)) in rows {
+                eprintln!("RR_RULE rule={rule} success={success} attempts={attempts} inclusive_ns={ns}");
+            }
+        }
     }
     println!("DAG_CHECK {} solver_invoked={}", r.status.as_str(), r.solver_invoked);
     Ok(())

@@ -1,0 +1,127 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -3 +3 @@
+-pub use structured_research::{research_solve_prejoin_structured,research_solve_prejoin_symbolic,research_solve_prejoin_xor,research_solve_prejoin_xor_ordered,research_solve_prejoin_and_ordered,research_solve_prejoin_xor_and_ordered,research_solve_prejoin_and_recipes};
++pub use structured_research::{research_solve_prejoin_structured,research_solve_prejoin_symbolic,research_solve_prejoin_xor,research_solve_prejoin_xor_ordered,research_solve_prejoin_and_ordered,research_solve_prejoin_xor_and_ordered,research_solve_prejoin_and_recipes,research_solve_prejoin_and_provenance};
+@@ -909,0 +910,2 @@
++    pub(crate) research_use_and_provenance:bool,
++    #[doc(hidden)] pub research_reused_and_provenance:Option<usize>,
+--- a/src/factor_prejoin.rs
++++ b/src/factor_prejoin.rs
+@@ -435 +435 @@
+-fn and_sites(p:&Problem,scopes:&[Vec<usize>],weights:&[[R;2]],d:Control<'_>,recipes:&[(usize,[i32;3])])
++fn and_sites(p:&Problem,scopes:&[Vec<usize>],weights:&[[R;2]],d:Control<'_>,recipes:&[(usize,[i32;3])],reused:&mut Option<usize>)
+@@ -450,0 +451,27 @@
++        // Only the checked source ingress can supply recipes. The same
++        // weighted/isolated checks above still gate every candidate.
++        // Matching all three original ordinals proves that the descriptor
++        // covers the complete bucket, not merely a subset of its influences.
++        if let Some(hits)=reused.as_mut(){
++            if let Ok(k)=recipes.binary_search_by_key(&ids[0],|(start,_)|*start){
++                let (start,[z,a,b])=recipes[k];
++                if z as usize==v && ids==[start,start+1,start+2] {
++                    let bits=|j:usize,l:i32| {
++                        if l<0 {1usize<<scopes[j].binary_search(&(l.unsigned_abs() as usize)).unwrap()}
++                        else{0}
++                    };
++                    let forbidden=vec![
++                        (start,bits(start,-z)|bits(start,a)),
++                        (start+1,bits(start+1,-z)|bits(start+1,b)),
++                        (start+2,bits(start+2,-a)|bits(start+2,-b)),
++                    ];
++                    let (x,y)=if a.unsigned_abs()<b.unsigned_abs(){(a,b)}else{(b,a)};
++                    let parents=vec![x.unsigned_abs() as usize,y.unsigned_abs() as usize];
++                    let one_at=usize::from(x>0)|(usize::from(y>0)<<1);
++                    result.push((v,parents,one_at,forbidden));
++                    *hits+=1;
++                    continue;
++                }
++            }
++        }
++
+@@ -582 +609,4 @@
+-        for (v,parents,flip,forbidden) in and_sites(p,&scopes,&weights,d,recipes)? {
++        let mut reused=diagnostics.research_use_and_provenance.then_some(0);
++        let sites=and_sites(p,&scopes,&weights,d,recipes,&mut reused)?;
++        diagnostics.research_reused_and_provenance=reused;
++        for (v,parents,flip,forbidden) in sites {
+--- a/src/structured_research.rs
++++ b/src/structured_research.rs
+@@ -72 +72 @@
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,false,false,false,false,&[])
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,false,false,false,false,&[],false)
+@@ -81 +81 @@
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,false,false,&[])
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,false,false,&[],false)
+@@ -90 +90 @@
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,true,false,false,&[])
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,true,false,false,&[],false)
+@@ -98 +98 @@
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,false,&[])
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,false,&[],false)
+@@ -106 +106 @@
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,true,&[])
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,true,&[],false)
+@@ -114 +114 @@
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,false,true,&[])
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,false,true,&[],false)
+@@ -123 +123,10 @@
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,true,recipes)
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,true,recipes,false)
++}
++/// Research-only: reuse verified AND provenance without rediscovering its three defining rows.
++#[doc(hidden)]
++pub fn research_solve_prejoin_and_provenance<'a>(
++    n:usize,clauses:Vec<Vec<i32>>,recipes:&[(usize,[i32;3])],
++    rows:impl IntoIterator<Item=(i32,&'a str,&'a str)>,
++    precision:Precision, timeout_ms:u64, token:Option<&CancellationToken>,
++)->Result<SolveReport,SolveFailure>{
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,true,recipes,true)
+@@ -127 +136 @@
+-    precision:Precision, timeout_ms:u64, token:Option<&CancellationToken>, symbolic:bool, xor:bool, ordered:bool, and_ordered:bool, recipes:&[(usize,[i32;3])],
++    precision:Precision, timeout_ms:u64, token:Option<&CancellationToken>, symbolic:bool, xor:bool, ordered:bool, and_ordered:bool, recipes:&[(usize,[i32;3])], use_and_provenance:bool,
+@@ -133,0 +143 @@
++    diagnostics.research_use_and_provenance=use_and_provenance;
+--- a/tests/and_recipe_source.rs
++++ b/tests/and_recipe_source.rs
+@@ -32,0 +33,40 @@
++
++#[test]
++fn provenance_reuses_only_isolated_weighted_output() {
++    use rawmocs::research_solve_prejoin_and_provenance as quick;
++    for (extra, neutral) in [(false,false),(false,true),(true,false),(true,true)] {
++        // A second AND is truly dense input and must still use ordinary matching.
++        let mut cs=vec![vec![],vec![],vec![],vec![-6,4],vec![-6,-5],vec![6,-4,5]];
++        cs.extend([vec![1],vec![2],vec![1],vec![2],vec![4],vec![-5],vec![4],vec![-5]]);
++        if extra {cs.push(vec![3,1]);}
++        let w=[(3,if neutral {"1"} else {"2"},"0"),(6,"-5","3")];
++        let spec=[(0,[3,1,2])];
++        let old=direct(6,cs.clone(),&spec,w,Precision::Digits30,6000,None).unwrap();
++        let new=quick(6,cs,&spec,w,Precision::Digits30,6000,None).unwrap();
++        assert_eq!(old.real_mpfr().binary(),new.real_mpfr().binary());
++        assert_eq!(old.imag_mpfr().binary(),new.imag_mpfr().binary());
++        assert_eq!(old.diagnostics.research_and_sites,new.diagnostics.research_and_sites);
++        assert_eq!(new.diagnostics.research_reused_and_provenance,Some(usize::from(!extra&&!neutral)));
++        assert_eq!(new.diagnostics.research_and_sites,Some(1+usize::from(!extra&&!neutral)));
++    }
++}
++
++#[test]
++fn provenance_keeps_sign_and_pin_order() {
++    use rawmocs::research_solve_prejoin_and_provenance as quick;
++    let w=[(3,"0.875","-0.625"),(-3,"-1.25","0.5")];
++    for a in [1,-1] {for b in [2,-2] {
++        for pins in [[3,a,b],[3,b,a]] {
++            let spec=[(0,pins)];
++            for x in [1,-1] {for y in [2,-2] {
++                let cs=vec![vec![],vec![],vec![],vec![x],vec![y],vec![x],vec![y]];
++                let old=direct(3,cs.clone(),&spec,w,Precision::Digits30,6000,None).unwrap();
++                let new=quick(3,cs,&spec,w,Precision::Digits30,6000,None).unwrap();
++                assert_eq!(old.real_mpfr().binary(),new.real_mpfr().binary());
++                assert_eq!(old.imag_mpfr().binary(),new.imag_mpfr().binary());
++                assert_eq!(new.diagnostics.research_reused_and_provenance,Some(1));
++                assert_eq!(new.diagnostics.research_and_sites,Some(1));
++            }}
++        }
++    }}
++}

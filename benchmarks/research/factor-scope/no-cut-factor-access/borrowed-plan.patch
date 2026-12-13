@@ -1,0 +1,108 @@
+--- a/src/factor_prejoin.rs
++++ b/src/factor_prejoin.rs
+@@ -1149,0 +1150,49 @@
++// Compare the same ascending rows as reduce_axes, using original indices.
++fn borrow_shape<'a, const TRACE: bool>(f: &'a Factor<R>, probes: &mut usize) -> (Vec<usize>, usize, Option<&'a Cell<R>>) {
++    let mut active = f.values.len() - 1;
++    for j in (0..f.scope.len()).rev() {
++        let bit = 1 << j;
++        let other = active ^ bit;
++        let mut row: usize = 0;
++        loop {
++            if TRACE { *probes += 1; }
++            if f.values[row] != f.values[row | bit] {
++                break;
++            }
++            if row == other {
++                active = other;
++                break;
++            }
++            row = row.wrapping_sub(other) & other;
++        }
++    }
++    let scope = f.scope.iter().enumerate().filter_map(|(j, v)| (active & (1 << j) != 0).then_some(*v)).collect();
++    (scope, 1 << active.count_ones(), (active == 0).then(|| &f.values[0]))
++}
++#[derive(Default)]
++struct BorrowMetrics { tables: usize, cells: usize, probes: usize }
++fn restrict_borrowed<const TRACE: bool>(
++    fs: &[Factor<R>], scalar: &Cell<R>, masks: &BTreeMap<usize, usize>,
++    metrics: &mut BorrowMetrics,
++) -> Result<Shapes, String> {
++    let mut shapes = Vec::with_capacity(fs.len());
++    let mut scalar = scalar.clone();
++    for (i, f) in fs.iter().enumerate() {
++        if masks.contains_key(&i) {
++            shapes.push((f.scope.clone(), f.values.len()));
++            continue;
++        }
++        if TRACE {
++            metrics.tables += 1;
++            metrics.cells += f.values.len();
++        }
++        let (scope, n, fold) = borrow_shape::<TRACE>(f, &mut metrics.probes);
++        if let Some(value) = fold {
++            scalar = rscalar(scalar, value.clone())?;
++        } else {
++            shapes.push((scope, n));
++        }
++    }
++    Ok(shapes)
++}
++
+@@ -1459 +1508 @@
+-    choose_with_masks(fs, nodes, scalar, local, d, &BTreeMap::new(), &mut 0)
++    choose_with_masks(fs, nodes, scalar, local, d, &BTreeMap::new(), &mut 0, None)
+@@ -1463,0 +1513 @@
++    mut borrowed: Option<(bool, &mut BorrowMetrics)>,
+@@ -1497,0 +1548 @@
++                let use_borrow = borrowed.is_some() && cuts.is_empty();
+@@ -1499 +1550,6 @@
+-                if masks.is_empty() {
++                if use_borrow {
++                    let (trace, metrics) = borrowed.as_mut().unwrap();
++                    shapes = if *trace { restrict_borrowed::<true>(fs, scalar, masks, metrics)? }
++                             else { restrict_borrowed::<false>(fs, scalar, masks, metrics)? };
++                    f = Vec::new();
++                } else if masks.is_empty() {
+@@ -1511 +1567 @@
+-                        let candidate = if masks.is_empty() {
++                        let candidate = if masks.is_empty() && !use_borrow {
+@@ -1994 +2050,4 @@
+-    let (cuts, plans, cost) = if masks.is_empty() {
++    let mut borrow_metrics = BorrowMetrics::default();
++    let use_borrow = std::env::var_os("RAWMOCS_RESEARCH_BORROWED_PLAN").is_some();
++    let witness = std::env::var_os("RESEARCH_ORDER_WITNESS").is_some();
++    let (cuts, plans, cost) = if masks.is_empty() && !use_borrow {
+@@ -1997 +2056,2 @@
+-        choose_with_masks(&fs, &nodes, &scalar, &local, pd, &masks, &mut skipped)
++        choose_with_masks(&fs, &nodes, &scalar, &local, pd, &masks, &mut skipped,
++            use_borrow.then_some((witness, &mut borrow_metrics)))
+@@ -1999 +2059,5 @@
+-    if tail_shapes && std::env::var_os("RESEARCH_ORDER_WITNESS").is_some() {
++    if use_borrow && witness {
++        eprintln!("BORROWED_PLAN tables={} cloned_cells_avoided={} compare_pairs={}",
++            borrow_metrics.tables, borrow_metrics.cells, borrow_metrics.probes);
++    }
++    if tail_shapes && witness {
+@@ -2892,0 +2957,20 @@
++        }
++    }
++}
++
++#[cfg(test)]
++#[test]
++fn borrowed_plan_shape_matches_exact_dense_reduction() {
++    let choices = [None, Some((Rational::from(0), Rational::from(0))), Some(one()),
++        Some((Rational::from((-2, 3)), Rational::from((5, 7))))];
++    for word in 0usize..256 {
++        let values: Vec<_> = (0..4).map(|i| choices[(word >> (2*i)) & 3].clone()).collect();
++        for active in 0usize..8 {
++            let vals = (0usize..8).map(|row| values[(row & active) & 3].clone()).collect();
++            let table = Factor { scope: vec![3,7,20], values: vals };
++            let dense = reduce_axes(table.clone());
++            let mut probes = 0;
++            let (scope, n, scalar) = borrow_shape::<true>(&table, &mut probes);
++            assert_eq!((scope,n),(dense.scope.clone(),dense.values.len()));
++            assert_eq!(scalar, if dense.scope.is_empty() {Some(&dense.values[0])} else {None});
++            assert!(probes > 0);

@@ -1,0 +1,50 @@
+--- a/src/factor_prejoin.rs
++++ b/src/factor_prejoin.rs
+@@ -1127,0 +1128,12 @@
++fn restrict_owned_no_cuts(fs: Vec<Factor<R>>, mut scalar: Cell<R>) -> Result<(Vec<Factor<R>>, Cell<R>), String> {
++    let mut out = Vec::with_capacity(fs.len());
++    for f in fs {
++        let f = reduce_axes(f);
++        if f.scope.is_empty() {
++            scalar = rscalar(scalar, f.values.into_iter().next().unwrap())?;
++        } else {
++            out.push(f);
++        }
++    }
++    Ok((out, scalar))
++}
+@@ -2071,0 +2084,8 @@
++    let owned_handoff = cuts.is_empty() && plans.len() == 1
++        && std::env::var_os("RAWMOCS_RESEARCH_OWNED_FRONTIER").is_some();
++    let mut fs = fs;
++    let mut scalar = scalar;
++    if owned_handoff && witness {
++        eprintln!("OWNED_FRONTIER tables={} cloned_cells_avoided={}",
++            fs.len(), fs.iter().map(|f| f.values.len()).sum::<usize>());
++    }
+@@ -2074 +2094,5 @@
+-        let (f, s) = restrict(&fs, &scalar, &cuts, m)?;
++        let (f, s) = if owned_handoff {
++            restrict_owned_no_cuts(std::mem::take(&mut fs), scalar.take())?
++        } else {
++            restrict(&fs, &scalar, &cuts, m)?
++        };
+@@ -2977,0 +3002,18 @@
++    }
++}
++
++#[cfg(test)]
++#[test]
++fn owned_no_cut_handoff_matches_cloning_and_reuses_surviving_storage() {
++    let weights = [None, Some((Rational::from(0), Rational::from(0))),
++        Some((Rational::from((-2,3)), Rational::from((5,7)))), Some(one())];
++    for row in 0usize..256 {
++        let survivor = Factor { scope: vec![2], values: vec![None,Some(one())] };
++        let ptr = survivor.values.as_ptr();
++        let fs = vec![Factor {scope:vec![3,5], values:(0..4).map(|i|weights[(row >> (i*2)) & 3].clone()).collect()},
++            survivor,Factor {scope:vec![7], values:vec![weights[row & 3].clone();2]}];
++        let scalar = weights[(row >> 3)&3].clone();
++        let (dense, s) = restrict(&fs,&scalar,&[],0).unwrap();
++        let (owned, t) = restrict_owned_no_cuts(fs,scalar).unwrap();
++        assert_eq!((dense,s),(owned.clone(),t));
++        assert_eq!(owned.iter().find(|f| f.scope==[2]).unwrap().values.as_ptr(),ptr);

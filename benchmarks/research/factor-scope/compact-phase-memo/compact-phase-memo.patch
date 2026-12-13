@@ -1,0 +1,161 @@
+--- a/rust/quprs/src/precise_weight.rs
++++ b/rust/quprs/src/precise_weight.rs
+@@ -80,10 +80,95 @@
+     let im=unsafe{CStr::from_ptr(im.as_ptr())}.to_str()?.to_string();
+     Ok((re,im))
+ }
++// Only successful MPFR-token conversions are memoized. Use lossless, bounded
++// source components and distinguish no radians from an explicit zero radians.
++#[cfg(feature="research-factored-e2e")]
++#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
++struct CompactPhaseKey {
++    bits: usize,
++    cycles: (i64, i64),
++    radians: Option<(i64, i64)>,
++}
++
++#[cfg(feature="research-factored-e2e")]
++impl CompactPhaseKey {
++    fn new(phase: &PhaseCoeff, bits: usize) -> Option<Self> {
++        use num_traits::ToPrimitive;
++        if !phase.symbols.is_empty() || !(64..=1024).contains(&bits) {
++            return None;
++        }
++        let radians = match phase.radians.as_ref() {
++            Some(r) => Some((r.numer().to_i64()?, r.denom().to_i64()?)),
++            None if matches!(phase.constant, Rational::ZERO | Rational::HALF |
++                Rational::QUARTER | Rational::THREE_QUARTERS) => return None,
++            None => None,
++        };
++        Some(Self {
++            bits,
++            cycles: (phase.constant.numer, phase.constant.denom),
++            radians,
++        })
++    }
++}
++
++#[cfg(feature="research-factored-e2e")]
++#[derive(Default)]
++pub(crate) struct CompactPhaseMemo {
++    values: std::collections::HashMap<CompactPhaseKey,(String,String)>,
++}
++
++#[cfg(feature="research-factored-e2e")]
++impl CompactPhaseMemo {
++    pub(crate) fn weight(&mut self, phase: &PhaseCoeff, bits: usize) -> Result<(String,String)> {
++        const LIMIT: usize = 128;
++        let Some(key) = CompactPhaseKey::new(phase, bits) else {
++            return from_phase(phase,bits);
++        };
++        if let Some(value) = self.values.get(&key) {
++            return Ok(value.clone());
++        }
++        let value = from_phase(phase,bits)?;
++        if self.values.len() < LIMIT {
++            self.values.insert(key,value.clone());
++        }
++        Ok(value)
++    }
++}
++
+ #[cfg(all(test,feature="high-precision-gpmc"))]
+ mod tests {
+     use super::*;
+     use num_bigint::BigInt;
++    #[cfg(feature="research-factored-e2e")]
++    #[test]
++    fn compact_memo_preserves_tokens_and_bounds() {
++        let mut memo=CompactPhaseMemo::default();
++        let phase=|n:i64,d:i64| PhaseCoeff {
++            radians:Some(BigRational::new(n.into(), d.into())),
++            ..PhaseCoeff::QUARTER
++        };
++        let a=phase(-1,17);
++        let b=phase(1,17);
++        let zero=phase(0,17);
++        for bits in [64,96,192,1024] {
++            for p in [&a,&b,&zero,&PhaseCoeff::QUARTER,&a] {
++                assert_eq!(memo.weight(p,bits).unwrap(),from_phase(p,bits).unwrap());
++            }
++        }
++        assert_eq!(memo.values.len(),12);
++        assert!(memo.weight(&a,63).is_err());
++        let mut large=a.clone();
++        large.radians=Some(BigRational::new(1.into(),BigInt::from(10).pow(400)));
++        assert_eq!(memo.weight(&large,96).unwrap(),from_phase(&large,96).unwrap());
++        assert_eq!(memo.values.len(),12);
++        for n in 1..=130 {
++            let p=phase(n,231);
++            assert_eq!(memo.weight(&p,96).unwrap(),from_phase(&p,96).unwrap());
++        }
++        assert_eq!(memo.values.len(),128);
++    }
++
++
+     #[test]
+     fn mpfr_precision_tracks_distance_and_phase_count() {
+         assert_eq!(bits_for_distance(1e-8, 1).unwrap(), 96);
+--- a/rust/quprs/src/wmc.rs
++++ b/rust/quprs/src/wmc.rs
+@@ -67,6 +67,8 @@
+     and_recipes: Option<Vec<(usize,[i32;3])>>,
+     #[cfg(feature="research-factored-e2e")]
+     xor_recipes: Option<Vec<(usize,[i32;3])>>,
++    #[cfg(feature="research-factored-e2e")]
++    phase_memo: Option<crate::precise_weight::CompactPhaseMemo>,
+     weights: HashMap<i32, Complex<f64>>, 
+     var_map: HashMap<u32, i32>,
+     next_var_id: i32,
+@@ -88,6 +90,8 @@
+             and_recipes:None,
+             #[cfg(feature="research-factored-e2e")]
+             xor_recipes:None,
++            #[cfg(feature="research-factored-e2e")]
++            phase_memo:None,
+             weights: HashMap::new(),
+             var_map: HashMap::new(),
+             next_var_id: 1,
+--- a/rust/quprs/src/wmc_factored_experiment.rs
++++ b/rust/quprs/src/wmc_factored_experiment.rs
+@@ -58,7 +58,7 @@
+                 && std::env::var_os("DIRECT_UNARY").is_some() {
+         ops[0]
+     } else { and(w, ops) };
+-    let weight = crate::precise_weight::from_phase(c, bits)?;
++    let weight = w.factored_weight(c, bits)?;
+     w.precise_weights
+         .as_mut()
+         .expect("research precise mode")
+@@ -180,7 +180,22 @@
+ }
+ 
+ impl WmcManager {
++    fn factored_weight(&mut self, phase: &PhaseCoeff, bits: usize) -> Result<(String,String)> {
++        match self.phase_memo.as_mut() {
++            Some(memo) => memo.weight(phase,bits),
++            None => crate::precise_weight::from_phase(phase,bits),
++        }
++    }
+     pub(crate) fn try_factored(&mut self, ps: &PathSum) -> Result<bool> {
++        if std::env::var_os("QUPRS_RESEARCH_COMPACT_PHASE_MEMO").as_deref() == Some(std::ffi::OsStr::new("1")) {
++            self.phase_memo = Some(Default::default());
++        }
++        let result = self.try_factored_inner(ps);
++        // Clear on success, refusal, or error. No reuse across encodings.
++        self.phase_memo = None;
++        result
++    }
++    fn try_factored_inner(&mut self, ps: &PathSum) -> Result<bool> {
+         #[cfg(feature = "browser-transport")]
+         if crate::browser_transport::active() {
+             return Ok(false);
+@@ -576,7 +591,7 @@
+         let c=PhaseCoeff{radians:Some(r),..PhaseCoeff::ZERO};
+         if let Some(z)=a.into_iter().reduce(|x,y|xor(w,x,y,&mut cache)) {
+             if cost && !w.weights.contains_key(&z) {
+-                let weight=crate::precise_weight::from_phase(&c,bits)?;
++                let weight=w.factored_weight(&c,bits)?;
+                 w.precise_weights.as_mut().unwrap().insert(z,weight);
+                 w.weights.insert(z,Complex::new(1.0,0.0));
+             } else {weighted(w,&[z],&c,bits)?;}

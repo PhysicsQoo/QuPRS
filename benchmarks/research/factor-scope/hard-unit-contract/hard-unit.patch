@@ -1,0 +1,76 @@
+--- a/src/factor_prejoin.rs
++++ b/src/factor_prejoin.rs
+@@ -274,0 +275,7 @@
++    local_contract_cells_impl::<false, false>(bucket, out, v, size, &mut 0)
++}
++
++fn local_contract_cells_impl<'a, const TAGGED: bool, const TRACE: bool>(
++    bucket: impl Iterator<Item = (&'a Factor<R>, Option<usize>)> + Clone,
++    out: &[usize], v: usize, size: usize, skipped: &mut usize,
++) -> Result<Factor<R>, String> {
+@@ -282,0 +290,13 @@
++                // A tagged hard clause contributes only support and +1.
++                // Every live accumulator has already passed the exact bit cap
++                // (or is the initial identity). Leave weighted factors in place.
++                if TAGGED {
++                    if let Some(forbidden) = hard {
++                        if i == forbidden {
++                            x = None;
++                            break;
++                        }
++                        if TRACE { *skipped += 1; }
++                        continue;
++                    }
++                }
+@@ -643,0 +664 @@
++    let mut hard_unit_skipped = 0usize;
+@@ -740,0 +762 @@
++    let hard_unit = virtual_hard && std::env::var_os("RAWMOCS_RESEARCH_HARD_UNIT").is_some();
+@@ -1026 +1048 @@
+-                    local_contract_cells(bucket.iter().enumerate().map(|(i,f)|{
++                    let cells = bucket.iter().enumerate().map(|(i,f)|{
+@@ -1030 +1052,8 @@
+-                    }), &out, v, size)?
++                    });
++                    if hard_unit && trace {
++                        local_contract_cells_impl::<true,true>(cells, &out, v, size, &mut hard_unit_skipped)?
++                    } else if hard_unit {
++                        local_contract_cells_impl::<true,false>(cells, &out, v, size, &mut hard_unit_skipped)?
++                    } else {
++                        local_contract_cells(cells, &out, v, size)?
++                    }
+@@ -1090,0 +1120,3 @@
++    if hard_unit && trace {
++        eprintln!("HARD_UNIT rational_identity_calls_skipped={hard_unit_skipped}");
++    }
+@@ -3020,0 +3053,30 @@
++}
++
++#[test]
++fn checked_identity_for_tagged_hard_rows_matches_dense_contract() {
++    let hard = Factor { scope: vec![1, 2], values: vec![] };
++    let third = Factor { scope: vec![1, 3], values: vec![] };
++    let mut sites=0;
++    for h in 0..4 {
++        for g in 0..4 {
++            for a in [None, Some(one()), Some((Rational::from(0),Rational::from(0))),
++                Some((Rational::from((-3,7)), Rational::from((1,19)))),
++                Some((Rational::from(Integer::from(1)<<EXACT_BITS as u32), Rational::from(0)))] {
++                for b in [None,Some(one()),Some((Rational::from((1,3)), Rational::from((-2,7))))] {
++                    let wf=Factor{scope:vec![1],values:vec![a.clone(),b.clone()]};
++                    let mut skipped=0;
++                    let bucket=[(&hard,Some(h)),(&wf,None),(&third,Some(g))];
++                    let before=local_contract_cells(bucket.into_iter(), &[2,3],1,4);
++                    let after=local_contract_cells_impl::<true,true>(
++                        bucket.into_iter(), &[2,3],1,4,&mut skipped);
++                    match (before,after) {
++                        (Ok(x),Ok(y)) => {assert_eq!(x.scope,y.scope); assert_eq!(x.values,y.values);}
++                        (Err(x),Err(y)) => assert_eq!(x,y),
++                        _ => panic!("presence or exact-cap rejection changed")
++                    }
++                    sites+=skipped;
++                }
++            }
++        }
++    }
++    assert!(sites>0);

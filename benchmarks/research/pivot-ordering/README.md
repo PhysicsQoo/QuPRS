@@ -1,0 +1,1 @@
+Archived source patches, not stacked on the live branch. The tested precursor targets QuPRS d656ac6f; apply it before the turn patch. The turn oracle generates its own CNFs; historical scripts expect the original relative replay layout, not current repository root. No test, CI or runtime change at checkout.

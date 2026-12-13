@@ -1,0 +1,104 @@
+--- a/rust/quprs/src/wmc_factored_experiment.rs
++++ b/rust/quprs/src/wmc_factored_experiment.rs
+@@ -605,6 +605,37 @@
+     Ok(())
+ }
+ 
++// Exact positive-literal multiplication by i^q on emitted decimal strings.
++// An XOR wire is functional, so x+y-z=2xy on each satisfying assignment.
++fn turn_literal(w:&mut WmcManager,v:i32,q:u8) {
++    let weights=w.precise_weights.as_mut().unwrap();
++    let q=q%4;
++    if q==0 {return}
++    let (a,b)=weights.remove(&v).unwrap_or_else(||("1.0".into(),"0.0".into()));
++    fn neg(mut s:String)->String {
++        if s=="0.0" {return s}
++        if s.starts_with('-'){s.remove(0);}else{s.insert(0,'-');}
++        s
++    }
++    let val=match q {1=>(neg(b),a),2=>(neg(a),neg(b)),_=>(b,neg(a))};
++    if val.0=="1.0" && val.1=="0.0" {w.weights.remove(&v);}
++    else{weights.insert(v,val);w.weights.insert(v,Complex::new(1.0,0.0));}
++}
++fn absorb_signs(w:&mut WmcManager,edges:&mut std::collections::BTreeSet<(i32,i32)>,
++                cache:&BTreeMap<(i32,i32),i32>) {
++    let mut hits=0;
++    for (&(a,b),&z) in cache {
++        if a<=0 || b<=0 || z<=0 || a==b || z==a || z==b {continue}
++        for (x,y,t) in [(a,b,z),(a,z,b),(b,z,a)] {
++            if edges.remove(&(x.min(y),x.max(y))){
++                turn_literal(w,x,1);turn_literal(w,y,1);turn_literal(w,t,3);
++                hits+=1;
++            }
++        }
++    }
++    eprintln!("TURN_SIGN hits={hits}");
++}
++
+ fn parity_network(w:&mut WmcManager, mut rows:Vec<(Vec<i32>,BigRational)>,cost:bool,
+     mut edges:std::collections::BTreeSet<(i32,i32)>,graph:bool,terms:usize)->Result<()>{
+     let bits=w.precise_weight_bits;
+@@ -661,6 +692,9 @@
+         } else {weighted(w,&[],&c,bits)?;}
+     }
+     if graph {
++        if w.weighted_rows.is_none() && std::env::var_os("TURN_SIGN").is_some(){
++            absorb_signs(w,&mut edges,&cache);
++        }
+         eprintln!("EDGES {} -> {}",initial_edges,edges.len());
+         for &(x,y) in &edges { weighted(w,&[x,y],&PhaseCoeff::HALF,bits)?; }
+     }
+@@ -684,10 +718,18 @@
+     let mut constants:Vec<_>=ps.p.terms.iter().filter(|(m,c)|c.constant.numer!=0 &&
+         !(graph && m.len()==2 && c.constant==crate::rational::Rational::HALF)).collect();
+     constants.sort_by_key(|(m,_)|*m);
++    let turns=w.weighted_rows.is_none() && std::env::var_os("TURN_SINGLE").is_some();
++    let mut merged=0;
+     for (m,c) in constants {
+         let ops:Vec<_>=m.iter().map(|v|w.var_map[v]).collect();
++        if turns && ops.len()==1 && ops[0]>0 && 4%c.constant.denom==0 {
++            let q=(c.constant.numer*(4/c.constant.denom)) as u8;
++            turn_literal(w,ops[0],q);merged+=1;
++            continue
++        }
+         weighted(w,&ops,&PhaseCoeff::new_constant(c.constant),bits)?;
+     }
++    if turns {eprintln!("TURN_SINGLE hits={merged}");}
+     w.encode_trace_constraints(ps);
+     Ok(())
+ }
+@@ -1459,3 +1501,34 @@
+         }
+     }
+ }
++
++#[cfg(test)]
++mod turn_oracle {
++    use super::*;
++    #[test]
++    fn all_triangle_masks(){
++        let Some(dir)=std::env::var_os("TURN_FIXTURES") else{return};
++        let ps=PathSum::new(3);
++        for mask in 0..64 {
++            for rot in 0..4 {
++                let mut w=WmcManager::new(&ps);w.enable_precise_gpmc_weights(192);
++                for i in 0..3{w.get_dimacs_var(i);}
++                let mut cache=BTreeMap::new();
++                let z=xor(&mut w,1,2,&mut cache);
++                let t=xor(&mut w,3,z,&mut cache);
++                assert_eq!((z,t),(4,5));
++                for (v,x,y) in [(1,"-0.8125","3.125e-67"),(3,"2.125","-3.25"),(4,"-1.0","0.0"),(5,"0.0","-1.0")] {
++                    w.weights.insert(v,Complex::new(1.,0.));
++                    w.precise_weights.as_mut().unwrap().insert(v,(x.into(),y.into()));
++                }
++                let mut edges=[(1,2),(1,4),(2,4),(3,4),(3,5),(4,5)].into_iter()
++                    .enumerate().filter(|(j,_)|mask&(1<<j)!=0).map(|(_,e)|e).collect();
++                absorb_signs(&mut w,&mut edges,&cache);
++                assert!(edges.is_empty());
++                turn_literal(&mut w,3,rot);
++                std::fs::write(std::path::PathBuf::from(&dir).join(format!("t{mask}-{rot}.cnf")),
++                    w.try_to_dimacs_string("gpmc").unwrap()).unwrap();
++            }
++        }
++    }
++}

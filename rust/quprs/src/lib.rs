@@ -641,6 +641,40 @@ pub fn check_equivalence(
     )
 }
 
+// Diagnostic fingerprint of this representation, not a semantic equivalence proof.
+fn research_residual_fingerprint(ps: &PathSum) -> String {
+    use sha2::{Digest, Sha256};
+    let mut phase: Vec<_> = ps.p.terms.iter().collect();
+    phase.sort_unstable();
+    let mut vars: Vec<_> = ps.v.path_vars.iter().collect();
+    vars.sort_unstable();
+    let mut continuous: Vec<_> = ps.v.continuous_vars.iter().collect();
+    continuous.sort_unstable();
+    let mut hash = Sha256::new();
+    hash.update(format!("{:?}:{:?}:{:?}:{}:{}", phase, vars, continuous, ps.v.num_qubits, ps.rr_approximate));
+    for poly in &ps.f.functions {
+        let mut terms: Vec<_> = poly.iter().collect();
+        terms.sort_unstable();
+        hash.update(format!("{:?};",terms));
+    }
+    format!("{:x}", hash.finalize())
+}
+
+#[cfg(test)]
+#[test]
+fn research_residual_fingerprint_has_stable_order_and_preserves_phase() {
+    let phase = PhaseCoeff::new_constant(crate::rational::Rational::new(1, 4));
+    let mut a = PathSum::new(2);
+    let mut b = PathSum::new(2);
+    a.p.add_term(vec![0], phase.clone());
+    a.p.add_term(vec![1], phase.clone());
+    b.p.add_term(vec![1], phase.clone());
+    b.p.add_term(vec![0], phase.clone());
+    assert_eq!(research_residual_fingerprint(&a), research_residual_fingerprint(&b));
+    b.p.add_term(vec![0,1], phase);
+    assert_ne!(research_residual_fingerprint(&a), research_residual_fingerprint(&b));
+}
+
 fn check_equivalence_with_distance_mode(
     num_qubits: usize,
     gates1: &[QuantumOp],
@@ -753,6 +787,13 @@ fn check_equivalence_with_distance_mode(
     let ps_time = pathsum_start.elapsed().as_secs_f64();
     let trace_stage = std::env::var_os("QUPRS_E2E_STAGE_TRACE").is_some();
     if trace_stage { eprintln!("E2E_STAGE pathsum_rr_end elapsed_us={}", global_start.elapsed().as_micros()); }
+    let research_metrics = cfg!(feature = "research-factored-e2e")
+        && std::env::var("QUPRS_E2E_METRICS").as_deref() == Ok("1");
+    if research_metrics {
+        eprintln!("E2E_METRIC residual={} phase_terms={} boolean_terms={} variables={} dag_nodes=not_materialized",
+                  research_residual_fingerprint(&ps_miter), ps_miter.p.terms.len(),
+                  ps_miter.f.functions.iter().map(|f| f.len()).sum::<usize>(), ps_miter.v.path_vars.len());
+    }
 
     // A strategy may overrun its budget; it must never launch an unbounded solver.
     if deadline.is_some_and(|limit| Instant::now() >= limit) {
@@ -850,6 +891,12 @@ fn check_equivalence_with_distance_mode(
             let grammar = if native_counter.is_some() { "gpmc" } else { tool_name };
             let cnf_string = wmc_mgr.try_to_dimacs_string(grammar)?;
             to_dimacs_time = Some(dimacs_start.elapsed().as_secs_f64());
+            if research_metrics {
+                use sha2::{Digest, Sha256};
+                let header = cnf_string.lines().find(|line| line.starts_with("p cnf "));
+                eprintln!("E2E_METRIC cnf_sha256={:x} header={:?}",
+                          Sha256::digest(cnf_string.as_bytes()),header);
+            }
 
             if trace_stage { eprintln!("E2E_STAGE solver_entry elapsed_us={} remaining_us={}", global_start.elapsed().as_micros(), deadline.map(|d| d.saturating_duration_since(Instant::now()).as_micros()).unwrap_or(0)); }
             solver_invoked = true;
@@ -887,6 +934,10 @@ fn check_equivalence_with_distance_mode(
         }
 
         if let Some(count) = &printed_count {
+            if research_metrics {
+                eprintln!("E2E_METRIC count=({}, {}) norm_exponent_twice={}",
+                          count.real, count.imag, expected_twice_log2);
+            }
             use num_rational::BigRational;
             use num_traits::{Signed, ToPrimitive, Zero};
             // Printed-output numerical classification only. The former

@@ -27,6 +27,10 @@ fn main() -> anyhow::Result<()> {
     if launched.is_some() {
         eprintln!("E2E_STAGE returned pathsum={:.6} serialization={:?} solve={:?} wmc={:?} total={:.6}", r.pathsum_time, r.to_dimacs_time, r.tool_time, r.wmc_time, r.verification_time);
     }
+    if let Some(ledger) = &r.stage_ledger {
+        eprintln!("E2E_LEDGER overlap={} closure_s={} seconds={:?}",
+                  ledger.has_stage_overlap, ledger.closure_error_seconds, ledger.seconds);
+    }
     println!("DAG_CHECK {} solver_invoked={}", r.status.as_str(), r.solver_invoked);
     Ok(())
 }

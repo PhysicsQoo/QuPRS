@@ -10,9 +10,16 @@ use num_traits::Signed;
 pub(crate) fn solve(cnf: &str, budget: Duration) -> std::result::Result<PrintedCount, NativeCounterError> {
     let ms=budget.as_millis().min(86_400_000) as u64;
     if ms==0 { return Err(NativeCounterError::Timeout); }
-    let r=solve_text(cnf,SolveOptions { precision: Precision::Digits30, timeout_ms: Some(ms), ..Default::default() })
-        .map_err(|e| if e.kind==FailureKind::Timeout { NativeCounterError::Timeout }
-                     else { NativeCounterError::Failure(e.into()) })?;
+    let result = solve_text(cnf, SolveOptions { precision: Precision::Digits30, timeout_ms: Some(ms), ..Default::default() });
+    if cfg!(feature = "research-factored-e2e")
+        && std::env::var("QUPRS_E2E_METRICS").as_deref() == Ok("1") {
+        match &result {
+            Ok(r) => eprintln!("E2E_METRIC rawmocs_route={:?} rawmocs_diagnostics={:?}", r.route, r.diagnostics),
+            Err(e) => eprintln!("E2E_METRIC rawmocs_failure={:?} rawmocs_diagnostics={:?}", e.kind, e.diagnostics),
+        }
+    }
+    let r = result.map_err(|e| if e.kind==FailureKind::Timeout { NativeCounterError::Timeout }
+                              else { NativeCounterError::Failure(e.into()) })?;
     let checked=(|| -> Result<PrintedCount> {
         ensure!(r.precision==Precision::Digits30);
         let count=rawmocs_count_from_parts(r.sat,&r.real,&r.imag)?;

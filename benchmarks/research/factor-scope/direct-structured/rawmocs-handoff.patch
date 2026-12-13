@@ -1,0 +1,37 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1,0 +2,2 @@
++mod structured_research;
++pub use structured_research::research_solve_prejoin_structured;
+@@ -186 +188 @@
+-    parse_emitted_once(raw, bits, token, None)
++    parse_emitted_once(raw, bits, token, None, &mut 0)
+@@ -193,0 +196 @@
++    exact_ns: &mut u128,
+@@ -246,0 +250 @@
++                let t=Instant::now();
+@@ -247,0 +252 @@
++                *exact_ns+=t.elapsed().as_nanos();
+@@ -896,0 +902,2 @@
++    #[doc(hidden)] pub research_ingress_ns: Option<(u128,u128)>,
++    #[doc(hidden)] pub research_factor_init_ns: Option<u128>,
+@@ -1147,0 +1155 @@
++    let mut exact_ns=0;
+@@ -1160 +1168 @@
+-        parse_emitted_once(&raw, bits, token, exact.as_mut())
++        parse_emitted_once(&raw, bits, token, exact.as_mut(), &mut exact_ns)
+@@ -1220,0 +1229 @@
++        diagnostics.research_ingress_ns=Some((parse_start.elapsed().as_nanos(),exact_ns));
+@@ -1230,0 +1240,6 @@
++    finish_report(answer,route,precision,start,token)
++}
++
++fn finish_report(answer:Outcome, route:&str,precision:Precision,start:Instant,
++    token:Option<&CancellationToken>)->Result<SolveReport,String>{
++    let digits=precision.digits();
+--- a/src/factor_prejoin.rs
++++ b/src/factor_prejoin.rs
+@@ -410,0 +411 @@
++    let research_init=diagnostics.research_ingress_ns.map(|_|Instant::now());
+@@ -464,0 +466 @@
++    diagnostics.research_factor_init_ns=research_init.map(|t|t.elapsed().as_nanos());

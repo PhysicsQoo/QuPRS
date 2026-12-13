@@ -432,9 +432,34 @@ mod substitution_tests {
 #[inline]
 fn phase_research(arm: &str) -> bool {
     cfg!(all(feature = "research-factored-e2e", not(target_arch = "wasm32")))
-        && std::env::var("QUPRS_RESEARCH_PHASE_MUL").as_deref() == Ok("1")
-        && std::env::var("QUPRS_RESEARCH_ENCODER").as_deref() == Ok("factored")
         && std::env::var_os(arm).is_some()
+        && phase_mode_enabled(std::env::var_os("QUPRS_RESEARCH_PHASE_MODE").as_deref(), || {
+            std::env::var("QUPRS_RESEARCH_PHASE_MUL").as_deref() == Ok("1")
+                && std::env::var("QUPRS_RESEARCH_ENCODER").as_deref() == Ok("factored")
+        })
+}
+
+#[inline]
+fn phase_mode_enabled(mode: Option<&std::ffi::OsStr>, legacy: impl FnOnce() -> bool) -> bool {
+    match mode {
+        // Explicit selection never reads the encoder setting.
+        Some(mode) => mode == "on",
+        None => legacy(),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn explicit_phase_mode_bypasses_legacy_encoder_gate() {
+    use std::ffi::OsStr;
+    for (mode, expected) in [("on", true), ("off", false), ("typo", false)] {
+        assert_eq!(
+            phase_mode_enabled(Some(OsStr::new(mode)), || panic!("legacy read")),
+            expected
+        );
+    }
+    assert!(phase_mode_enabled(None, || true));
+    assert!(!phase_mode_enabled(None, || false));
 }
 
 // Multiply an entire phase by a Boolean parity without expanding each

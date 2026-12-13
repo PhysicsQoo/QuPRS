@@ -751,6 +751,8 @@ fn check_equivalence_with_distance_mode(
     // Do not replay gates or replace the RR residual. The solver must
     // encode the same reduced PathSum produced by RR-only.
     let ps_time = pathsum_start.elapsed().as_secs_f64();
+    let trace_stage = std::env::var_os("QUPRS_E2E_STAGE_TRACE").is_some();
+    if trace_stage { eprintln!("E2E_STAGE pathsum_rr_end elapsed_us={}", global_start.elapsed().as_micros()); }
 
     // A strategy may overrun its budget; it must never launch an unbounded solver.
     if deadline.is_some_and(|limit| Instant::now() >= limit) {
@@ -772,6 +774,7 @@ fn check_equivalence_with_distance_mode(
 
         let _wmc_scope = diagnostics::span("wmc_total");
         let wmc_start = Instant::now();
+        if trace_stage { eprintln!("E2E_STAGE wmc_start elapsed_us={}", global_start.elapsed().as_micros()); }
         let mut wmc_mgr = WmcManager::new(&ps_miter);
         // High-precision source weights are selected only for GPMC's
         // projective-distance mode. All other modes retain their fast path.
@@ -794,6 +797,7 @@ fn check_equivalence_with_distance_mode(
             #[cfg(all(feature = "research-factored-e2e", not(target_arch = "wasm32")))]
             let t0 = (std::env::var("QUPRS_RESEARCH_PROFILE").as_deref() == Ok("1")).then(Instant::now);
             let _encode_scope = diagnostics::span("cnf_encode");
+            if trace_stage { eprintln!("E2E_STAGE encode_start elapsed_us={}", global_start.elapsed().as_micros()); }
             let use_factored = {
                 #[cfg(all(feature="research-factored-e2e", not(target_arch="wasm32")))]
                 { matches!(tool_name, "gpmc" | "rawmocs")
@@ -816,6 +820,7 @@ fn check_equivalence_with_distance_mode(
             if let Some(t0) = t0 {
                 eprintln!("ENC_NS {} applied={}", t0.elapsed().as_nanos(), use_factored);
             }
+            if trace_stage { eprintln!("E2E_STAGE encode_end elapsed_us={}", global_start.elapsed().as_micros()); }
             if let Ok(expect) = std::env::var("DAG_EXPECT_ACTUAL") {
                 anyhow::ensure!(use_factored == (expect == "factored"), "unexpected encoder route");
                 if std::env::var_os("DAG_PREFLIGHT").is_some() {
@@ -846,6 +851,7 @@ fn check_equivalence_with_distance_mode(
             let cnf_string = wmc_mgr.try_to_dimacs_string(grammar)?;
             to_dimacs_time = Some(dimacs_start.elapsed().as_secs_f64());
 
+            if trace_stage { eprintln!("E2E_STAGE solver_entry elapsed_us={} remaining_us={}", global_start.elapsed().as_micros(), deadline.map(|d| d.saturating_duration_since(Instant::now()).as_micros()).unwrap_or(0)); }
             solver_invoked = true;
             let tool_start = Instant::now();
             let counted = if let Some(counter) = native_counter {
@@ -869,6 +875,7 @@ fn check_equivalence_with_distance_mode(
                     tool_name, deadline, gpmc_precision_digits, &cnf_string,
                 )
             };
+            if trace_stage { eprintln!("E2E_STAGE solver_return elapsed_us={} ok={}", global_start.elapsed().as_micros(), counted.is_ok()); }
             match counted {
                 Ok(value) => { printed_count = Some(value); }
                 Err(error) if error.downcast_ref::<crate::solver_process::SolverTimeout>().is_some() => {

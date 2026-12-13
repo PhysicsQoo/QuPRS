@@ -10,9 +10,12 @@ fn main() -> anyhow::Result<()> {
         "proportional" => VerificationStrategy::Proportional,
         _ => anyhow::bail!("unexpected strategy"),
     };
+    let launched = std::env::var_os("QUPRS_E2E_STAGE_TRACE").is_some().then(std::time::Instant::now);
+    if launched.is_some() { eprintln!("E2E_STAGE qasm_start"); }
     let (left, n) = parse_qasm_str(&std::fs::read_to_string(&args[3])?).map_err(anyhow::Error::msg)?;
     let (right, m) = parse_qasm_str(&std::fs::read_to_string(&args[4])?).map_err(anyhow::Error::msg)?;
     anyhow::ensure!(n == m, "incompatible qubit counts");
+    if let Some(t) = launched { eprintln!("E2E_STAGE qasm_end elapsed_us={}", t.elapsed().as_micros()); }
     let opt = VerificationOptions { method: VerificationMethod::Hybrid,
         strategy, tool_name: args[1].clone(), timeout_secs: args[5].parse()?,
         ..Default::default() };
@@ -21,6 +24,9 @@ fn main() -> anyhow::Result<()> {
             && err.to_string() == "DAG_ROUTE_ONLY_COMPLETE" => return Ok(()),
         result => result?,
     };
+    if launched.is_some() {
+        eprintln!("E2E_STAGE returned pathsum={:.6} serialization={:?} solve={:?} wmc={:?} total={:.6}", r.pathsum_time, r.to_dimacs_time, r.tool_time, r.wmc_time, r.verification_time);
+    }
     println!("DAG_CHECK {} solver_invoked={}", r.status.as_str(), r.solver_invoked);
     Ok(())
 }

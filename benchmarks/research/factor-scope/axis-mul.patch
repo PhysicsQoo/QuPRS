@@ -1,0 +1,73 @@
+--- a/src/factor_prejoin.rs
++++ b/src/factor_prejoin.rs
+@@ -1024,10 +1024,14 @@
+         im: Float::with_val(bits, b),
+     })
+ }
+-struct Scratch([Float; 4]);
++#[path = "factor_axis_research.rs"]
++mod axis_research;
++struct Scratch([Float; 4], bool, bool, usize);
+ impl Scratch {
+     fn new(bits: u32) -> Self {
+-        Self(std::array::from_fn(|_| Float::new(bits)))
++        let flag = |k| std::env::var(k).as_deref() == Ok("1");
++        Self(std::array::from_fn(|_| Float::new(bits)),
++             flag("RAWMOCS_RESEARCH_AXIS_PARTIAL"), flag("RAWMOCS_RESEARCH_AXIS_PROBE"), 0)
+     }
+     // Exactly the supported branch (1 * a) * b, including the original
+     // canonicalization of zero and the first identity's imaginary sign.
+@@ -1054,11 +1058,17 @@
+             out.im.assign(&b.im);
+             return;
+         }
++        if self.1 {
++            let skipped = axis_research::products(&mut self.0, &a.re, &a.im, &b.re, &b.im);
++            if self.2 { self.3 += skipped; }
++        } else {
++            let [ac, bd, ad, bc] = &mut self.0;
++            ac.assign(&a.re * &b.re);
++            bd.assign(&a.im * &b.im);
++            ad.assign(&a.re * &b.im);
++            bc.assign(&a.im * &b.re);
++        }
+         let [ac, bd, ad, bc] = &mut self.0;
+-        ac.assign(&a.re * &b.re);
+-        bd.assign(&a.im * &b.im);
+-        ad.assign(&a.re * &b.im);
+-        bc.assign(&a.im * &b.re);
+         out.re.assign(&*ac - &*bd);
+         out.im.assign(&*ad + &*bc);
+     }
+@@ -1077,11 +1087,17 @@
+             a.im.assign(&b.im);
+             return;
+         }
++        if self.1 {
++            let skipped = axis_research::products(&mut self.0, &a.re, &a.im, &b.re, &b.im);
++            if self.2 { self.3 += skipped; }
++        } else {
++            let [ac, bd, ad, bc] = &mut self.0;
++            ac.assign(&a.re * &b.re);
++            bd.assign(&a.im * &b.im);
++            ad.assign(&a.re * &b.im);
++            bc.assign(&a.im * &b.re);
++        }
+         let [ac, bd, ad, bc] = &mut self.0;
+-        ac.assign(&a.re * &b.re);
+-        bd.assign(&a.im * &b.im);
+-        ad.assign(&a.re * &b.im);
+-        bc.assign(&a.im * &b.re);
+         a.re.assign(&*ac - &*bd);
+         a.im.assign(&*ad + &*bc);
+     }
+@@ -1521,6 +1537,9 @@
+             },
+         );
+     }
++    if scratch.1 && scratch.2 {
++        eprintln!("PREJOIN_AXIS_PARTIAL skipped={}",scratch.3);
++    }
+     if cost != p.cost {
+         return Err("plan replay drift".into());
+     }

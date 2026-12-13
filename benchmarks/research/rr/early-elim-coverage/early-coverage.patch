@@ -1,0 +1,50 @@
+--- a/rust/quprs/src/reduction.rs
++++ b/rust/quprs/src/reduction.rs
+@@ -1,3 +1,14 @@
++#[inline]
++fn elim_coverage_enabled() -> bool {
++    #[cfg(feature = "research-factored-e2e")]
++    {
++        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++        return *ON.get_or_init(|| std::env::var_os("QUPRS_RESEARCH_ELIM_EARLY_COVERAGE").as_deref() == Some(std::ffi::OsStr::new("1")));
++    }
++    #[cfg(not(feature = "research-factored-e2e"))]
++    false
++}
++
+ // src/reduction.rs
+ use rustc_hash::FxHashSet;
+ use log::{debug, trace};
+@@ -165,16 +176,23 @@
+             (k_r, l_r, v_r, d_r)
+         });
+ 
+-        // Find completely isolated internal variables
+-        let mut vars_to_remove = Vec::new();
+-        // The phase polynomial is unchanged while scanning candidates.
+-        // Build the used-variable set once per Elim attempt, not once per variable.
+-        let used_vars = self.p.get_used_vars();
+-        for &var in reducible_vars {
+-            if !used_vars.contains(&var) {
+-                vars_to_remove.push(var);
++        // Keep the original candidate order, including on the success path.
++        let vars_to_remove: Vec<_> = if elim_coverage_enabled() {
++            let mut missing: FxHashSet<_> = reducible_vars.iter().copied().collect();
++            if !missing.is_empty() {
++                'terms: for mono in self.p.terms.keys() {
++                    for var in mono {
++                        if missing.remove(var) && missing.is_empty() {
++                            break 'terms;
++                        }
++                    }
++                }
+             }
+-        }
++            reducible_vars.iter().copied().filter(|var| missing.contains(var)).collect()
++        } else {
++            let used = self.p.get_used_vars();
++            reducible_vars.iter().copied().filter(|var| !used.contains(var)).collect()
++        };
+ 
+         if vars_to_remove.is_empty() {
+             return false;

@@ -1,0 +1,76 @@
+--- a/rust/quprs/src/lib.rs
++++ b/rust/quprs/src/lib.rs
+@@ -819,0 +820,4 @@
++        #[cfg(all(feature="rawmocs-native",feature="research-factored-e2e",not(target_arch="wasm32")))]
++        if native_counter.is_some() && std::env::var("QUPRS_RESEARCH_HANDOFF").as_deref()==Ok("and-source"){
++            wmc_mgr.enable_and_recipe_source();
++        }
+@@ -894 +898 @@
+-                matches!(std::env::var("QUPRS_RESEARCH_HANDOFF").as_deref(),Ok("direct"|"symbolic"|"xor"|"ordered"|"and"|"both"));
++                matches!(std::env::var("QUPRS_RESEARCH_HANDOFF").as_deref(),Ok("direct"|"symbolic"|"xor"|"ordered"|"and"|"both"|"and-source"));
+--- a/rust/quprs/src/wmc.rs
++++ b/rust/quprs/src/wmc.rs
+@@ -65,0 +66,2 @@
++    #[cfg(feature="research-factored-e2e")]
++    and_recipes: Option<Vec<(usize,[i32;3])>>,
+@@ -82,0 +85,2 @@
++            #[cfg(feature="research-factored-e2e")]
++            and_recipes:None,
+@@ -97,0 +102,5 @@
++    #[cfg(feature="research-factored-e2e")]
++    pub(crate) fn enable_and_recipe_source(&mut self) {
++        assert!(self.clauses.is_empty());
++        self.and_recipes=Some(Vec::new());
++    }
+@@ -376,0 +386,16 @@
++        let clauses=&self.clauses;
++        #[cfg(feature="research-factored-e2e")]
++        let expanded;
++        #[cfg(feature="research-factored-e2e")]
++        let clauses=if let Some(recipes)=self.and_recipes.as_ref().filter(|t|!t.is_empty()){
++            // Only external/untimed shadow serialization needs these source
++            // literal vectors. The timed research path transfers recipes.
++            expanded={
++                let mut rows=self.clauses.clone();
++                for &(i,[z,a,b]) in recipes {
++                    rows[i]=vec![-z,a];rows[i+1]=vec![-z,b];rows[i+2]=vec![z,-a,-b];
++                }
++                rows
++            };
++            &expanded
++        }else{clauses};
+@@ -378 +403 @@
+-            self.next_var_id - 1, &self.clauses, &self.weights
++            self.next_var_id - 1, clauses, &self.weights
+@@ -395 +420 @@
+-    pub(crate) fn into_research_precise_parts(self) -> Result<(usize,Vec<Vec<i32>>,HashMap<i32,(String,String)>)>{
++    pub(crate) fn into_research_precise_parts(self) -> Result<(usize,Vec<Vec<i32>>,HashMap<i32,(String,String)>,Vec<(usize,[i32;3])>)>{
+@@ -400 +425 @@
+-        Ok((variables,self.clauses,w))
++        Ok((variables,self.clauses,w,self.and_recipes.unwrap_or_default()))
+--- a/rust/quprs/src/wmc_factored_experiment.rs
++++ b/rust/quprs/src/wmc_factored_experiment.rs
+@@ -13,0 +14,10 @@
++    if let ([a,b],Some(recipes))=(ops,w.and_recipes.as_mut()) {
++        if *a!=0 && *b!=0 && a.unsigned_abs()!=b.unsigned_abs()
++            && a.unsigned_abs()<z as u32 && b.unsigned_abs()<z as u32 {
++            recipes.push((w.clauses.len(),[z,*a,*b]));
++            // Preserve original row count and ordinal; Vec::new has no heap
++            // allocation for literal storage.
++            w.clauses.extend([Vec::new(),Vec::new(),Vec::new()]);
++            return z;
++        }
++    }
+--- a/rust/quprs/src/rawmocs_native.rs
++++ b/rust/quprs/src/rawmocs_native.rs
+@@ -32 +32 @@
+-    let (n,cs,w)=mgr.into_research_precise_parts().map_err(NativeCounterError::Failure)?;
++    let (n,cs,w,recipes)=mgr.into_research_precise_parts().map_err(NativeCounterError::Failure)?;
+@@ -35 +35,6 @@
+-    let report=if mode.as_deref()==Ok("both"){
++    if mode.as_deref()!=Ok("and-source") && !recipes.is_empty(){
++        return Err(NativeCounterError::Failure(anyhow::anyhow!("research source mode drift")));
++    }
++    let report=if mode.as_deref()==Ok("and-source"){
++        rawmocs_mpfr::research_solve_prejoin_and_recipes(n,cs,&recipes,rows,Precision::Digits30,ms,None)
++    }else if mode.as_deref()==Ok("both"){

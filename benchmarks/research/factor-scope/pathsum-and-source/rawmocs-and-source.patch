@@ -1,0 +1,167 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -3 +3 @@
+-pub use structured_research::{research_solve_prejoin_structured,research_solve_prejoin_symbolic,research_solve_prejoin_xor,research_solve_prejoin_xor_ordered,research_solve_prejoin_and_ordered,research_solve_prejoin_xor_and_ordered};
++pub use structured_research::{research_solve_prejoin_structured,research_solve_prejoin_symbolic,research_solve_prejoin_xor,research_solve_prejoin_xor_ordered,research_solve_prejoin_and_ordered,research_solve_prejoin_xor_and_ordered,research_solve_prejoin_and_recipes};
+@@ -909,0 +910 @@
++    #[doc(hidden)] pub research_inline_and_clauses:Option<usize>,
+--- a/src/factor_prejoin.rs
++++ b/src/factor_prejoin.rs
+@@ -355,0 +356,28 @@
++    AndRecipes(Vec<[R;2]>, &'a [(usize,[i32;3])]),
++}
++
++pub(crate) enum ClauseRow<'a> {
++    Dense(&'a [i32]),
++    Inline([i32;3],usize),
++}
++impl std::ops::Deref for ClauseRow<'_> {
++    type Target=[i32];
++    fn deref(&self)->&[i32]{
++        match self { Self::Dense(row)=>row, Self::Inline(row,len)=>&row[..*len] }
++    }
++}
++// The ordinal remains the original CNF row number; only literal storage
++// changes. Recipes are validated as sorted, disjoint three-row ranges.
++pub(crate) fn clause_row<'a>(clauses:&'a [Vec<i32>], recipes:&[(usize,[i32;3])], i:usize)->ClauseRow<'a>{
++    if clauses[i].is_empty() && !recipes.is_empty() {
++        let n=recipes.partition_point(|(start,_)|*start<=i);
++        if let Some(&(start,[z,a,b]))=n.checked_sub(1).and_then(|j|recipes.get(j)){
++            match i-start {
++                0=>return ClauseRow::Inline([-z,a,0],2),
++                1=>return ClauseRow::Inline([-z,b,0],2),
++                2=>return ClauseRow::Inline([z,-a,-b],3),
++                _=>{}
++            }
++        }
++    }
++    ClauseRow::Dense(&clauses[i])
+@@ -365 +393 @@
+-fn xor_sites(p:&Problem, scopes:&[Vec<usize>], weights:&[[R;2]], d:Control<'_>)
++fn xor_sites(p:&Problem, scopes:&[Vec<usize>], weights:&[[R;2]], d:Control<'_>, recipes:&[(usize,[i32;3])])
+@@ -369 +397 @@
+-    for (index,(c,scope)) in p.clauses.iter().zip(scopes).enumerate(){
++    for (index,scope) in scopes.iter().enumerate(){
+@@ -370,0 +399 @@
++        let c=clause_row(&p.clauses,recipes,index);
+@@ -393 +422 @@
+-fn xor_seeds(p:&Problem, scopes:&[Vec<usize>], weights:&[[R;2]], d:Control<'_>)
++fn xor_seeds(p:&Problem, scopes:&[Vec<usize>], weights:&[[R;2]], d:Control<'_>, recipes:&[(usize,[i32;3])])
+@@ -396 +425 @@
+-    for XorSite{v,parents,flip,forbidden} in xor_sites(p,scopes,weights,d)? {
++    for XorSite{v,parents,flip,forbidden} in xor_sites(p,scopes,weights,d,recipes)? {
+@@ -406 +435 @@
+-fn and_sites(p:&Problem,scopes:&[Vec<usize>],weights:&[[R;2]],d:Control<'_>)
++fn and_sites(p:&Problem,scopes:&[Vec<usize>],weights:&[[R;2]],d:Control<'_>,recipes:&[(usize,[i32;3])])
+@@ -422 +451 @@
+-        if ids.iter().any(|&i|p.clauses[i].len()!=scopes[i].len()){continue;}
++        if ids.iter().any(|&i|clause_row(&p.clauses,recipes,i).len()!=scopes[i].len()){continue;}
+@@ -425,2 +454,3 @@
+-        if !p.clauses[i].contains(&out){continue;}
+-        let mut pins:Vec<i32>=p.clauses[i].iter().copied().filter(|&l|l!=out).map(|l|-l).collect();
++        let ternary=clause_row(&p.clauses,recipes,i);
++        if !ternary.contains(&out){continue;}
++        let mut pins:Vec<i32>=ternary.iter().copied().filter(|&l|l!=out).map(|l|-l).collect();
+@@ -429 +459 @@
+-            let c=&p.clauses[j];
++            let c=clause_row(&p.clauses,recipes,j);
+@@ -437 +467 @@
+-            let forbidden=p.clauses[j].iter().fold(0usize,|m,l|m|(usize::from(*l<0)
++            let forbidden=clause_row(&p.clauses,recipes,j).iter().fold(0usize,|m,l|m|(usize::from(*l<0)
+@@ -482,0 +513 @@
++    let recipes=match &weight_input{WeightInput::AndRecipes(_,r)=>*r,_=>&[]};
+@@ -496 +527 @@
+-        WeightInput::Exact(weights) => {
++        WeightInput::Exact(weights) | WeightInput::AndRecipes(weights,_) => {
+@@ -509,5 +540,3 @@
+-    let scopes: Vec<Vec<usize>> = p
+-        .clauses
+-        .iter()
+-        .map(|c| {
+-            c.iter()
++    let scopes: Vec<Vec<usize>> = (0..p.clauses.len())
++        .map(|i| {
++            clause_row(&p.clauses,recipes,i).iter()
+@@ -547 +576 @@
+-        for XorSite{v,parents,flip,forbidden} in xor_sites(p,&scopes,&weights,d)? {
++        for XorSite{v,parents,flip,forbidden} in xor_sites(p,&scopes,&weights,d,recipes)? {
+@@ -553 +582 @@
+-        for (v,parents,flip,forbidden) in and_sites(p,&scopes,&weights,d)? {
++        for (v,parents,flip,forbidden) in and_sites(p,&scopes,&weights,d,recipes)? {
+@@ -560 +589 @@
+-    let mut xor=if diagnostics.research_lower_xor {Some(xor_seeds(p,&scopes,&weights,d)?)} else {None};
++    let mut xor=if diagnostics.research_lower_xor {Some(xor_seeds(p,&scopes,&weights,d,recipes)?)} else {None};
+@@ -563 +592,2 @@
+-    for (index,(c, scope)) in p.clauses.iter().zip(scopes).enumerate() {
++    for (index,scope) in scopes.into_iter().enumerate() {
++        let c=clause_row(&p.clauses,recipes,index);
+@@ -580 +610 @@
+-            for lit in c {
++            for lit in c.iter() {
+--- a/src/structured_research.rs
++++ b/src/structured_research.rs
+@@ -16 +16 @@
+-    control: Control<'_>,
++    control: Control<'_>, recipes:&[(usize,[i32;3])],
+@@ -38 +38,14 @@
+-    for c in &clauses {
++    let mut previous_end=0usize;
++    for &(start,[z,a,b]) in recipes {
++        control.check("solver deadline")?;
++        let end=start.checked_add(3).ok_or("INPUT: AND descriptor span")?;
++        if start<previous_end || end>clauses.len() || clauses[start..end].iter().any(|c|!c.is_empty())
++            || z<=0 || [z,a,b].iter().any(|l| *l==0 || l.unsigned_abs() as usize>n)
++            || a.unsigned_abs()==b.unsigned_abs() || a.unsigned_abs()==z as u32 || b.unsigned_abs()==z as u32
++        {
++            return Err("INPUT: invalid or overlapping AND descriptor".into());
++        }
++        previous_end=end;
++    }
++    for j in 0..clauses.len() {
++        let c=factor_prejoin::clause_row(&clauses,recipes,j);
+@@ -59 +72 @@
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,false,false,false,false)
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,false,false,false,false,&[])
+@@ -68 +81 @@
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,false,false)
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,false,false,&[])
+@@ -77 +90 @@
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,true,false,false)
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,true,false,false,&[])
+@@ -85 +98 @@
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,false)
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,false,&[])
+@@ -93 +106 @@
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,true)
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,true,&[])
+@@ -101 +114,10 @@
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,false,true)
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,false,true,&[])
++}
++/// Research-only: keep source clause ordinals without allocating their literal vectors.
++#[doc(hidden)]
++pub fn research_solve_prejoin_and_recipes<'a>(
++    n:usize,clauses:Vec<Vec<i32>>,recipes:&[(usize,[i32;3])],
++    rows:impl IntoIterator<Item=(i32,&'a str,&'a str)>,
++    precision:Precision, timeout_ms:u64, token:Option<&CancellationToken>,
++)->Result<SolveReport,SolveFailure>{
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,true,recipes)
+@@ -105 +127 @@
+-    precision:Precision, timeout_ms:u64, token:Option<&CancellationToken>, symbolic:bool, xor:bool, ordered:bool, and_ordered:bool
++    precision:Precision, timeout_ms:u64, token:Option<&CancellationToken>, symbolic:bool, xor:bool, ordered:bool, and_ordered:bool, recipes:&[(usize,[i32;3])],
+@@ -117 +139 @@
+-        let (p,exact,conversion_ns)=prepare(n,clauses,rows,deadline)?;
++        let (p,exact,conversion_ns)=prepare(n,clauses,rows,deadline,recipes)?;
+@@ -120 +142,4 @@
+-        let count=factor_prejoin::solve_weight_input(&p,factor_prejoin::WeightInput::Exact(exact),
++        if !recipes.is_empty(){diagnostics.research_inline_and_clauses=Some(recipes.len()*3);}
++        let input=if recipes.is_empty(){factor_prejoin::WeightInput::Exact(exact)}
++                  else{factor_prejoin::WeightInput::AndRecipes(exact,recipes)};
++        let count=factor_prejoin::solve_weight_input(&p,input,
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -127,0 +128,4 @@
++
++[[test]]
++name = "and_recipe_source"
++path = "tests/and_recipe_source.rs"

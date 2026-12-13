@@ -1,0 +1,35 @@
+--- a/rust/quprs/src/reduction.rs
++++ b/rust/quprs/src/reduction.rs
+@@ -218,8 +218,31 @@
+                 }
+                 possible
+             });
++        // A non-half coefficient mentioning y makes the existing HH
++        // extraction reject y. Share that negative evidence across all
++        // affected candidates; successful candidates still use the original
++        // extraction, approximate flag, tie-break and substitution.
++        let hh_negative_survivors = (cfg!(all(feature="research-factored-e2e",
++            not(target_arch="wasm32")))
++            && std::env::var_os("QUPRS_RESEARCH_HH_SHARED_REJECTION").as_deref()
++                == Some(std::ffi::OsStr::new("1")))
++            .then(|| {
++                let mut possible:FxHashSet<u32>=reducible_vars.iter().copied()
++                    .filter(|y| hh_pair_candidates.as_ref().is_none_or(|p|p.contains(y)))
++                    .collect();
++                for (mono,coeff) in &self.p.terms {
++                    if possible.is_empty() {break;}
++                    if mono.iter().any(|y|possible.contains(y))
++                        && !self.rr_matches(coeff,Rational::HALF)
++                    {
++                        for y in mono { possible.remove(y); }
++                    }
++                }
++                possible
++            });
+         for &var in reducible_vars {
+-            if hh_pair_candidates.as_ref().is_some_and(|possible| !possible.contains(&var)) {
++            if hh_negative_survivors.as_ref().is_some_and(|possible| !possible.contains(&var))
++                || hh_pair_candidates.as_ref().is_some_and(|possible| !possible.contains(&var)) {
+                 continue;
+             }
+             // Step 1: Extract Phi polynomial and verify coefficients

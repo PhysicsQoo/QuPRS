@@ -1,0 +1,153 @@
+--- a/src/factor_prejoin.rs
++++ b/src/factor_prejoin.rs
+@@ -1969,0 +1970,2 @@
++    let recipe = std::env::var_os("RAWMOCS_RESEARCH_RECIPE_PACK").is_some()
++        && !cfg!(feature = "m2-buffer-reuse");
+@@ -1972 +1974 @@
+-        && std::env::var_os("RAWMOCS_RESEARCH_PACKED_OUTPUT").is_some()
++        && (recipe || std::env::var_os("RAWMOCS_RESEARCH_PACKED_OUTPUT").is_some())
+@@ -1993,0 +1996,3 @@
++    let recipe_requested=PACKED && !cfg!(feature="m2-buffer-reuse")
++        && std::env::var_os("RAWMOCS_RESEARCH_RECIPE_PACK").is_some();
++    let recipe_witness=recipe_requested && std::env::var_os("RAWMOCS_RESEARCH_RECIPE_PACK_WITNESS").is_some();
+@@ -2148 +2153 @@
+-        let mut packed_output = if PACKED && packed_tables.len()<4
++        let mut packed_output = if PACKED && !recipe_requested && packed_tables.len()<4
+@@ -2151,0 +2157,13 @@
++        let packed_label=|i:usize|packed_inputs.get(i).and_then(Option::as_ref);
++        let mut packed_recipe=if recipe_requested && direct && packed_tables.len()<4
++            && (1024..=8192).contains(&size)
++            && bucket[0].values.len()+bucket[1].values.len()<=size/2 {
++            let labels=|i:usize|->Result<Option<std::borrow::Cow<'_,[u32]>>,String> {
++                if let Some(rows)=packed_label(i) {Ok(Some(std::borrow::Cow::Borrowed(&rows.row)))}
++                else {Ok(recipe_all_labels(&bucket[i].values,d)?.map(std::borrow::Cow::Owned))}
++            };
++            match (labels(0)?,labels(1)?) {
++                (Some(a),Some(b))=>Some((a,b,RecipePackedRows::new(size/4,size))),
++                _=>None,
++            }
++        } else {None};
+@@ -2153 +2171 @@
+-        let mut values: Vec<Cell<C>> = if packed_output.is_some() {Vec::new()} else {Vec::with_capacity(size)};
++        let mut values: Vec<Cell<C>> = if packed_output.is_some() || packed_recipe.is_some() {Vec::new()} else {Vec::with_capacity(size)};
+@@ -2155 +2173 @@
+-        let mut values: Vec<Cell<C>> = if buffer_donor.is_some() {
++        let mut values: Vec<Cell<C>> = if buffer_donor.is_some() || packed_recipe.is_some() {
+@@ -2219,0 +2238,40 @@
++            let recipe_emit=if let Some((al,bl,pack))=&mut packed_recipe {
++                let pair=|positive| {
++                    let a=al[indices[0] | if positive {pivots[0]} else {0}];
++                    let b=bl[indices[1] | if positive {pivots[1]} else {0}];
++                    (a!=0 && b!=0).then_some((a,b))
++                };
++                let key=ordered_row_recipe(pair(false),if op.pivot.is_some() {pair(true)} else {None});
++                Some(pack.emit(key,|| {
++                    let a=branch(false,&mut left);
++                    let b=op.pivot.is_some() && branch(true,&mut right);
++                    match (a,b) {
++                        (true,true)=>{left.re+=&right.re;left.im+=&right.im;recycle_copy(&mut recycle,&left)}
++                        (true,false)=>recycle_copy(&mut recycle,&left),
++                        (false,true)=>recycle_copy(&mut recycle,&right),
++                        _=>unreachable!("recipe presence verified by exact input labels"),
++                    }
++                }))
++            } else {None};
++            let mut recipe_written=false;
++            match recipe_emit {
++                Some(Ok(()))=>recipe_written=true,
++                Some(Err(value))=>{
++                    let (_,_,out)=packed_recipe.take().expect("refused recipe");
++                    let rows=out.finish();
++                    if recipe_witness {
++                        eprintln!("RECIPE_PACK_FALLBACK dst={} rows={} prefix={m} unique={}",op.dst,size,rows.values.len());
++                    }
++                    values=Vec::with_capacity(size);
++                    for j in 0..m {
++                        if j%256==0 {deadline(d)?;}
++                        values.push(rows.get(j).map(|x|recycle_copy(&mut recycle,x)));
++                    }
++                    if let Some(value)=value {
++                        values.push(Some(value));
++                        recipe_written=true;
++                    }
++                }
++                None=>{},
++            }
++            if !recipe_written {
+@@ -2321,0 +2380 @@
++            }
+@@ -2339,0 +2399,9 @@
++        if let Some((al,bl,out))=packed_recipe {
++            let rows=out.finish();
++            if recipe_witness {
++                let reused=usize::from(packed_label(0).is_some())+usize::from(packed_label(1).is_some());
++                eprintln!("RECIPE_PACK_OUTPUT dst={} rows={} unique={} capacity={} inputs={} reused={reused}",
++                    op.dst,size,rows.values.len(),rows.values.capacity(),al.len()+bl.len());
++            }
++            packed_tables.insert(op.dst,rows);
++        }
+@@ -2762,0 +2831,39 @@
++// Packing is keyed by ordered input identities, not a hash of the numeric
++// result. Different recipes may produce the same value; keeping two copies
++// in that case affects only compression, not the finite-precision result.
++struct RecipePackedRows {
++    memo: RowResults,
++    rows: PackedRows,
++}
++
++impl RecipePackedRows {
++    fn new(cap:usize,rows:usize)->Self {
++        assert!(cap<u32::MAX as usize);
++        Self{memo:RowResults::new(cap),rows:PackedRows{row:Vec::with_capacity(rows),values:Vec::new()}}
++    }
++
++    // On capacity refusal, compute the row on the dense path. On a nonfinite
++    // result, return the current value to let the caller preserve it once.
++    fn emit(&mut self, key:RowRecipe, evaluate:impl FnOnce()->C)->Result<(),Option<C>> {
++        if self.memo.saturated {return Err(None);}
++        if key==(None,None) {
++            self.rows.row.push(0);
++        } else if let Some(i)=self.memo.previous(key,self.rows.row.len()) {
++            self.rows.row.push(self.rows.row[i]);
++        } else if self.memo.saturated {
++            return Err(None);
++        } else {
++            let value=evaluate();
++            if !value.re.is_finite() || !value.im.is_finite() {
++                self.memo.saturated=true;
++                return Err(Some(value));
++            }
++            self.rows.values.push(value);
++            self.rows.row.push(self.rows.values.len() as u32);
++        }
++        Ok(())
++    }
++
++    fn finish(self)->PackedRows {self.rows}
++}
++
+@@ -2820,0 +2928,24 @@
++    #[test]
++    fn recipe_packed_emits_only_first_support_witness() {
++        let mut p=RecipePackedRows::new(1,4);
++        let key=(Some((1,2)),None);
++        let zeros=C{re:Float::with_val(100,0.0),im:Float::with_val(100,-0.0)};
++        assert!(p.emit((None,None),||panic!("absent row evaluated")).is_ok());
++        assert!(p.emit(key,||zeros.clone()).is_ok());
++        assert!(p.emit(key,||panic!("matching recipe evaluated twice")).is_ok());
++        assert!(matches!(p.emit((None,Some((1,2))),||panic!("capacity failure evaluated")),Err(None)));
++        let p=p.finish();
++        assert!(p.get(0).is_none());
++        assert_eq!(p.row.len(),3);
++        assert_eq!(p.values.len(),1);
++        assert_eq!(p.get(1).unwrap().im.as_ord(),zeros.im.as_ord());
++        assert_eq!(p.get(2).unwrap().im.as_ord(),zeros.im.as_ord());
++        let mut p=RecipePackedRows::new(2,4);
++        assert!(p.emit(key,||zeros.clone()).is_ok());
++        let other=(Some((9,8)),None);
++        let refused=p.emit(other,||C{re:Float::with_val(100,f64::INFINITY),im:Float::with_val(100,0.0)});
++        assert!(matches!(refused,Err(Some(v)) if v.re.is_infinite()));
++        assert!(matches!(p.emit(other,||panic!("cannot evaluate after refusal")),Err(None)));
++        assert_eq!(p.finish().row.len(),1);
++    }
++

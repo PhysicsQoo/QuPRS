@@ -1,0 +1,70 @@
+--- a/quprs/src/lib.rs
++++ b/quprs/src/lib.rs
+@@ -821 +821 @@
+-        if native_counter.is_some() && std::env::var("QUPRS_RESEARCH_HANDOFF").as_deref().is_ok_and(|x|matches!(x,"and-source"|"and-source-provenance"|"and-shared-incidence"|"and-neutral-xor-filter")){
++        if native_counter.is_some() && std::env::var("QUPRS_RESEARCH_HANDOFF").as_deref().is_ok_and(|x|matches!(x,"and-source"|"and-source-provenance"|"and-shared-incidence"|"and-neutral-xor-filter"|"and-xor-source")){
+@@ -822,0 +823,3 @@
++            if std::env::var("QUPRS_RESEARCH_HANDOFF").as_deref()==Ok("and-xor-source"){
++                wmc_mgr.enable_xor_recipe_source();
++            }
+@@ -898 +901 @@
+-                matches!(std::env::var("QUPRS_RESEARCH_HANDOFF").as_deref(),Ok("direct"|"symbolic"|"xor"|"ordered"|"and"|"both"|"and-source"|"and-source-provenance"|"and-shared-incidence"|"and-neutral-xor-filter"));
++                matches!(std::env::var("QUPRS_RESEARCH_HANDOFF").as_deref(),Ok("direct"|"symbolic"|"xor"|"ordered"|"and"|"both"|"and-source"|"and-source-provenance"|"and-shared-incidence"|"and-neutral-xor-filter"|"and-xor-source"));
+--- a/quprs/src/rawmocs_native.rs
++++ b/quprs/src/rawmocs_native.rs
+@@ -32 +32 @@
+-    let (n,cs,w,recipes)=mgr.into_research_precise_parts().map_err(NativeCounterError::Failure)?;
++    let (n,cs,w,recipes,xor_recipes)=mgr.into_research_precise_parts().map_err(NativeCounterError::Failure)?;
+@@ -35 +35 @@
+-    if !matches!(mode.as_deref(),Ok("and-source"|"and-source-provenance"|"and-shared-incidence"|"and-neutral-xor-filter")) && !recipes.is_empty(){
++    if !matches!(mode.as_deref(),Ok("and-source"|"and-source-provenance"|"and-shared-incidence"|"and-neutral-xor-filter"|"and-xor-source")) && !recipes.is_empty(){
+@@ -38 +38,6 @@
+-    let report=if mode.as_deref()==Ok("and-neutral-xor-filter"){
++    if mode.as_deref()!=Ok("and-xor-source") && !xor_recipes.is_empty(){
++        return Err(NativeCounterError::Failure(anyhow::anyhow!("research XOR source mode drift")));
++    }
++    let report=if mode.as_deref()==Ok("and-xor-source"){
++        rawmocs_mpfr::research_solve_prejoin_and_xor_recipes(n,cs,&recipes,&xor_recipes,rows,Precision::Digits30,ms,None)
++    }else if mode.as_deref()==Ok("and-neutral-xor-filter"){
+--- a/quprs/src/wmc.rs
++++ b/quprs/src/wmc.rs
+@@ -67,0 +68,2 @@
++    #[cfg(feature="research-factored-e2e")]
++    xor_recipes: Option<Vec<(usize,[i32;3])>>,
+@@ -86,0 +89,2 @@
++            #[cfg(feature="research-factored-e2e")]
++            xor_recipes:None,
+@@ -105,0 +110,5 @@
++    }
++    #[cfg(feature="research-factored-e2e")]
++    pub(crate) fn enable_xor_recipe_source(&mut self) {
++        assert!(self.clauses.is_empty());
++        self.xor_recipes=Some(Vec::new());
+@@ -390 +399 @@
+-        let clauses=if let Some(recipes)=self.and_recipes.as_ref().filter(|t|!t.is_empty()){
++        let clauses=if self.and_recipes.as_ref().is_some_and(|t|!t.is_empty()) || self.xor_recipes.as_ref().is_some_and(|t|!t.is_empty()){
+@@ -395 +404 @@
+-                for &(i,[z,a,b]) in recipes {
++                for &(i,[z,a,b]) in self.and_recipes.as_deref().unwrap_or(&[]) {
+@@ -396,0 +406,3 @@
++                }
++                for &(i,[z,a,b]) in self.xor_recipes.as_deref().unwrap_or(&[]) {
++                    rows[i]=vec![-a,-b,-z];rows[i+1]=vec![a,b,-z];rows[i+2]=vec![a,-b,z];rows[i+3]=vec![-a,b,z];
+@@ -420 +432 @@
+-    pub(crate) fn into_research_precise_parts(self) -> Result<(usize,Vec<Vec<i32>>,HashMap<i32,(String,String)>,Vec<(usize,[i32;3])>)>{
++    pub(crate) fn into_research_precise_parts(self) -> Result<(usize,Vec<Vec<i32>>,HashMap<i32,(String,String)>,Vec<(usize,[i32;3])>,Vec<(usize,[i32;3])>)>{
+@@ -425 +437 @@
+-        Ok((variables,self.clauses,w,self.and_recipes.unwrap_or_default()))
++        Ok((variables,self.clauses,w,self.and_recipes.unwrap_or_default(),self.xor_recipes.unwrap_or_default()))
+--- a/quprs/src/wmc_factored_experiment.rs
++++ b/quprs/src/wmc_factored_experiment.rs
+@@ -37,0 +38,9 @@
++    if let Some(recipes)=w.xor_recipes.as_mut(){
++        if a!=0 && b!=0 && a.unsigned_abs()!=b.unsigned_abs()
++            && a.unsigned_abs()<z as u32 && b.unsigned_abs()<z as u32{
++            recipes.push((w.clauses.len(),[z,a,b]));
++            w.clauses.extend([Vec::new(),Vec::new(),Vec::new(),Vec::new()]);
++            cache.insert((a,b),z);
++            return z;
++        }
++    }

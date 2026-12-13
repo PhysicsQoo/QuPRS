@@ -1,0 +1,195 @@
+--- a/src/factor_prejoin.rs
++++ b/src/factor_prejoin.rs
+@@ -356 +356 @@
+-    AndRecipes(Vec<[R;2]>, &'a [(usize,[i32;3])]),
++    SourceRecipes(Vec<[R;2]>, SourceRows<'a>),
+@@ -358,0 +359,8 @@
++#[derive(Clone,Copy,Default)]
++pub(crate) struct SourceRows<'a> {
++    pub(crate) and: &'a [(usize,[i32;3])],
++    pub(crate) xor: &'a [(usize,[i32;3])],
++}
++impl SourceRows<'_> {
++    pub(crate) fn is_empty(self)->bool { self.and.is_empty() && self.xor.is_empty() }
++}
+@@ -371,10 +379,20 @@
+-pub(crate) fn clause_row<'a>(clauses:&'a [Vec<i32>], recipes:&[(usize,[i32;3])], i:usize)->ClauseRow<'a>{
+-    if clauses[i].is_empty() && !recipes.is_empty() {
+-        let n=recipes.partition_point(|(start,_)|*start<=i);
+-        if let Some(&(start,[z,a,b]))=n.checked_sub(1).and_then(|j|recipes.get(j)){
+-            match i-start {
+-                0=>return ClauseRow::Inline([-z,a,0],2),
+-                1=>return ClauseRow::Inline([-z,b,0],2),
+-                2=>return ClauseRow::Inline([z,-a,-b],3),
+-                _=>{}
+-            }
++pub(crate) fn clause_row<'a>(clauses:&'a [Vec<i32>], recipes:SourceRows<'_>, i:usize)->ClauseRow<'a>{
++    if clauses[i].is_empty() {
++        let inline=|r:&[(usize,[i32;3])], span:usize|{
++            let n=r.partition_point(|(start,_)|*start<=i);
++            r.get(n.checked_sub(1)?).copied().filter(|(start,_)|i-*start<span)
++        };
++        if let Some((start,[z,a,b]))=inline(recipes.and,3) {
++            return match i-start{
++                0=>ClauseRow::Inline([-z,a,0],2),
++                1=>ClauseRow::Inline([-z,b,0],2),
++                _=>ClauseRow::Inline([z,-a,-b],3),
++            };
++        }
++        if let Some((start,[z,a,b]))=inline(recipes.xor,4) {
++            return ClauseRow::Inline(match i-start{
++                0=>[-a,-b,-z],
++                1=>[a,b,-z],
++                2=>[a,-b,z],
++                _=>[-a,b,z],
++            },3);
+@@ -394 +412 @@
+-fn xor_sites(p:&Problem, scopes:&[Vec<usize>], weights:&[[R;2]], d:Control<'_>, recipes:&[(usize,[i32;3])],mut shared:Option<&mut [HelperIncidence]>, mut skipped_neutral:Option<&mut usize>)
++fn xor_sites(p:&Problem, scopes:&[Vec<usize>], weights:&[[R;2]], d:Control<'_>, recipes:SourceRows<'_>,mut shared:Option<&mut [HelperIncidence]>, mut skipped_neutral:Option<&mut usize>)
+@@ -441 +459 @@
+-fn xor_seeds(p:&Problem, scopes:&[Vec<usize>], weights:&[[R;2]], d:Control<'_>, recipes:&[(usize,[i32;3])])
++fn xor_seeds(p:&Problem, scopes:&[Vec<usize>], weights:&[[R;2]], d:Control<'_>, recipes:SourceRows<'_>)
+@@ -454 +472 @@
+-fn and_sites(p:&Problem,scopes:&[Vec<usize>],weights:&[[R;2]],d:Control<'_>,recipes:&[(usize,[i32;3])],reused:&mut Option<usize>,shared:Option<Vec<HelperIncidence>>)
++fn and_sites(p:&Problem,scopes:&[Vec<usize>],weights:&[[R;2]],d:Control<'_>,recipes:SourceRows<'_>,reused:&mut Option<usize>,shared:Option<Vec<HelperIncidence>>)
+@@ -478,2 +496,2 @@
+-            if let Ok(k)=recipes.binary_search_by_key(&ids[0],|(start,_)|*start){
+-                let (start,[z,a,b])=recipes[k];
++            if let Ok(k)=recipes.and.binary_search_by_key(&ids[0],|(start,_)|*start){
++                let (start,[z,a,b])=recipes.and[k];
+@@ -562 +580 @@
+-    let recipes=match &weight_input{WeightInput::AndRecipes(_,r)=>*r,_=>&[]};
++    let recipes=match &weight_input{WeightInput::SourceRecipes(_,r)=>*r,_=>SourceRows::default()};
+@@ -576 +594 @@
+-        WeightInput::Exact(weights) | WeightInput::AndRecipes(weights,_) => {
++        WeightInput::Exact(weights) | WeightInput::SourceRecipes(weights,_) => {
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -3 +3 @@
+-pub use structured_research::{research_solve_prejoin_structured,research_solve_prejoin_symbolic,research_solve_prejoin_xor,research_solve_prejoin_xor_ordered,research_solve_prejoin_and_ordered,research_solve_prejoin_xor_and_ordered,research_solve_prejoin_and_recipes,research_solve_prejoin_and_provenance,research_solve_prejoin_shared_incidence,research_solve_prejoin_neutral_xor_filter};
++pub use structured_research::{research_solve_prejoin_structured,research_solve_prejoin_symbolic,research_solve_prejoin_xor,research_solve_prejoin_xor_ordered,research_solve_prejoin_and_ordered,research_solve_prejoin_xor_and_ordered,research_solve_prejoin_and_recipes,research_solve_prejoin_and_provenance,research_solve_prejoin_shared_incidence,research_solve_prejoin_neutral_xor_filter,research_solve_prejoin_and_xor_recipes};
+@@ -914,0 +915 @@
++    #[doc(hidden)] pub research_inline_xor_clauses:Option<usize>,
+--- a/src/structured_research.rs
++++ b/src/structured_research.rs
+@@ -1,0 +2 @@
++use factor_prejoin::SourceRows;
+@@ -16 +17 @@
+-    control: Control<'_>, recipes:&[(usize,[i32;3])],
++    control: Control<'_>, recipes:SourceRows<'_>,
+@@ -38,2 +39,17 @@
+-    let mut previous_end=0usize;
+-    for &(start,[z,a,b]) in recipes {
++    // Each roster is sorted and disjoint; the two rosters cannot alias
++    // the same empty placeholder. Reject malformed metadata before decoding.
++    for (r,span) in [(recipes.and,3),(recipes.xor,4)] {
++        let mut previous_end=0usize;
++        for &(start,[z,a,b]) in r {
++            control.check("solver deadline")?;
++            let end=start.checked_add(span).ok_or("INPUT: helper descriptor span")?;
++            if start<previous_end || end>clauses.len() || clauses[start..end].iter().any(|c|!c.is_empty())
++                || z<=0 || [z,a,b].iter().any(|l| *l==0 || l.unsigned_abs() as usize>n)
++                || a.unsigned_abs()==b.unsigned_abs() || a.unsigned_abs()==z as u32 || b.unsigned_abs()==z as u32
++            {
++                return Err("INPUT: invalid or overlapping helper descriptor".into());
++            }
++            previous_end=end;
++        }
++    }
++    for &(start,_) in recipes.xor {
+@@ -41,8 +57,4 @@
+-        let end=start.checked_add(3).ok_or("INPUT: AND descriptor span")?;
+-        if start<previous_end || end>clauses.len() || clauses[start..end].iter().any(|c|!c.is_empty())
+-            || z<=0 || [z,a,b].iter().any(|l| *l==0 || l.unsigned_abs() as usize>n)
+-            || a.unsigned_abs()==b.unsigned_abs() || a.unsigned_abs()==z as u32 || b.unsigned_abs()==z as u32
+-        {
+-            return Err("INPUT: invalid or overlapping AND descriptor".into());
+-        }
+-        previous_end=end;
++        let k=recipes.and.partition_point(|(j,_)|j+3<=start);
++        if recipes.and.get(k).is_some_and(|(j,_)|*j<start+4) {
++            return Err("INPUT: overlapping AND and XOR descriptors".into());
++        }
+@@ -72 +84 @@
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,false,false,false,false,&[],false,false,false)
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,false,false,false,false,SourceRows::default(),false,false,false)
+@@ -81 +93 @@
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,false,false,&[],false,false,false)
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,false,false,SourceRows::default(),false,false,false)
+@@ -90 +102 @@
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,true,false,false,&[],false,false,false)
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,true,false,false,SourceRows::default(),false,false,false)
+@@ -98 +110 @@
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,false,&[],false,false,false)
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,false,SourceRows::default(),false,false,false)
+@@ -106 +118 @@
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,true,&[],false,false,false)
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,true,SourceRows::default(),false,false,false)
+@@ -114 +126 @@
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,false,true,&[],false,false,false)
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,false,true,SourceRows::default(),false,false,false)
+@@ -123 +135 @@
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,true,recipes,false,false,false)
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,true,SourceRows{and:recipes,xor:&[]},false,false,false)
+@@ -132 +144 @@
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,true,recipes,true,false,false)
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,true,SourceRows{and:recipes,xor:&[]},true,false,false)
+@@ -141 +153 @@
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,true,recipes,true,true,false)
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,true,SourceRows{and:recipes,xor:&[]},true,true,false)
+@@ -150 +162,10 @@
+-    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,true,recipes,true,true,true)
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,true,SourceRows{and:recipes,xor:&[]},true,true,true)
++}
++/// Research-only: transmit both source helper recipes without materializing their literal vectors.
++#[doc(hidden)]
++pub fn research_solve_prejoin_and_xor_recipes<'a>(
++    n:usize,clauses:Vec<Vec<i32>>,and:&[(usize,[i32;3])],xor:&[(usize,[i32;3])],
++    rows:impl IntoIterator<Item=(i32,&'a str,&'a str)>,
++    precision:Precision, timeout_ms:u64, token:Option<&CancellationToken>,
++)->Result<SolveReport,SolveFailure>{
++    solve_handoff(n,clauses,rows,precision,timeout_ms,token,true,false,true,true,SourceRows{and,xor},true,true,true)
+@@ -154 +175 @@
+-    precision:Precision, timeout_ms:u64, token:Option<&CancellationToken>, symbolic:bool, xor:bool, ordered:bool, and_ordered:bool, recipes:&[(usize,[i32;3])], use_and_provenance:bool, use_shared_incidence:bool, filter_neutral_xor:bool,
++    precision:Precision, timeout_ms:u64, token:Option<&CancellationToken>, symbolic:bool, xor:bool, ordered:bool, and_ordered:bool, recipes:SourceRows<'_>, use_and_provenance:bool, use_shared_incidence:bool, filter_neutral_xor:bool,
+@@ -172 +193,2 @@
+-        if !recipes.is_empty(){diagnostics.research_inline_and_clauses=Some(recipes.len()*3);}
++        if !recipes.and.is_empty(){diagnostics.research_inline_and_clauses=Some(recipes.and.len()*3);}
++        if !recipes.xor.is_empty(){diagnostics.research_inline_xor_clauses=Some(recipes.xor.len()*4);}
+@@ -174 +196 @@
+-                  else{factor_prejoin::WeightInput::AndRecipes(exact,recipes)};
++                  else{factor_prejoin::WeightInput::SourceRecipes(exact,recipes)};
+--- a/tests/and_recipe_source.rs
++++ b/tests/and_recipe_source.rs
+@@ -122,0 +123,31 @@
++
++#[test]
++fn inline_signed_xor_keeps_dense_row_order_and_parent_first_fallback() {
++    use rawmocs::{research_solve_prejoin_neutral_xor_filter as base,
++                  research_solve_prejoin_and_xor_recipes as inline};
++    for a in [1_i32,-1] {for b in [2_i32,-2] {for extra in [false,true] {
++        let z=3;
++        let mut cs=vec![vec![-a,-b,-z],vec![a,b,-z],vec![a,-b,z],vec![-a,b,z]];
++        cs.extend([vec![4],vec![1],vec![2],vec![1],vec![2]]);
++        if extra {cs.push(vec![3,3,4]);}
++        let mut compact=cs.clone();for row in &mut compact[..4] {row.clear(); }
++        let w=[(3,"-0.125","0.25")];
++        let x=base(4,cs,&[],w,Precision::Digits30,6000,None).unwrap();
++        let y=inline(4,compact,&[],&[(0,[z,a,b])],w,Precision::Digits30,6000,None).unwrap();
++        assert_eq!(x.sat,y.sat);
++        assert_eq!(x.real_mpfr().binary(),y.real_mpfr().binary());
++        assert_eq!(x.imag_mpfr().binary(),y.imag_mpfr().binary());
++        assert_eq!(x.diagnostics.research_xor_sites,y.diagnostics.research_xor_sites);
++        assert_eq!(x.diagnostics.research_xor_fallback_tables,y.diagnostics.research_xor_fallback_tables);
++        assert_eq!(y.diagnostics.research_inline_xor_clauses,Some(4));
++    }}}
++}
++#[test]
++fn rejects_malformed_and_colliding_xor_sources() {
++    use rawmocs::research_solve_prejoin_and_xor_recipes as inline;
++    let s=|n,c,r:&[(usize,[i32;3])],x:&[(usize,[i32;3])]|inline(n,c,r,x,[(3,"-2","1")],Precision::Digits30,6000,None);
++    assert!(s(6,vec![vec![];5],&[(0,[3,1,2])],&[(1,[6,4,5])]).is_err());
++    assert!(s(3,vec![vec![];3],&[],&[(0,[3,1,2])]).is_err());
++    assert!(s(3,vec![vec![];4],&[],&[(0,[3,1,-1])]).is_err());
++    assert!(s(3,vec![vec![],vec![1],vec![],vec![]],&[],&[(0,[3,1,2])]).is_err());
++}

@@ -1,0 +1,85 @@
+--- a/src/factor_prejoin.rs
++++ b/src/factor_prejoin.rs
+@@ -416,0 +417,5 @@
++    let sources=if shared.is_some() && unequal.is_some()
++        && std::env::var_os("RAWMOCS_RESEARCH_XOR_SOURCE_GROUPS").is_some()
++        { recipes.xor } else { &[] };
++    let mut source_index=0;
++    let mut bypassed=0;
+@@ -419 +423,0 @@
+-        let c=clause_row(&p.clauses,recipes,index);
+@@ -431,0 +436,11 @@
++        if let Some(&(start,_))=sources.get(source_index) {
++            if index>=start {
++                debug_assert!(index<start+4);
++                if index==start+3 { source_index+=1; }
++                if scope.iter().all(|&id|!unequal.as_ref().unwrap()[id-1]) {
++                    *skipped_neutral.as_deref_mut().unwrap()+=1;
++                } else { bypassed+=1; }
++                continue;
++            }
++        }
++        let c=clause_row(&p.clauses,recipes,index);
+@@ -452,0 +468,32 @@
++    }
++    if !sources.is_empty() {
++        // Every source descriptor contributes four parity rows. A variable
++        // with exactly four incidences therefore cannot be in any extra row
++        // of this scope. Preserve baseline's lowest eligible variable, row
++        // masks, and ordinal; the named output need not be the weighted one.
++        let incidence=shared.as_deref().unwrap();
++        let unequal=unequal.as_ref().unwrap();
++        let mut reused=0;
++        for &(start,[z,a,b]) in sources {
++            deadline(d)?;
++            let scope=&scopes[start];
++            let Some(v)=scope.iter().copied().find(|&u|incidence[u][0]==4 && unequal[u-1])
++                else { continue };
++            let vset=|l:i32|usize::from(l<0)<<scope.binary_search(&(l.unsigned_abs() as usize)).unwrap();
++            let rows=[[-a,-b,-z],[a,b,-z],[a,-b,z],[-a,b,z]];
++            let forbidden=rows.into_iter().enumerate()
++                .map(|(i,row)|(start+i,row.into_iter().fold(0,|m,l|m|vset(l)))).collect();
++            let flip=usize::from((a<0)==(b<0))^1;
++            let parents=scope.iter().copied().filter(|&u|u!=v).collect();
++            sites.push(XorSite{v,parents,flip,forbidden});
++            reused+=1;
++        }
++        // Match the BTreeMap scope iteration order, including dense groups.
++        sites.sort_unstable_by_key(|site|{
++            let mut key=[site.v,site.parents[0],site.parents[1]];
++            key.sort_unstable();
++            key
++        });
++        if std::env::var_os("RESEARCH_ORDER_WITNESS").is_some() {
++            eprintln!("XOR_SOURCE_GROUP rows_bypassed={bypassed} reused={reused}");
++        }
+--- a/tests/and_recipe_source.rs
++++ b/tests/and_recipe_source.rs
+@@ -153,0 +154,27 @@
++
++#[test]
++fn source_group_admission_preserves_weighted_non_output_and_extra_incidence() {
++    use rawmocs::{research_solve_prejoin_neutral_xor_filter as dense,
++                  research_solve_prejoin_and_xor_recipes as compact};
++    for a in [1_i32, -1] { for b in [2_i32, -2] {
++        for weights in [1_u32, 2, 3, 4, 5, 6, 7] {
++            for extra in [vec![],vec![3,4],vec![1,2,3],vec![2,2,4]] {
++                let mut cnf=vec![vec![-a,-b,-3],vec![a,b,-3],vec![a,-b,3],vec![-a,b,3],vec![4]];
++                if !extra.is_empty() { cnf.push(extra); }
++                // A second dense parity group remains on normal grouping.
++                cnf.extend([vec![-5,-6,-7],vec![5,6,-7],vec![5,-6,7],vec![-5,6,7],vec![5],vec![6]]);
++                let mut sparse=cnf.clone();
++                for row in &mut sparse[..4] {row.clear();}
++                let mut w:Vec<_>=(1..=3).filter(|&v| weights&(1<<(v-1))!=0)
++                    .map(|v|(v,"0.12345678901234567890123456789","-0.75")).collect();
++                w.push((7,"-2","0.4"));
++                let x=dense(7,cnf,&[],w.iter().copied(),Precision::Digits30,6000,None).unwrap();
++                let y=compact(7,sparse,&[],&[(0,[3,a,b])],w,Precision::Digits30,6000,None).unwrap();
++                assert_eq!((x.sat,x.real_mpfr().binary(),x.imag_mpfr().binary()),
++                           (y.sat,y.real_mpfr().binary(),y.imag_mpfr().binary()));
++                assert_eq!(x.diagnostics.research_xor_sites,y.diagnostics.research_xor_sites);
++                assert_eq!(x.diagnostics.research_xor_fallback_tables,y.diagnostics.research_xor_fallback_tables);
++            }
++        }
++    }}
++}

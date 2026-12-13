@@ -1,0 +1,75 @@
+--- a/src/factor_prejoin.rs
++++ b/src/factor_prejoin.rs
+@@ -2033,0 +2034 @@
++    let row_recipes=!PACKED && BINARY && std::env::var_os("RAWMOCS_RESEARCH_ROW_RECIPE_SCOUT").is_some();
+@@ -2132,0 +2134 @@
++        if row_recipes && direct {scout_row_recipes(op,&bucket,&flips,&pivots,d)?;}
+@@ -2609,0 +2612,54 @@
++type RowRecipe=(Option<(u32,u32)>,Option<(u32,u32)>);
++fn ordered_row_recipe(negative:Option<(u32,u32)>,positive:Option<(u32,u32)>)->RowRecipe {
++    (negative,positive)
++}
++
++fn recipe_all_labels(values:&[Cell<C>],d:Control<'_>)->Result<Option<Vec<u32>>,String> {
++    use std::{collections::HashMap,hash::BuildHasherDefault};
++    let mut registry=HashMap::with_hasher(BuildHasherDefault::<WordLabelHash>::default());
++    let mut next=1;
++    let mut labels=Vec::with_capacity(values.len());
++    for (i,v) in values.iter().enumerate() {
++        if i%256==0 {deadline(d)?;}
++        let label=match v {
++            None=>0,
++            Some(v) if !v.re.is_finite() || !v.im.is_finite()=>return Ok(None),
++            Some(v)=>*registry.entry((v.re.as_ord(),v.im.as_ord())).or_insert_with(||{
++                let id=next; next+=1; id
++            }),
++        };
++        labels.push(label);
++    }
++    Ok(Some(labels))
++}
++
++fn scout_row_recipes(op:&Op,bucket:&[Factor<C>],flips:&[Vec<usize>],pivots:&[usize],d:Control<'_>)->Result<(),String> {
++    use std::collections::HashSet;
++    let size=1usize<<op.out.len();
++    let cells=bucket[0].values.len()+bucket[1].values.len();
++    if !(1024..=8192).contains(&size) || cells>32768 {return Ok(());}
++    let Some(a)=recipe_all_labels(&bucket[0].values,d)? else {return Ok(());};
++    let Some(b)=recipe_all_labels(&bucket[1].values,d)? else {return Ok(());};
++    let mut rows=HashSet::new();
++    let mut cur=[0usize;2];
++    let mut present=0usize;
++    for m in 0..size {
++        if m%256==0 {deadline(d)?;}
++        let pair=|positive| {
++            let x=a[cur[0] | if positive {pivots[0]} else {0}];
++            let y=b[cur[1] | if positive {pivots[1]} else {0}];
++            (x!=0 && y!=0).then_some((x,y))
++        };
++        let key=ordered_row_recipe(pair(false),if op.pivot.is_some() {pair(true)} else {None});
++        if key.0.is_some() || key.1.is_some() {present+=1;rows.insert(key);}
++        if m+1<size {
++            let bit=(m+1).trailing_zeros() as usize;
++            cur[0]^=flips[0][bit];
++            cur[1]^=flips[1][bit];
++        }
++    }
++    eprintln!("ROW_RECIPES dst={} pivot={} rows={} present={} recipes={} input_cells={cells}",
++        op.dst,op.pivot.is_some(),size,present,rows.len());
++    Ok(())
++}
++
+@@ -2682,0 +2739,13 @@
++    #[test]
++    fn row_recipe_distinguishes_order_and_support() {
++        let d=(Instant::now()+Duration::from_secs(4)).into();
++        let p=Some((1,2)); let q=Some((3,4));
++        assert_ne!(ordered_row_recipe(p,q),ordered_row_recipe(q,p));
++        assert_ne!(ordered_row_recipe(p,None),ordered_row_recipe(None,p));
++        assert_ne!(ordered_row_recipe(None,None),ordered_row_recipe(Some((0,1)),None));
++        let r=|re,im|Some(C{re:Float::with_val(100,re),im:Float::with_val(100,im)});
++        let input=[r(2.0,-0.0),r(2.0,0.0),r(2.0,-0.0),None];
++        assert_eq!(recipe_all_labels(&input,d).unwrap().unwrap(),[1,2,1,0]);
++        assert!(recipe_all_labels(&[r(f64::INFINITY,0.0)],d).unwrap().is_none());
++    }
++

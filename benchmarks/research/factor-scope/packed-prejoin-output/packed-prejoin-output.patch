@@ -1,0 +1,234 @@
+--- a/src/factor_prejoin.rs
++++ b/src/factor_prejoin.rs
+@@ -1958,0 +1959,3 @@
++#[derive(Clone, Copy)]
++struct PackedPolicy { min: usize, max: usize, divisor: usize, witness: bool }
++
+@@ -1966,0 +1970,24 @@
++    let requested = !cfg!(feature = "m1-last-use-reuse") && bits <= 512
++        && LIVE.saturating_sub(p.cost.peak) >= 65_536
++        && std::env::var_os("RAWMOCS_RESEARCH_PACKED_OUTPUT").is_some()
++        && std::env::var_os("RAWMOCS_RESEARCH_ORDERED_PRODUCTS").is_none()
++        && std::env::var_os("RAWMOCS_RESEARCH_LABEL_RECIPE_SCOUT").is_none()
++        && std::env::var_os("RAWMOCS_RESEARCH_VALUE_CARDINALITY_SCOUT").is_none()
++        && std::env::var_os("RAWMOCS_RESEARCH_OUTPUT_SHAPE_SCOUT").is_none();
++    let policy=PackedPolicy {min:1024,max:8192,divisor:4,
++        witness:requested && std::env::var_os("RAWMOCS_RESEARCH_PACKED_WITNESS").is_some()};
++    if requested {
++        execute_impl_storage::<BINARY,true>(fs,scalar,p,bits,d,diagnostics,policy)
++    } else {
++        execute_impl_storage::<BINARY,false>(fs,scalar,p,bits,d,diagnostics,policy)
++    }
++}
++
++fn execute_impl_storage<const BINARY: bool,const PACKED: bool>(
++    fs: Vec<Factor<R>>, scalar: Cell<R>, p: &Plan, bits: u32, d: Control<'_>,
++    diagnostics: &mut SolveDiagnostics, policy: PackedPolicy,
++) -> Result<Cell<C>, String> {
++    // Dense admission, work accounting and factor ownership are unchanged.
++    // For accepted packed outputs the corresponding dense table is empty;
++    // the side map owns its MPFR values until all reads finish.
++    let mut packed_tables=BTreeMap::<usize,PackedRows>::new();
+@@ -2018,0 +2046,7 @@
++        let packed_inputs = if PACKED && !packed_tables.is_empty() {
++            op.ids.iter().map(|i|packed_tables.remove(i)).collect::<Vec<_>>()
++        } else { Vec::new() };
++        if PACKED && policy.witness {
++            let count=packed_inputs.iter().flatten().count();
++            if count!=0 { eprintln!("PACKED_CONSUME dst={} tables={count}",op.dst); }
++        }
+@@ -2105,0 +2140,4 @@
++        let mut packed_output = if PACKED && packed_tables.len()<4
++            && size > 1 && size >= policy.min && size <= policy.max {
++            Some(PackedOutput::new(size,(size/policy.divisor) as u32))
++        } else { None };
+@@ -2107 +2145 @@
+-        let mut values = Vec::with_capacity(size);
++        let mut values = if packed_output.is_some() {Vec::new()} else {Vec::with_capacity(size)};
+@@ -2114 +2152 @@
+-        let mut reuse = if reuse_fits && direct && size >= 1024
++        let mut reuse = if !PACKED && reuse_fits && direct && size >= 1024
+@@ -2126 +2164 @@
+-            if m % 4096 == 0 {
++            if m % (if PACKED {256} else {4096}) == 0 {
+@@ -2129,0 +2168,6 @@
++                let input = |i:usize,j:usize| -> Option<&C> {
++                    if PACKED {
++                        if let Some(Some(packed))=packed_inputs.get(i) {return packed.get(j);}
++                    }
++                    bucket[i].values[j].as_ref()
++                };
+@@ -2133,2 +2177,2 @@
+-                    let a = &bucket[0].values[ai];
+-                    let b = &bucket[1].values[bi];
++                    let a = input(0,ai);
++                    let b = input(1,bi);
+@@ -2144 +2188,4 @@
+-                    return binary_branch(&mut scratch, x, a, b);
++                    return match (a,b) {
++                        (Some(a),Some(b))=>{scratch.multiply_pair(x,a,b); true}
++                        _=>false,
++                    };
+@@ -2148,2 +2195,2 @@
+-                for (i, f) in bucket.iter().enumerate() {
+-                    let Some(y) = &f.values[indices[i] | if positive { pivots[i] } else { 0 }]
++                for i in 0..bucket.len() {
++                    let Some(y) = input(i,indices[i] | if positive { pivots[i] } else { 0 })
+@@ -2168,0 +2216,20 @@
++            let emitted = PACKED && packed_output.as_mut().is_some_and(|out|
++                out.push(result,result.map_or(0,packed_fingerprint)).is_ok());
++            if !emitted {
++                if PACKED {
++                    if let Some(out)=packed_output.take() {
++                        if policy.witness {
++                            eprintln!("PACKED_FALLBACK dst={} rows={} prefix={} unique={}",
++                                op.dst,size,m,out.values.len());
++                        }
++                        let rows=out.finish();
++                        let mut restored=Vec::with_capacity(size);
++                        // The row failing admission is still in scratch. Restore
++                        // only the already-emitted prefix, then write that row once.
++                        for j in 0..m {
++                            if j%256==0 { deadline(d)?; }
++                            restored.push(rows.get(j).map(|x|recycle_copy(&mut recycle,x)));
++                        }
++                        values=restored;
++                    }
++                }
+@@ -2203,0 +2271 @@
++            }
+@@ -2211 +2279,15 @@
+-        live = live + size - bucket.iter().map(|f| f.values.len()).sum::<usize>();
++        let consumed = if PACKED {
++            bucket.iter().enumerate().map(|(i,f)| {
++                packed_inputs.get(i).and_then(Option::as_ref).map_or(f.values.len(),|r|r.row.len())
++            }).sum::<usize>()
++        } else { bucket.iter().map(|f|f.values.len()).sum::<usize>() };
++        live = live + size - consumed;
++        if PACKED {
++            if let Some(out)=packed_output {
++                if policy.witness {
++                    eprintln!("PACKED_OUTPUT dst={} rows={} unique={} capacity={}",
++                        op.dst,out.row.len(),out.values.len(),out.values.capacity());
++                }
++                packed_tables.insert(op.dst,out.finish());
++            }
++        }
+@@ -2240,0 +2323,6 @@
++        if PACKED {
++            for c in packed_inputs.into_iter().flatten().flat_map(|f|f.values) {
++                if recycle.len()==recycle_cap { break; }
++                recycle.push(c);
++            }
++        }
+@@ -2308,0 +2397 @@
++    if !packed_tables.is_empty() { return Err("uneliminated packed output".into()); }
+@@ -2520,0 +2610,71 @@
++fn packed_fingerprint(v:&C)->u64 {
++    use std::hash::{Hash, Hasher};
++    let mut h=WordLabelHash::default();
++    (v.re.as_ord(),v.im.as_ord()).hash(&mut h);
++    h.finish()
++}
++
++struct PackedOutput {
++    row: Vec<u32>,
++    values: Vec<C>,
++    head: std::collections::HashMap<u64,u32>,
++    next: Vec<u32>,
++    cap: u32,
++}
++
++struct PackedRows {
++    row: Vec<u32>,
++    values: Vec<C>,
++}
++
++impl PackedOutput {
++    fn new(rows: usize, cap: u32) -> Self {
++        Self {
++            row:Vec::with_capacity(rows),
++            values:Vec::new(),
++            head:std::collections::HashMap::new(),
++            next:Vec::new(),
++            cap,
++        }
++    }
++
++    // The caller retains the value on rejection; no state changes until
++    // support/equality and bounded admission are resolved.
++    fn push(&mut self, value:Option<&C>, fingerprint:u64) -> Result<(),()> {
++        let Some(v)=value else { self.row.push(0); return Ok(()); };
++        if !v.re.is_finite() || !v.im.is_finite() { return Err(()); }
++        let head=self.head.get(&fingerprint).copied().unwrap_or(0);
++        let mut id=head;
++        while let Some(i)=id.checked_sub(1) {
++            let i=i as usize;
++            let a=&self.values[i];
++            if a.re.as_ord()==v.re.as_ord() && a.im.as_ord()==v.im.as_ord() {
++                self.row.push(id);
++                return Ok(());
++            }
++            id=self.next[i];
++        }
++        if self.values.len() >= self.cap as usize { return Err(()); }
++        self.values.push(v.clone());
++        id=self.values.len() as u32;
++        self.next.push(head);
++        self.head.insert(fingerprint,id);
++        self.row.push(id);
++        Ok(())
++    }
++
++    fn finish(self) -> PackedRows {
++        PackedRows {row:self.row, values:self.values}
++    }
++}
++
++impl PackedRows {
++    fn get(&self,index:usize)->Option<&C> {
++        self.row[index].checked_sub(1).map(|id| &self.values[id as usize])
++    }
++    #[cfg(test)]
++    fn into_dense(self)->Vec<Cell<C>> {
++        (0..self.row.len()).map(|i| self.get(i).cloned()).collect()
++    }
++}
++
+@@ -2523,0 +2684,27 @@
++    fn packed_output_exact_support_collision_and_abort() {
++        let mut out=PackedOutput::new(8,2);
++        let cell=|real,imag|Some(C {re:Float::with_val(100,real),im:Float::with_val(100,imag)});
++        let src=[None,cell(2.0,-0.0),cell(2.0,0.0),cell(2.0,-0.0),None];
++        // Force one fingerprint, not just two hash-map bucket collisions.
++        for a in &src { assert!(out.push(a.as_ref(),17).is_ok()); }
++        let refused=cell(3.0,0.0);
++        assert!(out.push(refused.as_ref(),17).is_err());
++        assert!(out.push(cell(f64::INFINITY,0.0).as_ref(),17).is_err());
++        assert_eq!(out.row.len(),src.len());
++        assert_eq!(out.values.len(),2);
++        let mut dense=out.finish().into_dense();
++        dense.push(refused);
++        assert_eq!(dense.len(),6);
++        for (actual,expected) in dense.iter().zip(src.iter().chain([cell(3.0,0.0)].iter())) {
++            match (actual,expected) {
++                (None,None)=>(),
++                (Some(a),Some(b))=>{
++                    assert_eq!(a.re.as_ord(),b.re.as_ord());
++                    assert_eq!(a.im.as_ord(),b.im.as_ord());
++                }
++                _=>panic!("lost support"),
++            }
++        }
++    }
++
++    #[test]
+@@ -2815,0 +3003,8 @@
++                for divisor in [1,4] {
++                    let packed = execute_impl_storage::<true,true>(
++                        fs.clone(),Some(one()),&plan,bits,d,&mut SolveDiagnostics::legacy(),
++                        PackedPolicy {min:2,max:8,divisor,witness:false},
++                    ).unwrap().unwrap();
++                    assert_eq!(packed.re.as_ord(),on.re.as_ord());
++                    assert_eq!(packed.im.as_ord(),on.im.as_ord());
++                }

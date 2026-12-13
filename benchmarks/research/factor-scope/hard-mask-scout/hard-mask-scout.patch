@@ -1,0 +1,24 @@
+--- a/src/factor_prejoin.rs
++++ b/src/factor_prejoin.rs
+@@ -638,0 +639,2 @@
++    let mut unit_scout_ids = BTreeSet::new();
++    let (mut unit_buckets, mut unit_slots, mut unit_mixed_next, mut unit_tail, mut pure_only, mut width_blocked) = (0usize,0usize,0usize,0usize,0usize,0usize);
+@@ -984,0 +987,7 @@
++        let unit_candidate = if virtual_hard && trace {
++            unit_mixed_next += ids.iter().filter(|id| unit_scout_ids.remove(*id)).count();
++            let pure = !ids.is_empty() && ids.iter().all(|id| matches!(pending.get(id),Some(XorDeferred::HardClause{..})));
++            if pure { pure_only += 1; }
++            if pure && out.len() > 6 { width_blocked += 1; }
++            pure && out.len() <= 6 && lowered.is_none() && prepared.is_none()
++        } else { false };
+@@ -1022,0 +1032,7 @@
++        if unit_candidate {
++            unit_buckets += 1;
++            if !f.scope.is_empty() {
++                unit_slots += f.values.len();
++                unit_scout_ids.insert(next);
++            }
++        }
+@@ -1067,0 +1084,2 @@
++        unit_tail += unit_scout_ids.len();
++        eprintln!("HARD_MASK_SCOUT pure={pure_only} cap_rejected={width_blocked} eligible={unit_buckets} dense_cells={unit_slots} consumed_locally={unit_mixed_next} tail={unit_tail} steps={steps}");

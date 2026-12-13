@@ -1,0 +1,43 @@
+--- a/src/factor_prejoin.rs
++++ b/src/factor_prejoin.rs
+@@ -1193,6 +1193,10 @@
+     let (mut left, mut right) = (C::one(bits), C::one(bits));
+     let scope_trace = std::env::var("RAWMOCS_RESEARCH_SCOPE_TRACE").as_deref() == Ok("1");
+     let arithmetic_trace = std::env::var("RAWMOCS_RESEARCH_ARITH_TRACE").as_deref() == Ok("1");
++    // The default kernel uses no donors. Do not reinterpret reused storage
++    // from optional kernel features as a fresh Vec allocation.
++    let heap_trace = !cfg!(feature = "m1-last-use-reuse")
++        && std::env::var("RAWMOCS_RESEARCH_HEAP_TRACE").as_deref() == Ok("1");
+     fn classify_mul(a: &C, b: &C) -> usize {
+         if (a.re == 0 && a.im == 0) || (b.re == 0 && b.im == 0) { 0 }
+         else if (a.re == 1 && a.im == 0) || (b.re == 1 && b.im == 0) { 1 }
+@@ -1265,6 +1269,7 @@
+                 binary_join_visits += size;
+             }
+         }
++        let alloc_start = heap_trace.then(Instant::now);
+         #[cfg(not(feature = "m2-buffer-reuse"))]
+         let mut values = Vec::with_capacity(size);
+         #[cfg(feature = "m2-buffer-reuse")]
+@@ -1273,6 +1278,9 @@
+         } else {
+             Vec::with_capacity(size)
+         };
++        let alloc_ns = alloc_start.map(|t| t.elapsed().as_nanos());
++        let pool_before = if heap_trace { recycle.len() } else { 0 };
++        let loop_start = heap_trace.then(Instant::now);
+         let mut arithmetic = [0usize; 5];
+         for m in 0..size {
+             if m % 4096 == 0 {
+@@ -1358,6 +1366,11 @@
+                 }
+             }
+         }
++        if let Some(alloc_ns) = alloc_ns {
++            let loop_ns = loop_start.expect("heap measurement timer").elapsed().as_nanos();
++            eprintln!("PREJOIN_HEAP index={op_index} slots={} table_bytes={} reuse={} alloc_ns={alloc_ns} loop_ns={loop_ns}",
++                values.len(), values.capacity() * std::mem::size_of::<Cell<C>>(), pool_before - recycle.len());
++        }
+         if arithmetic_trace {
+             eprintln!("PREJOIN_ARITH index={op_index} pivot={} inputs={} direct={direct} zeros={} identity={} cmul={} absent={} merges={}",
+                       op.pivot.is_some(), bucket.len(), arithmetic[0], arithmetic[1],

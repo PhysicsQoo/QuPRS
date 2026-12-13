@@ -7,4 +7,6 @@
 
 For a separate arithmetic diagnostic, apply `prejoin-arithmetic.patch` **after** the scope patch and enable both `RAWMOCS_RESEARCH_ARITH_TRACE=1` and `RAWMOCS_RESEARCH_SCOPE_TRACE=1`. Run `python arithmetic.py TRACE.log ...`. Full complex products count actual scratch-kernel calls not shortened by zero or identity; absent is a support miss, not numeric zero. Partial generic branches may perform work before an absent factor. The extra counting and trace are excluded from timing.
 
+Apply `prejoin-allocation.patch` after the arithmetic patch. For each case, save one arithmetic trace as `CASE-arith.log` and three **separate** `RAWMOCS_RESEARCH_HEAP_TRACE=1` runs as `CASE-heap-{1,2,3}.log`; arithmetic and heap timing should not be enabled in the same run. Then run `python io_summary.py CASE ...`. Reads/writes are logical factor cells. The allocator timing covers the dense output Vec reservation only; it does not include GMP allocations or quantify memory-bus traffic. The per-operation loop time includes arithmetic, support checks and writes and is diagnostic only.
+
 No routing decisions, automatic rewrite, or default changes.

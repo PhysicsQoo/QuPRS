@@ -1,0 +1,53 @@
+--- a/src/factor_prejoin.rs
++++ b/src/factor_prejoin.rs
+@@ -1525,6 +1525,9 @@
+     let cache_fill=policy.0.is_some() && std::env::var_os("RAWMOCS_RESEARCH_EXACT_FILL_CACHE").as_deref()
+         == Some(std::ffi::OsStr::new("1"));
+     let mut scores=cache_fill.then(||vec![0usize;vars.len()]);
++    let cache_pair_unions=MASK_PAIRS &&
++        std::env::var_os("RAWMOCS_RESEARCH_CACHE_BUCKET_UNIONS").as_deref()
++            == Some(std::ffi::OsStr::new("1"));
+     let mut dirty=active;
+     let (mut recalculated,mut possible)=(0usize,0usize);
+     while active.count() != 0 {
+@@ -1583,11 +1586,26 @@
+                 pair_masks.push(m);
+             }
+         }
++        // Slots belong to immutable scope masks, not current bucket indices.
++        // Keep the original i,j scan order for exact tie-breaking.
++        let use_pair_cache=cache_pair_unions && (8..=16).contains(&bucket.len());
++        let mut pair_union_cache=use_pair_cache.then(||[[u8::MAX;32];32]);
++        let mut pair_slots=use_pair_cache.then(||(0..bucket.len()).collect::<Vec<_>>());
++        let mut next_slot=bucket.len();
+         while bucket.len() > 2 {
+             let mut best = None;
+             for i in 0..bucket.len() {
+                 for j in i + 1..bucket.len() {
+-                    let n = if MASK_PAIRS {
++                    let n = if let Some(cache)=pair_union_cache.as_mut() {
++                        let slots=pair_slots.as_ref().expect("pair cache slots");
++                        let entry=&mut cache[slots[i]][slots[j]];
++                        if *entry==u8::MAX {
++                            let score=pair_masks[i].union_count(pair_masks[j]);
++                            debug_assert!(score<=WIDTH+1);
++                            *entry=score as u8;
++                        }
++                        usize::from(*entry)
++                    } else if MASK_PAIRS {
+                         pair_masks[i].union_count(pair_masks[j])
+                     } else {
+                         bucket[i].1.union(&bucket[j].1).count()
+@@ -1606,6 +1624,12 @@
+             }
+             let (ib, b) = bucket.remove(j);
+             let (ia, a) = bucket.remove(i);
++            if let Some(slots)=pair_slots.as_mut() {
++                slots.remove(j);
++                slots.remove(i);
++                slots.push(next_slot);
++                next_slot+=1;
++            }
+             if MASK_PAIRS {
+                 let b = pair_masks.remove(j);
+                 let mut a = pair_masks.remove(i);

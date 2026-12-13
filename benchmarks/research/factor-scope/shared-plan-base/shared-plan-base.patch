@@ -1,0 +1,98 @@
+--- a/src/factor_prejoin.rs
++++ b/src/factor_prejoin.rs
+@@ -1460,14 +1460,20 @@
+ ) -> Result<Option<Plan>, String> {
+     plan_shapes::<N, MASK_PAIRS>(fs.iter().map(|f| (f.scope.as_slice(), f.values.len())), nodes, policy, retained, d)
+ }
+-fn plan_shapes<'a, const N: usize, const MASK_PAIRS: bool>(
+-    fs: impl Iterator<Item=(&'a [usize], usize)> + Clone,
++#[derive(Clone)]
++struct PlanBase<const N: usize> {
++    scopes: BTreeMap<usize,Scope>,
++    vars: Vec<usize>,
++    graph: Vec<Mask<N>>,
++    active: Mask<N>,
++    live: usize,
++}
++
++fn prepare_plan_base<'a, const N: usize>(
++    fs: impl Iterator<Item=(&'a [usize],usize)> + Clone,
+     nodes: &Scope,
+-    policy: (Option<usize>, bool),
+-    retained: usize,
+-    d: Control<'_>,
+-) -> Result<Option<Plan>, String> {
+-    let mut scopes: BTreeMap<usize, Scope> = fs.clone().enumerate()
++) -> Result<PlanBase<N>,String> {
++    let scopes: BTreeMap<usize, Scope> = fs.clone().enumerate()
+         .map(|(i, (scope, _))| (i, scope.iter().copied().collect())).collect();
+     let vars: Vec<_> = nodes.iter().copied().collect();
+     if vars.len() > 64 * N || vars.len() > RESIDUAL_CAP {
+@@ -1489,7 +1495,26 @@
+             graph[i].union(nb);
+         }
+     }
+-    let mut live = fs.map(|(_, n)| n).sum::<usize>();
++    let live = fs.map(|(_, n)| n).sum::<usize>();
++    Ok(PlanBase { scopes, vars, graph, active, live })
++}
++
++
++fn plan_shapes<'a, const N: usize, const MASK_PAIRS: bool>(
++    fs: impl Iterator<Item=(&'a [usize], usize)> + Clone,
++    nodes: &Scope,
++    policy: (Option<usize>, bool),
++    retained: usize,
++    d: Control<'_>,
++) -> Result<Option<Plan>, String> {
++    let base=prepare_plan_base::<N>(fs,nodes)?;
++    plan_from_base::<N,MASK_PAIRS>(base,policy,retained,d)
++}
++
++fn plan_from_base<const N: usize,const MASK_PAIRS: bool>(
++    base: PlanBase<N>, policy: (Option<usize>,bool), retained: usize, d: Control<'_>,
++) -> Result<Option<Plan>,String> {
++    let PlanBase { mut scopes,vars,mut graph,mut active,mut live }=base;
+     let extra = retained + live;
+     let mut cost = Cost {
+         peak: live + extra,
+@@ -1657,6 +1682,8 @@
+     masks: &BTreeMap<usize, usize>, skipped: &mut usize,
+     mut borrowed: Option<(bool, &mut BorrowMetrics)>, defer_pairs: bool,
+ ) -> Result<Selected, String> {
++    let reuse_base = std::env::var_os("RAWMOCS_RESEARCH_SHARED_PLAN_BASE").as_deref()
++        == Some(std::ffi::OsStr::new("1"));
+     let retained = fs.iter().map(|f| f.values.len()).sum::<usize>();
+     let rank_cut_pair_vars = || {
+         let mut high: Vec<_> = nodes.iter().copied().collect();
+@@ -1721,9 +1748,29 @@
+                     f = Vec::new();
+                 }
+                 let mut leaf: Option<Plan> = None;
++                let plan_input=|| {
++                    let dense=masks.is_empty() && !use_borrow;
++                    let factors=f.iter().map(|f| (f.scope.as_slice(),f.values.len()));
++                    let scopes=shapes.iter().map(|(s,n)| (s.as_slice(),*n));
++                    factors.filter(move|_|dense).chain(scopes.filter(move|_|!dense))
++                };
++                let base1=if reuse_base && ns.len()<=64 {
++                    deadline(d)?;
++                    Some(prepare_plan_base::<1>(plan_input(),&ns)?)
++                } else {None};
++                let base4=if reuse_base && ns.len()>64 {
++                    deadline(d)?;
++                    Some(prepare_plan_base::<4>(plan_input(),&ns)?)
++                } else {None};
+                 for p in [Some(0), Some(4), None] {
+                     for reverse in [true, false] {
+-                        let candidate = if masks.is_empty() && !use_borrow {
++                        let candidate = if let Some(base)=base1.as_ref() {
++                            deadline(d)?;
++                            plan_from_base::<1,true>(base.clone(),(p,reverse),retained,d)?
++                        } else if let Some(base)=base4.as_ref() {
++                            deadline(d)?;
++                            plan_from_base::<4,true>(base.clone(),(p,reverse),retained,d)?
++                        } else if masks.is_empty() && !use_borrow {
+                             plan(&f, &ns, (p, reverse), retained, d)?
+                         } else {
+                             let iter = shapes.iter().map(|(s, n)| (s.as_slice(), *n));

@@ -1,0 +1,72 @@
+--- a/src/factor_prejoin.rs
++++ b/src/factor_prejoin.rs
+@@ -1846,6 +1846,23 @@
+         im: Float::with_val(bits, b),
+     })
+ }
++// An exactly represented integer avoids the general rational conversion.
++fn exact_small_integer_float(x: Rational, bits: u32) -> Float {
++    if x.denom() == &1 {
++        if let Some(n) = x.numer().to_i32() {
++            return Float::with_val(bits, n);
++        }
++    }
++    Float::with_val(bits, x)
++}
++
++fn mpfr_initial_integer(x: Cell<R>, bits: u32) -> Cell<C> {
++    x.map(|(a,b)| C {
++        re: exact_small_integer_float(a, bits),
++        im: exact_small_integer_float(b, bits),
++    })
++}
++
+ struct Scratch([Float; 4]);
+ impl Scratch {
+     fn new(bits: u32) -> Self {
+@@ -2125,6 +2142,14 @@
+     let recipe_requested=PACKED && !cfg!(feature="m2-buffer-reuse")
+         && std::env::var_os("RAWMOCS_RESEARCH_RECIPE_PACK").is_some();
+     let recipe_witness=recipe_requested && std::env::var_os("RAWMOCS_RESEARCH_RECIPE_PACK_WITNESS").is_some();
++    let convert_initial: fn(Cell<R>, u32) -> Cell<C> =
++        if std::env::var_os("RAWMOCS_RESEARCH_EXACT_INTEGER_INGRESS").as_deref()
++            == Some(std::ffi::OsStr::new("1"))
++        {
++            mpfr_initial_integer
++        } else {
++            mpfr
++        };
+     let mut tables: BTreeMap<usize, Factor<C>> = fs
+         .into_iter()
+         .enumerate()
+@@ -2133,7 +2158,7 @@
+                 i,
+                 Factor {
+                     scope: f.scope,
+-                    values: f.values.into_iter().map(|x| mpfr(x, bits)).collect(),
++                    values: f.values.into_iter().map(|x| convert_initial(x, bits)).collect(),
+                 },
+             )
+         })
+@@ -3544,6 +3569,21 @@
+                 }
+             }
+         }
++    }
++
++    #[test]
++    fn exact_initial_integer_conversion_matches_rational_conversion() {
++        for bits in [2, 13, 64, 100, 299, 432] {
++            for n in [i32::MIN as i64 - 1,i32::MIN as i64,-137,-1,0,1,137,i32::MAX as i64,i32::MAX as i64+1] {
++                for d in [1, 2, 3, 7, 128] {
++                    let x = Rational::from((n, d));
++                    assert_eq!(
++                        exact_small_integer_float(x.clone(), bits).as_ord(),
++                        Float::with_val(bits, x).as_ord()
++                    );
++                }
++            }
++        }
+     }
+ 
+     // A selector-dependent clique forces a genuine planner cut at the

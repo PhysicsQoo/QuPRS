@@ -1,0 +1,107 @@
+--- a/src/factor_prejoin.rs
++++ b/src/factor_prejoin.rs
+@@ -2103,7 +2103,7 @@
+ }
+ 
+ #[derive(Clone, Copy)]
+-struct PackedPolicy { min: usize, max: usize, divisor: usize, witness: bool }
++struct PackedPolicy { min: usize, max: usize, divisor: usize, witness: bool, input_ones: bool, output: bool }
+ 
+ fn execute_impl_diagnostic<const BINARY: bool>(
+     fs: Vec<Factor<R>>,
+@@ -2115,14 +2115,17 @@
+ ) -> Result<Cell<C>, String> {
+     let recipe = std::env::var_os("RAWMOCS_RESEARCH_RECIPE_PACK").is_some()
+         && !cfg!(feature = "m2-buffer-reuse");
++    let input_ones = std::env::var_os("RAWMOCS_RESEARCH_PACKED_HARD_INPUT").as_deref()
++        == Some(std::ffi::OsStr::new("1"));
++    let output = std::env::var_os("RAWMOCS_RESEARCH_PACKED_OUTPUT").is_some();
+     let requested = !cfg!(feature = "m1-last-use-reuse") && bits <= 512
+         && LIVE.saturating_sub(p.cost.peak) >= 65_536
+-        && (recipe || std::env::var_os("RAWMOCS_RESEARCH_PACKED_OUTPUT").is_some())
++        && (recipe || output || input_ones)
+         && std::env::var_os("RAWMOCS_RESEARCH_ORDERED_PRODUCTS").is_none()
+         && std::env::var_os("RAWMOCS_RESEARCH_LABEL_RECIPE_SCOUT").is_none()
+         && std::env::var_os("RAWMOCS_RESEARCH_VALUE_CARDINALITY_SCOUT").is_none()
+         && std::env::var_os("RAWMOCS_RESEARCH_OUTPUT_SHAPE_SCOUT").is_none();
+-    let policy=PackedPolicy {min:1024,max:8192,divisor:4,
++    let policy=PackedPolicy {min:1024,max:8192,divisor:4,input_ones,output,
+         witness:requested && std::env::var_os("RAWMOCS_RESEARCH_PACKED_WITNESS").is_some()};
+     if requested {
+         execute_impl_storage::<BINARY,true>(fs,scalar,p,bits,d,diagnostics,policy)
+@@ -2150,20 +2153,43 @@
+         } else {
+             mpfr
+         };
+-    let mut tables: BTreeMap<usize, Factor<C>> = fs
+-        .into_iter()
+-        .enumerate()
+-        .map(|(i, f)| {
+-            (
+-                i,
+-                Factor {
+-                    scope: f.scope,
+-                    values: f.values.into_iter().map(|x| convert_initial(x, bits)).collect(),
+-                },
+-            )
+-        })
+-        .collect();
+-    let mut live = tables.values().map(|f| f.values.len()).sum::<usize>();
++    let mut live = 0usize;
++    let (mut input_tables,mut input_slots,mut saved_cells)=(0usize,0usize,0usize);
++    let mut tables: BTreeMap<usize, Factor<C>> = if PACKED && policy.input_ones {
++        fs.into_iter().enumerate().map(|(i,f)| -> Result<_,String> {
++        live += f.values.len();
++        let mut values = None;
++        if PACKED && policy.input_ones && !f.scope.is_empty()
++            && (4..=256).contains(&f.values.len()) && input_slots+f.values.len()<=1024 {
++            if i%64==0 { deadline(d)?; }
++            let mut ones=0;
++            let only_identity=f.values.iter().flatten().all(|(re,im)| {
++                let is_one=re==&1 && im==&0;
++                ones+=usize::from(is_one);
++                is_one
++            });
++            if only_identity && ones>=4 {
++                let row=f.values.iter().map(|v|u32::from(v.is_some())).collect();
++                packed_tables.insert(i,PackedRows { row, values:vec![C::one(bits)] });
++                input_tables+=1;
++                input_slots+=f.values.len();
++                saved_cells+=ones-1;
++                values=Some(Vec::new());
++            }
++        }
++        let values=values.unwrap_or_else(||f.values.into_iter().map(|x| convert_initial(x,bits)).collect());
++        Ok((i, Factor {scope:f.scope, values}))
++    }).collect::<Result<_,_>>()?
++    } else {
++        let tables:BTreeMap<_,_> = fs.into_iter().enumerate().map(|(i,f)| (
++            i, Factor { scope:f.scope, values:f.values.into_iter().map(|x|convert_initial(x,bits)).collect() }
++        )).collect();
++        live=tables.values().map(|f|f.values.len()).sum();
++        tables
++    };
++    if PACKED && policy.input_ones && std::env::var_os("RAWMOCS_RESEARCH_PACKED_HARD_INPUT_WITNESS").is_some() {
++        eprintln!("PACKED_HARD_INPUT tables={input_tables} slots={input_slots} avoided_mpfr_complex_cells={saved_cells}");
++    }
+     let mut cost = Cost {
+         peak: live + p.extra,
+         ..Cost::default()
+@@ -2304,7 +2330,7 @@
+                 binary_join_visits += size;
+             }
+         }
+-        let mut packed_output = if PACKED && !recipe_requested && packed_tables.len()<4
++        let mut packed_output = if PACKED && policy.output && !recipe_requested && packed_tables.len()<4
+             && size > 1 && size >= policy.min && size <= policy.max {
+             Some(PackedOutput::new(size,(size/policy.divisor) as u32))
+         } else { None };
+@@ -3452,7 +3478,7 @@
+                 for divisor in [1,4] {
+                     let packed = execute_impl_storage::<true,true>(
+                         fs.clone(),Some(one()),&plan,bits,d,&mut SolveDiagnostics::legacy(),
+-                        PackedPolicy {min:2,max:8,divisor,witness:false},
++                        PackedPolicy {min:2,max:8,divisor,witness:false,input_ones:false,output:true},
+                     ).unwrap().unwrap();
+                     assert_eq!(packed.re.as_ord(),on.re.as_ord());
+                     assert_eq!(packed.im.as_ord(),on.im.as_ord());

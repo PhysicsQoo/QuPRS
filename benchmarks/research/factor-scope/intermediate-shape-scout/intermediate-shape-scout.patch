@@ -1,0 +1,89 @@
+--- a/src/factor_prejoin.rs
++++ b/src/factor_prejoin.rs
+@@ -1885,0 +1886,4 @@
++    let shape_scout=std::env::var_os("RAWMOCS_RESEARCH_OUTPUT_SHAPE_SCOUT").is_some();
++    let mut outputs=0usize;
++    let recipe_scout=std::env::var_os("RAWMOCS_RESEARCH_LABEL_RECIPE_SCOUT").is_some();
++    let value_scout=std::env::var_os("RAWMOCS_RESEARCH_VALUE_CARDINALITY_SCOUT").is_some();
+@@ -1941,0 +1946,32 @@
++        if recipe_scout && size >=1024 && bucket.len()==2 {
++            use std::collections::{HashMap,HashSet};
++            let mut n=0;
++            let labels:Vec<Vec<Option<(usize,bool)>>> = bucket.iter().map(|f| {
++                let mut registry=HashMap::new();
++                f.values.iter().map(|cell| cell.as_ref().and_then(|x| {
++                    if !x.re.is_finite() || !x.im.is_finite(){return None;}
++                    let fast=(x.re==0 && x.im==0) || (x.re==1 && x.im==0);
++                    let key=(x.re.as_ord(),x.im.as_ord());
++                    let id=*registry.entry(key).or_insert_with(||{let id=n;n+=1;id});
++                    Some((id,fast))
++                })).collect()
++            }).collect();
++            let mut recipes=HashSet::new();
++            let (mut full,mut live)=(0usize,0usize);
++            let mut cur=[0usize;2];
++            for m in 0..size {
++                for pos in 0..(if op.pivot.is_some(){2}else{1}) {
++                    let off=if pos==0 {[0,0]} else {[pivots[0],pivots[1]]};
++                    if let (Some((a,fa)),Some((b,fb)))=(labels[0][cur[0]|off[0]],labels[1][cur[1]|off[1]]) {
++                        live+=1;
++                        if !fa && !fb {full+=1; recipes.insert((a,b));}
++                    }
++                }
++                if m+1<size {
++                    let bit=(m+1).trailing_zeros() as usize;
++                    cur[0]^=flips[0][bit];
++                    cur[1]^=flips[1][bit];
++                }
++            }
++            eprintln!("LABEL_RECIPES dst={} slots={size} live={live} full={full} unique={} values={n} input_cells={}",op.dst,recipes.len(),labels.iter().map(Vec::len).sum::<usize>());
++        }
+@@ -2044,0 +2081 @@
++        let bucket_arity=bucket.len();
+@@ -2055,0 +2093,44 @@
++        if shape_scout && values.len() >= 32 {
++            outputs+=1;
++            // Do not collapse signed zero or near-equal MPFR values.
++            let same = |a:&Cell<C>,b:&Cell<C>| match (a,b) {
++                (None,None)=>true,
++                (Some(a),Some(b))=>{
++                    let part=|x:&Float,y:&Float| x.is_finite() && y.is_finite() && x==y
++                        && x.is_sign_negative()==y.is_sign_negative();
++                    part(&a.re,&b.re) && part(&a.im,&b.im)
++                },
++                _=>false,
++            };
++            let mut active=values.len()-1;
++            let mut probes=0usize;
++            for j in (0..op.out.len()).rev() {
++                let bit=1<<j;
++                let other=active^bit;
++                let mut row:usize=0;
++                loop {
++                    probes+=1;
++                    if !same(&values[row], &values[row|bit]) {break;}
++                    if row==other { active=other; break; }
++                    row=row.wrapping_sub(other)&other;
++                }
++            }
++            let present=values.iter().filter(|v|v.is_some()).count();
++            eprintln!("OUTPUT_SHAPE dst={} arity={} pivot={} slots={} present={} reduced={} probes={probes}",
++                op.dst,bucket_arity,op.pivot.is_some(),values.len(),present,1usize<<active.count_ones());
++        }
++        if value_scout && values.len() >= 1024 {
++            let mut distinct=BTreeSet::new();
++            let mut nonfinite=0;
++            let part=|x:&Float| {
++                if x == &0 { return Some((Integer::new(),0,x.is_sign_negative())); }
++                x.to_integer_exp().map(|(n,e)|(n,e,false))
++            };
++            for v in values.iter().flatten() {
++                match (part(&v.re),part(&v.im)) {
++                    (Some(a),Some(b))=>{distinct.insert((a,b));},
++                    _=>nonfinite+=1,
++                }
++            }
++            eprintln!("OUTPUT_CARDINALITY dst={} slots={} distinct={} nonfinite={nonfinite}",op.dst,values.len(),distinct.len());
++        }
+@@ -2063,0 +2145 @@
++    if shape_scout { eprintln!("OUTPUT_SHAPE_TOTAL {outputs}"); }

@@ -36,6 +36,7 @@ on:
       - '.github/scripts/test-ci-impact-reuse.cjs'
       - 'scripts/check_codspeed_shards.py'
       - 'scripts/install_linux_deps.sh'
+      - 'scripts/install_gpmc_release.py'
       - 'scripts/check_codspeed_walltime_handoff.py'
       - 'scripts/report_codspeed_cross_instrument.py'
       - 'test/test_codspeed_qasm261_simulation_additive.py'

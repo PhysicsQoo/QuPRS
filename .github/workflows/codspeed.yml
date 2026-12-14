@@ -25,6 +25,8 @@ on:
       - '.github/actions/run-codspeed/**'
       - 'scripts/*codspeed*.py'
       - 'scripts/codspeed-runner-pin.json'
+      - 'scripts/web/rawmocs-release.json' # Wheel SHA selects the measured solver.
+      - 'scripts/web/rawmocs-release.py'
       - '.github/scripts/ci-impact-reuse.cjs'
       - '.github/scripts/codspeed-pr-impact.cjs'
       - '.github/scripts/codspeed-attempt-evidence.cjs'

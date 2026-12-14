@@ -271,3 +271,24 @@ def test_adaptive_partition_accepts_new_and_retired_cases():
         adaptive_plan(changed + [changed[0]], [])
     with pytest.raises(ValueError):
         select_shard(changed, 5, plan=plan)
+
+
+def test_manifest_writer_rejects_gpmc_source_marker_mismatch(tmp_path, monkeypatch):
+    from scripts import gpmc_release_source_identity as identity
+    from scripts import install_gpmc_release as installer
+    from scripts import write_codspeed_sha_manifest as writer
+
+    monkeypatch.setattr(writer, "git", lambda *args: SHA)
+    marker = tmp_path / "release.txt"
+    monkeypatch.setattr(identity, "MANIFEST", marker)
+    pinned = installer.release_for("linux")[1]
+    marker.write_text("# " + pinned + "\n", encoding="ascii")
+    def write(path):
+        return writer.write_manifest(path, expected_sha=SHA,
+                                     family="solver-cpu", instrument="simulation")
+    assert write(tmp_path / "right.json")["gpmc_release_source_sha"] == pinned
+    marker.write_text("# " + ("0" * 39 + "1") + "\n", encoding="ascii")
+    rejected = tmp_path / "wrong.json"
+    with pytest.raises(ValueError, match="GPMC release source SHA mismatch"):
+        write(rejected)
+    assert not rejected.exists()

@@ -535,23 +535,21 @@ def stage_delivery(a,r,z,out,*,review_only=False):
 
 def stage_released_browser(release_dir,out,approval_path=None):
     from prepare_admitted_release import (approval,REQUEST_PATH,check_source_scope,source_delivery,
-                                          signed_tag,discover_candidate)
+                                          verify_staged_tag_provenance)
     a=approval(approval_path or REQUEST_PATH)
     data=(release_dir/"release-request.json").read_bytes()
     require(sha(data)==a["request"]["sha256"],"published request digest")
     r=json.loads(data)
     head=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()
-    exact_promotion=None
     if approval_path is not None and os.environ.get("GITHUB_EVENT_NAME")=="push":
-        # Recheck the same owner-signed promotion used by package admission.
-        # A standalone approval file or manual dispatch is not a substitute.
-        signed_tag(a["version"],head)
-        exact_promotion=discover_candidate(a["version"],head)["exact_promotion"]
-    check_source_scope(a,r,head,exact_promotion=exact_promotion)
+        verified_promotion=verify_staged_tag_provenance(a,r)
+    else:
+        check_source_scope(a,r,head)
+        verified_promotion=False
     d=check_receipt(a,r,(release_dir/"final-delivery-candidate.json").read_bytes())
     rev=d["browser"]["source_revision"]
     require(subprocess.check_output(["git","rev-parse",rev+"^{tree}"],text=True).strip()==r["engineering_tree"],"Browser engineering tree")
-    if exact_promotion is None:
+    if not verified_promotion:
         subprocess.run(["git","merge-base","--is-ancestor",rev,head],check=True)
     else:
         require(rev==r["revision"],"Browser must use the exact verified promotion revision")

@@ -1320,14 +1320,19 @@ class BrowserSquashReplayTests(unittest.TestCase):
                 raise subprocess.CalledProcessError(1, argv)
             raise AssertionError(argv)
         def source_git(*argv):
-            return (b"" if argv[1] == "diff" else tree.encode())
+            if argv[1] == "diff":
+                return b""
+            return (head if argv[2] == "HEAD" else tree).encode()
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "release-request.json").write_bytes(raw)
             (root / "final-delivery-candidate.json").write_text("{}")
             (root / "site.zip").write_bytes(b"site")
-            with patch.dict(os.environ, {"GITHUB_EVENT_NAME": "push" if use_automatic else "workflow_dispatch"}), \
-                 patch("prepare_admitted_release.approval", return_value=a), \
+            with patch.dict(os.environ, {"GITHUB_EVENT_NAME": "push" if use_automatic else "workflow_dispatch",
+                                         "GITHUB_REPOSITORY": "PhysicsQoo/QuPRS", "GITHUB_REF": "refs/tags/v0.18.6",
+                                         "GITHUB_SHA": head}), \
+                 patch("prepare_admitted_release.approval",
+                       side_effect=lambda p: {"version": "0.18.2"} if p == Path("releases/stable-request.json") else a), \
                  patch("prepare_admitted_release.signed_tag",
                        side_effect=None if signature else ValueError("unsigned")) as signing, \
                  patch("prepare_admitted_release.discover_candidate",

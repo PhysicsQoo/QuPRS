@@ -800,6 +800,17 @@ def complete_admission(a,r,out,*,publish_source):
     print("EXACT_RELEASE_ARTIFACT_ADMISSION_PASS",r["engineering_tree"],flush=True)
 
 
+def verify_staged_tag_provenance(a,r):
+    """One admission policy for every consumer of staged signed-release bytes."""
+    exact_promotion=None
+    if version_key(a["version"])>version_key(approval(REQUEST_PATH)["version"]):
+        head=os.environ["GITHUB_SHA"]
+        signed_tag(a["version"],head)
+        exact_promotion=discover_candidate(a["version"],head)["exact_promotion"]
+    check_tree(a,r,exact_promotion=exact_promotion)
+    return exact_promotion is not None
+
+
 def publish_staged_source(out,expected):
     """Publish only the exact admitted source handed off by the current run."""
     from release_delivery import check_receipt
@@ -813,12 +824,7 @@ def publish_staged_source(out,expected):
     require(r["status"]=="RELEASE_REQUEST_CANDIDATE_ONLY" and r["version"]==a["version"]
             and r["distribution_authorized"] is False and r["publication_authorized"] is False,
             "staged request identity")
-    exact_promotion=None
-    if version_key(a["version"])>version_key(approval(REQUEST_PATH)["version"]):
-        head=os.environ["GITHUB_SHA"]
-        signed_tag(a["version"],head)
-        exact_promotion=discover_candidate(a["version"],head)["exact_promotion"]
-    check_tree(a,r,exact_promotion=exact_promotion)
+    verify_staged_tag_provenance(a,r)
     check_receipt(a,r,(source/"final-delivery-candidate.json").read_bytes())
     ensure_public_source(a,r,source)
     print("EXACT_RELEASE_ARTIFACT_ADMISSION_PASS",r["engineering_tree"],flush=True)

@@ -1217,6 +1217,38 @@ class SignedScopeAdmissionTests(unittest.TestCase):
             approve.assert_not_called()
 
 class SquashPublicationScopeTests(unittest.TestCase):
+    def test_public_source_step_rechecks_verified_promotion(self):
+        from prepare_admitted_release import publish_staged_source
+
+        head="a"*40
+        request={"version":"0.18.6","status":"RELEASE_REQUEST_CANDIDATE_ONLY",
+                 "distribution_authorized":False,"publication_authorized":False}
+        a={"version":"0.18.6","request":{"sha256":sha(encode(request))}}
+        proof={"merged_head":head}
+        with tempfile.TemporaryDirectory() as tmp:
+            out=Path(tmp)
+            (out/"native").mkdir()
+            (out/"source").mkdir()
+            (out/"native"/"stable-request.json").write_bytes(b"admitted")
+            (out/"source"/"release-request.json").write_bytes(encode(request))
+            (out/"source"/"final-delivery-candidate.json").write_bytes(b"delivery")
+            with patch("prepare_admitted_release.approval",side_effect=[a,{"version":"0.18.2"}]), \
+                 patch("prepare_admitted_release.os.environ",{"GITHUB_SHA":head}), \
+                 patch("prepare_admitted_release.signed_tag") as tag, \
+                 patch("prepare_admitted_release.discover_candidate",return_value={"exact_promotion":proof}) as discover, \
+                 patch("prepare_admitted_release.check_tree") as check, \
+                 patch("release_delivery.check_receipt"), \
+                 patch("prepare_admitted_release.ensure_public_source") as public:
+                request["engineering_tree"]="tree"
+                request_bytes=encode(request)
+                a["request"]["sha256"]=sha(request_bytes)
+                (out/"source"/"release-request.json").write_bytes(request_bytes)
+                publish_staged_source(out,sha(b"admitted"))
+                tag.assert_called_once_with("0.18.6",head)
+                discover.assert_called_once_with("0.18.6",head)
+                check.assert_called_once_with(a,request,exact_promotion=proof)
+                public.assert_called_once()
+
     def test_non_ancestor_requires_bound_exact_promotion(self):
         import subprocess
         from prepare_admitted_release import check_source_scope

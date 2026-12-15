@@ -813,7 +813,12 @@ def publish_staged_source(out,expected):
     require(r["status"]=="RELEASE_REQUEST_CANDIDATE_ONLY" and r["version"]==a["version"]
             and r["distribution_authorized"] is False and r["publication_authorized"] is False,
             "staged request identity")
-    check_tree(a,r)
+    exact_promotion=None
+    if version_key(a["version"])>version_key(approval(REQUEST_PATH)["version"]):
+        head=os.environ["GITHUB_SHA"]
+        signed_tag(a["version"],head)
+        exact_promotion=discover_candidate(a["version"],head)["exact_promotion"]
+    check_tree(a,r,exact_promotion=exact_promotion)
     check_receipt(a,r,(source/"final-delivery-candidate.json").read_bytes())
     ensure_public_source(a,r,source)
     print("EXACT_RELEASE_ARTIFACT_ADMISSION_PASS",r["engineering_tree"],flush=True)

@@ -8,6 +8,8 @@ The protected-main `releases/stable-request.json` retains the historical signed 
 
 Source-only asset creation and recovery use the existing Release and tag metadata to distinguish absent assets from already uploaded immutable bytes. Do not probe an unpublished canonical download URL to decide whether an upload is necessary. The existing anonymous readback retries transient availability errors with a bounded cumulative retry sleep budget (120 seconds per asset) and never accepts conflicting digests. A successful first request has no extra wait.
 
+For an owner-signed stable Tag after Squash Merge, candidate discovery must tie the Tag commit to exactly one merged same-repository dev-to-main PR and its successful exact Release-Ready producer. The request must match that producer and the Tag tree. Historical/manual requests without that verified promotion retain the ancestry check; an equal tree by itself grants no authority.
+
 Wait for the existing exact-tree dev source run to pass before opening the main promotion PR. The Tag image builds may import compatible cache layers, but must not export a tag-scoped build cache after pushing the images.
 
 The same publisher supports alpha/beta/RC and stable versions, using Cargo SemVer for Tag/crate/source identities and normalized PEP 440 for Python distributions. Prereleases publish versioned Python/Rust and Docker artifacts and a GitHub Pre-release only after their required readbacks. They do not update GitHub Latest, Docker latest, or stable Pages/Browser. Stable releases additionally require public stable documentation and Browser readbacks. The RC verifies the admitted Browser candidate, not live stable-alias promotion.

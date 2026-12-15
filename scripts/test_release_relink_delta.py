@@ -664,6 +664,8 @@ class AutoCandidateProducerTests(unittest.TestCase):
              patch("prepare_admitted_release.resolve_artifact_pin",return_value={"run_id":42}) as pin:
             result=discover_candidate("0.18.3",head)
             self.assertEqual(result["revision"],revision)
+            self.assertEqual(result["exact_promotion"],{"merged_head":head,"revision":revision,
+                                                       "engineering_tree":tree,"producer_run":42})
             self.assertEqual(result["run_attempt"],2)
             self.assertFalse(result["publication_authorized"])
             self.assertEqual([c.args[1] for c in pin.call_args_list],expected)
@@ -1183,7 +1185,7 @@ class SignedScopeAdmissionTests(unittest.TestCase):
                  patch("prepare_admitted_release.run",return_value=encode(previous)), \
                  patch("prepare_admitted_release.subprocess.run"), \
                  patch("prepare_admitted_release.require_unchanged_distribution_scope") as scope, \
-                 patch("prepare_admitted_release.discover_candidate",return_value={"version":"0.18.3"}) as discover, \
+                 patch("prepare_admitted_release.discover_candidate",return_value={"version":"0.18.3","exact_promotion":{"merged_head":head}}) as discover, \
                  patch("prepare_admitted_release.replay_candidate",return_value=dict(draft)) as replay, \
                  patch("prepare_admitted_release.check_tree") as check:
                 approved,request=admit_signed_candidate(previous,"0.18.3",head,out,root)
@@ -1191,6 +1193,7 @@ class SignedScopeAdmissionTests(unittest.TestCase):
                 discover.assert_called_once_with("0.18.3",head)
                 replay.assert_called_once()
                 check.assert_called_once()
+                self.assertEqual(check.call_args.kwargs,{"exact_promotion":{"merged_head":head}})
                 self.assertEqual(request,r)
                 self.assertTrue(approved["publication_authorized"])
                 self.assertIn(obj,approved["review_reference"])
@@ -1212,6 +1215,51 @@ class SignedScopeAdmissionTests(unittest.TestCase):
                  patch("prepare_admitted_release.validate_approval") as approve,self.assertRaisesRegex(ValueError,"replay failed"):
                 admit_signed_candidate(previous,"0.18.3",head,out,root)
             approve.assert_not_called()
+
+class SquashPublicationScopeTests(unittest.TestCase):
+    def test_non_ancestor_requires_bound_exact_promotion(self):
+        import subprocess
+        from prepare_admitted_release import check_source_scope
+
+        real_run = subprocess.run
+        with tempfile.TemporaryDirectory() as tmp:
+            def git(*args, data=None):
+                return real_run(["git", "-C", tmp, *args], input=data,
+                                stdout=subprocess.PIPE, check=True).stdout
+            git("init", "-q")
+            git("config", "user.name", "QuPRS test fixture")
+            git("config", "user.email", "test@example.invalid")
+            git("config", "commit.gpgsign", "false")
+            Path(tmp, "base.txt").write_text("base\n")
+            git("add", "base.txt")
+            git("commit", "-qm", "base")
+            parent = git("rev-parse", "HEAD").decode().strip()
+            Path(tmp, "base.txt").write_text("candidate\n")
+            git("commit", "-qam", "dev")
+            revision = git("rev-parse", "HEAD").decode().strip()
+            tree = git("rev-parse", "HEAD^{tree}").decode().strip()
+            head = git("commit-tree", tree, "-p", parent, data=b"squash\n").decode().strip()
+            r = {"revision": revision, "engineering_tree": tree, "producer_run": 42}
+            verified = {**r, "merged_head": head}
+            with patch("prepare_admitted_release.run", side_effect=lambda *cmd: git(*cmd[1:])), \
+                 patch("prepare_admitted_release.subprocess.run", side_effect=lambda cmd, **kw: git(*cmd[1:])):
+                check_source_scope({"publisher_files": {}}, r, head, exact_promotion=verified)
+                for bad in ({**verified, "merged_head": parent},
+                            {**verified, "revision": parent},
+                            {**verified, "engineering_tree": "f"*40},
+                            {**verified, "producer_run": 43}):
+                    with self.subTest(bad=bad), self.assertRaises(ValueError):
+                        check_source_scope({"publisher_files": {}}, r, head, exact_promotion=bad)
+                with self.assertRaises(subprocess.CalledProcessError):
+                    check_source_scope({"publisher_files": {}}, r, head)
+                with self.assertRaises(ValueError):
+                    check_source_scope({"publisher_files": {"unexpected.py": "f"*64}}, r, head,
+                                       exact_promotion=verified)
+                with self.assertRaisesRegex(ValueError, "signed squash tag differs"):
+                    check_source_scope({"publisher_files": {}}, r, parent,
+                                       exact_promotion={**verified, "merged_head": parent})
+                check_source_scope({"publisher_files": {}}, r, revision)
+
 
 if __name__ == "__main__":
     unittest.main()

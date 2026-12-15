@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## v0.18.7 — Browser release admission
+
+- Verify the Browser artifact against the same owner-signed, exact dev-to-main squash promotion used for package admission. Preserve the existing manual and historical checks, exact source and delivery digests, and public readbacks.
+- No solver, verification, benchmark, tolerance, or supported-platform changes. Previously published v0.18.6 artifacts remain immutable.
+
 ## v0.18.6 — CI reliability and engineering consolidation
 
 - Keep Bra-CX rational scaling exact while multiplying by an integer directly, avoiding an intermediate rational allocation.

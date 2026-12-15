@@ -34,6 +34,22 @@ validate meaningful changes, batch related edits into one commit/PR, and
 prefer removing duplicate work to adding new orchestration. Recheck the
 original release objectives before promoting a candidate.
 
+### Recurring Simulation coverage
+
+The versioned 48-row suite has 24 core MQTBench rows and 24 add-on rows.
+Each circuit pair uses both GPMC and RaWMoCS on both Python and Rust.
+GHZ32 and graphstate16 retain the reduction-only decision path within Hybrid;
+the add-on requires actual WMC invocation for both EQ and NEQ. Ganak remains
+outside the primary matrix.
+
+The independent correctness suite still runs the original Feynman pairs on
+both backends: adder8 (arithmetic and Clifford+T including Y/Z), GF(2^4)
+multiplication, Toffoli3, and VBE adder3 (the last two preserve reverse input
+order). Native RR still measures direct Elim, HH and Omega cases. The four
+Feynman families are no longer timed in the recurring Simulation suite, not
+removed from correctness. Their historical versioned measurements remain
+readable and are not interchangeable with the new scope.
+
 ## Platform support and release packaging
 
 Regular development CI verifies affected source and solver correctness.

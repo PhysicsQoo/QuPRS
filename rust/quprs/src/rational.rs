@@ -284,7 +284,7 @@ impl PhaseCoeff {
         }
         self.constant *= rhs;
         if let Some(rad) = &mut self.radians {
-            *rad *= BigRational::from_integer(BigInt::from(rhs));
+            *rad *= BigInt::from(rhs);
         }
         self.symbols.retain(|_, weight| {
             *weight *= rhs;

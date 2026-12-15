@@ -9,6 +9,7 @@ for (const path of [
   'src/QuPRS/interface/load_qiskit.py', 'rust/quprs/src/ir.rs',
   'rust/quprs/src/wmc.rs', 'rust/quprs/src/wmc/unknown.rs',
   'GPMC', '.gitmodules', 'pyproject.toml',
+  'scripts/web/rawmocs-release.json', 'scripts/web/rawmocs-release.py', 'scripts/install_gpmc_release.py',
   'benchmarks/codspeed/test_pr_solver_walltime.py',
   'test/test_MQT.py', 'test/test_Feynman.py', 'test/conftest.py',
   'test/_benchmark_RR.py', 'test/test_benchmark_solvers.py',
@@ -70,6 +71,13 @@ assert.equal(isRustDocOnlyChange('/// Old\npub fn a() {}\n', '/// New\npub fn a(
 assert.equal(isRustDocOnlyChange('/// Old\npub fn a() {}\n', '/// New\npub fn a() {}\n'+'.'.repeat(150001)), false);
 
 const workflow = fs.readFileSync('.github/workflows/codspeed.yml', 'utf8');
+// The same officially pinned wheel is consumed by the recurring five
+// shards. A pin-only update or acquisition implementation change must not
+// leave the old performance comparison looking current.
+const pushScope = workflow.split('  pull_request:')[0];
+for (const path of ['scripts/web/rawmocs-release.json', 'scripts/web/rawmocs-release.py', 'scripts/install_gpmc_release.py']) {
+  assert.ok(pushScope.includes("      - '" + path + "'"), 'push must observe ' + path);
+}
 const prEvents = workflow.match(/^  pull_request:\n    types: \[([^\]]+)\]/m)?.[1] || '';
 assert.match(prEvents, /opened/);
 assert.match(prEvents, /synchronize/);
@@ -216,6 +224,9 @@ async function pushContracts() {
     assert.equal((await makePush(o)).run, false, label);
   const run = async (o, label) =>
     assert.equal((await makePush(o)).run, true, label);
+  await run({files:[{filename:'archive/gpmc-install.py',
+    previous_filename:'scripts/install_gpmc_release.py',status:'renamed'}]},
+    'renaming a GPMC provisioning input must measure');
   await skip({}, 'single-file Rustdoc-only push');
   await skip({ref:'refs/heads/main'}, 'main push is protected');
   await skip({files:[{filename:'rust/quprs/README.md',status:'modified'}]},

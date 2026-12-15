@@ -238,17 +238,17 @@ def test_cross_instrument_accepts_only_explicit_legacy_base_capability_gap(
         module.produce(tmp_path, SHA, BASE)
 
 
-@pytest.mark.parametrize("version", [1, 2, 3, 4, 5, 6])
+@pytest.mark.parametrize("version", [1, 2, 3, 4, 5, 6, 7])
 def test_solver_inclusive_migration_is_fail_closed(tmp_path, monkeypatch, version):
-    current = version == 6
+    current = version == 7
     from benchmarks.codspeed.simulation_addon import QASM261_COUNT, QASM261_URIS, QASM261_NODE_PREFIX, EQ_URIS, LEGACY_EQ_URIS, NEGATIVE_URIS, V3_NEGATIVE_URIS, BACKENDS
-    from benchmarks.codspeed.solver_inclusive_scope import SUITE_ID, LEGACY_SUITE_ID, PREVIOUS_SUITE_ID, NEGATIVE_SUITE_ID, MIXED_SUITE_ID, PRIMARY_MIXED_SUITE_ID, SUFFIX, canonical_uri
+    from benchmarks.codspeed.solver_inclusive_scope import SUITE_ID, LEGACY_SUITE_ID, PREVIOUS_SUITE_ID, NEGATIVE_SUITE_ID, MIXED_SUITE_ID, PRIMARY_MIXED_SUITE_ID, PRIMARY_EQ_SUITE_ID, SUFFIX, canonical_uri
     from benchmarks.codspeed.suite_compat import load_catalog, suite_spec_digest
     fixture_tree(tmp_path, monkeypatch)
-    selected_suite = {1: LEGACY_SUITE_ID, 2: PREVIOUS_SUITE_ID, 3: NEGATIVE_SUITE_ID, 4: MIXED_SUITE_ID, 5: PRIMARY_MIXED_SUITE_ID, 6: SUITE_ID}[version]
+    selected_suite = {1: LEGACY_SUITE_ID, 2: PREVIOUS_SUITE_ID, 3: NEGATIVE_SUITE_ID, 4: MIXED_SUITE_ID, 5: PRIMARY_MIXED_SUITE_ID, 6: PRIMARY_EQ_SUITE_ID, 7: SUITE_ID}[version]
     suite = next(s for s in load_catalog()["suites"] if s["suite_id"] == selected_suite)
     addon_id = suite.get("addon_suite_id", "qiskit-2.6.1-opt0-v2-cpu")
-    addon_uris = QASM261_URIS if current else tuple(
+    addon_uris = QASM261_URIS if current else tuple(sorted(EQ_URIS)) if version == 6 else tuple(
         f"{QASM261_NODE_PREFIX}[q261_{case}_{solver}_{backend}]"
         for case in {
             1: ("ghz32", "graphstate16", "grover4", "qaoa7", "qft16", "vqe4"),
@@ -261,8 +261,8 @@ def test_solver_inclusive_migration_is_fail_closed(tmp_path, monkeypatch, versio
         for backend in BACKENDS
     )
     addon_digest = suite["canonical_addon_identity_sha256"]
-    negative_uris = V3_NEGATIVE_URIS if version == 3 else NEGATIVE_URIS if version in (4, 5) else frozenset()
-    eq_uris = EQ_URIS if current else LEGACY_EQ_URIS if version >= 4 else frozenset()
+    negative_uris = V3_NEGATIVE_URIS if version == 3 else NEGATIVE_URIS if version in (4, 5, 7) else frozenset()
+    eq_uris = EQ_URIS if version >= 6 else LEGACY_EQ_URIS if version >= 4 else frozenset()
 
     def rewrite(shard, mutate_payload=lambda x: None, mutate_manifest=lambda x: None):
         folder = tmp_path / f"quprs-sha-simulation-{shard}"
@@ -278,6 +278,9 @@ def test_solver_inclusive_migration_is_fail_closed(tmp_path, monkeypatch, versio
 
     for shard in range(5):
         def convert(decoded):
+            if current:
+                decoded["benchmarks"] = [r for r in decoded["benchmarks"]
+                                         if not r["uri"].startswith("test/test_Feynman.py::")]
             decoded["benchmarks"].extend(
                 {"uri": uri} for i, uri in enumerate(addon_uris) if i % 5 == shard)
             metadata = {}
@@ -317,9 +320,10 @@ def test_solver_inclusive_migration_is_fail_closed(tmp_path, monkeypatch, versio
     payload = folder / "simulation-0.json"
     saved_manifest, saved_payload = manifest.read_bytes(), payload.read_bytes()
     if current:
-        # Exercise mandatory-WMC admission for active EQ pairs.
+        # Both active EQ and NEQ cohorts must invoke WMC.
         for uris, wrong_verdict, expected in (
             (eq_uris, "not_equivalent", "equivalence"),
+            (negative_uris, "equivalent", "negative"),
         ):
             shard = next(i % 5 for i, uri in enumerate(addon_uris) if uri in uris)
             case_folder = tmp_path / f"quprs-sha-simulation-{shard}"
@@ -348,20 +352,20 @@ def test_solver_inclusive_migration_is_fail_closed(tmp_path, monkeypatch, versio
         module.validate_simulation(tmp_path, SHA, require_solver_inclusive=current)
     manifest.write_bytes(saved_manifest)
     payload.write_bytes(saved_payload)
-    rewrite(0, mutate_payload=lambda d: next(iter(d["quprs_verification"].values())).update(quprs_verdict="not_equivalent"))
+    rewrite(0, mutate_payload=lambda d: next(r for uri,r in d["quprs_verification"].items() if uri.startswith("test/test_MQT.py::")).update(quprs_verdict="not_equivalent"))
     with pytest.raises(ValueError, match="unqualified negative"):
         module.validate_simulation(tmp_path, SHA, require_solver_inclusive=current)
     manifest.write_bytes(saved_manifest)
     payload.write_bytes(saved_payload)
     def limited(d):
-        row = next(iter(d["quprs_verification"].values()))
+        row = next(r for uri,r in d["quprs_verification"].items() if uri.startswith("test/test_MQT.py::"))
         row.update(quprs_verdict="Timeout", quprs_completion="RESOURCE_LIMITED",
                    quprs_completed_verification_sample=False, quprs_solver_invoked=None)
     rewrite(0, mutate_payload=limited)
     outcomes = {}
     assert len(module.validate_simulation(tmp_path, SHA, require_solver_inclusive=current, outcomes=outcomes)) == suite["case_count"]
     assert sum(row["classification"]=="RESOURCE_LIMITED" for row in outcomes.values()) == 1
-    rewrite(0, mutate_payload=lambda d: next(iter(d["quprs_verification"].values())).update(quprs_completed_verification_sample=True))
+    rewrite(0, mutate_payload=lambda d: next(r for uri,r in d["quprs_verification"].items() if uri.startswith("test/test_MQT.py::")).update(quprs_completed_verification_sample=True))
     with pytest.raises(ValueError, match="invalid completion classification"):
         module.validate_simulation(tmp_path, SHA, require_solver_inclusive=current)
     manifest.write_bytes(saved_manifest)

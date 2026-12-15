@@ -158,7 +158,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: "rust -> target"
-          key: ${{ matrix.os }}-${{ matrix.arch }}-ganak-2.8.0-${{ hashFiles('src/QuPRS/utils/ganak-release.txt') }}
+          key: ${{ matrix.os }}-${{ matrix.arch }}-ganak-2.8.0-${{ hashFiles('src/QuPRS/utils/ganak-release.txt') }}${{ matrix.os == 'macos-15-intel' && matrix.python-version == '3.12' && '-test-profile-v1' || '' }}
 
       # ==========================================
       # System Dependencies Installation
@@ -169,7 +169,17 @@ jobs:
       
       - name: Install system dependencies (macOS)
         if: runner.os == 'macOS'
-        run: brew install cmake gmp mpfr zlib 
+        run: |
+          # On Intel runners an already installed CMake can otherwise be rebuilt
+          # from source after an unrelated formula bump. Keep the runner version
+          # for this formula only; a missing CMake still takes the install path.
+          if [ "${RUNNER_ARCH:-}" = X64 ]; then
+            HOMEBREW_NO_INSTALL_UPGRADE=1 brew install cmake
+            brew install gmp mpfr zlib
+          else
+            brew install cmake gmp mpfr zlib
+          fi
+          cmake --version
       - name: Export Compiler Paths (macOS)
         if: runner.os == 'macOS'
         run: |

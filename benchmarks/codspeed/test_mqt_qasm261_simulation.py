@@ -1,12 +1,7 @@
-"""Original 32 Simulation cases PLUS 16 separately identified MQTBench CPU cases.
+"""Twenty-four additive Hybrid rows: sixteen WMC EQ and eight WMC NEQ.
 
-This module runs as part of CodSpeed. All four additive pairs use GPMC and RaWMoCS on both backends.
-The versioned solver-inclusive suite rotates overlapping families and tracks actual
-child Solver CPU; native WallTime remains the end-to-end acceptance metric.
-
-All four independently corroborated EQ pairs must invoke WMC. Original
-MQTBench inputs remain unchanged; QWalk4 and QPE-inexact8 use pinned
-Qiskit 2.6.3 opt2 u3/cx targets; QNN4 and W-state8 use legacy targets.
+Each fixture uses GPMC and RaWMoCS on Python and Rust. The timed core
+keeps 24 paired MQTBench rows; standalone Feynman RR stays in correctness CI.
 """
 from __future__ import annotations
 
@@ -18,7 +13,8 @@ from benchmarks.codspeed.solver_inclusive_scope import enabled, record_verificat
 from QuPRS import check_equivalence
 
 from benchmarks.codspeed.simulation_addon import (
-    BACKENDS, EQ_CASE_IDS, LEGACY_EQ_CASE_IDS, OPTIMIZED_CORPUS, QASM261_CASES, QASM261_COUNT, QASM261_SUITE_ID, SOLVERS,
+    BACKENDS, CORPUS_VERSION, EQ_CASE_IDS, LEGACY_EQ_CASE_IDS, NEGATIVE_CASE_IDS,
+    OPTIMIZED_CORPUS, QASM261_CASES, QASM261_COUNT, QASM261_SUITE_ID, SOLVERS,
 )
 
 ROOT = Path(__file__).resolve().parents[2] / "benchmarks" / "MQTBench"
@@ -26,8 +22,12 @@ ROOT = Path(__file__).resolve().parents[2] / "benchmarks" / "MQTBench"
 
 def verify_additive_pair(case_id, filename, strategy, reverse, solver, backend):
     original = ROOT / filename
-    target = (ROOT / "h,ry,rz,cx" / filename if case_id in LEGACY_EQ_CASE_IDS
-              else ROOT / OPTIMIZED_CORPUS / "u3,cx" / filename)
+    if case_id in NEGATIVE_CASE_IDS:
+        target = ROOT / CORPUS_VERSION / "Random_Rotation" / filename
+    elif case_id in LEGACY_EQ_CASE_IDS:
+        target = ROOT / "h,ry,rz,cx" / filename
+    else:
+        target = ROOT / OPTIMIZED_CORPUS / "u3,cx" / filename
     if not original.is_file() or not target.is_file():
         raise FileNotFoundError(f"Unpinned QASM261 pair: {original}, {target}")
     left, right = (target, original) if reverse else (original, target)
@@ -64,7 +64,8 @@ def test_versioned_mqt_simulation(
     verdict = str(result.equivalent)
     metadata = {
         "benchmark_suite": QASM261_SUITE_ID,
-        "source_corpus": "legacy-mqtbench" if case_id in LEGACY_EQ_CASE_IDS else OPTIMIZED_CORPUS,
+        "source_corpus": (CORPUS_VERSION if case_id in NEGATIVE_CASE_IDS else
+                          "legacy-mqtbench" if case_id in LEGACY_EQ_CASE_IDS else OPTIMIZED_CORPUS),
         "case_id": case_id, "solver": solver, "backend": backend,
         "method": "hybrid", "strategy": strategy, "reverse": reverse,
         "observed_verdict": verdict,
@@ -73,10 +74,14 @@ def test_versioned_mqt_simulation(
         "wmc_print_resolution_distance": str(
             getattr(result, "wmc_print_resolution_distance", None)),
     }
-    assert case_id in EQ_CASE_IDS
-    assert verdict in {"equivalent", "equivalent*"}, (case_id, backend, solver, verdict)
+    if case_id in NEGATIVE_CASE_IDS:
+        assert verdict == "not_equivalent", (case_id, backend, solver, verdict)
+        metadata["verification_status"] = "NEQ_OBSERVED"
+    else:
+        assert case_id in EQ_CASE_IDS
+        assert verdict in {"equivalent", "equivalent*"}, (case_id, backend, solver, verdict)
+        metadata["verification_status"] = "EQ_OBSERVED"
     assert result.wmc_solver_invoked is True, (case_id, backend, solver, "WMC not invoked")
-    metadata["verification_status"] = "EQ_OBSERVED"
     benchmark.extra_info.update(metadata)
 
 

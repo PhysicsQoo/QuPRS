@@ -1,0 +1,35 @@
+{
+  "emscripten": "4.0.23",
+  "files": {
+    "engines/sources/emscripten-4.0.23/tools/ports/zlib.py": "d3d8ca9a7caac82fa68e4984e47c03386093b8fa2b068e8e9eccedd3aa406926",
+    "engines/sources/emscripten-4.0.23/tools/ports/zlib/zconf.h": "77304005ceb5f0d03ad4c37eb8386a10866e4ceeb204f7c3b6599834c7319541",
+    "engines/sources/emscripten-4.0.23/zlib-1.3.1.tar.gz": "17e88863f3600672ab49182f217281b6fc4d3c762bde361935e436a95214d05c",
+    "licenses/emscripten-4.0.23/AUTHORS": "8585fa1b981f576f52806833481323007ccac5c00f31a873215e31c0f42820f0",
+    "licenses/emscripten-4.0.23/LICENSE": "620a78084fc7ca97c0b5dea9abf891f3ffcadfdbf305276f099c9c4e12fc1d86",
+    "licenses/emscripten-4.0.23/system/lib/compiler-rt/LICENSE.TXT": "1a8f1058753f1ba890de984e48f0242a3a5c29a6a8f2ed9fd813f36985387e8d",
+    "licenses/emscripten-4.0.23/system/lib/libc/musl/COPYRIGHT": "f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af",
+    "licenses/emscripten-4.0.23/system/lib/libcxx/LICENSE.TXT": "539dd7aed86e8a4f12cbdd0e6c50c189c7d74847e4fecc64ce2c6ee3a01da38b",
+    "licenses/emscripten-4.0.23/system/lib/libcxxabi/LICENSE.TXT": "e2b35be49f7284a45b7baca8fc7b3ab7440e7902392b2528a457816b5bb2a15c",
+    "licenses/emscripten-4.0.23/system/lib/libunwind/LICENSE.TXT": "b5efebcaca80879234098e52d1725e6d9eb8fb96a19fce625d39184b705f7b6d",
+    "licenses/emscripten-4.0.23/system/lib/llvm-libc/LICENSE.TXT": "ebcd9bbf783a73d05c53ba4d586b8d5813dcdf3bbec50265860ccc885e606f47",
+    "licenses/emscripten-4.0.23/system/lib/mimalloc/LICENSE": "19c99805e7a44a34b297a75d1edea9985e300066dfc024d5c99d4236d4573b5d",
+    "licenses/emscripten-4.0.23/zlib/LICENSE": "845efc77857d485d91fb3e0b884aaa929368c717ae8186b66fe1ed2495753243"
+  },
+  "revision": "7a5d93b50f6a3a35e85a0d2fc9e667b8498e6aed",
+  "scope": "GPMC/Phase browser runtime notices; conservative runtime candidates, not assertion of each component linked",
+  "upstream_blobs": {
+    "AUTHORS": "3baa0068ef86b883b508aa55f6d671ed507eda3e",
+    "LICENSE": "70cabe388d27da221bd769c50b427a35354f4f1d",
+    "system/lib/compiler-rt/LICENSE.TXT": "5a79a1b9d5cb0af9a779751f07033e44ca3b14d8",
+    "system/lib/libc/musl/COPYRIGHT": "c1628e9ac84f927fe791124ec172fb61c760bb9b",
+    "system/lib/libcxx/LICENSE.TXT": "e159d283443f92ac78b964d2bccebe8f95d5d445",
+    "system/lib/libcxxabi/LICENSE.TXT": "b75c0441bcd5be32b5a07e2a1ffc7e67b6d99f16",
+    "system/lib/libunwind/LICENSE.TXT": "1e3120621caeb62648745a42f7a9a25d1e2731ab",
+    "system/lib/llvm-libc/LICENSE.TXT": "24806ab4c9eb291db4d28e159901f7a0901b9fd1",
+    "system/lib/mimalloc/LICENSE": "670b668a0c928e5c29439d6dbf43091ed8932f56",
+    "tools/ports/zlib.py": "18e1c9e253ced30b3daae8a6562c30cdacfa1fdc",
+    "tools/ports/zlib/zconf.h": "77398c11a1e2c5cd2262559cc4c9d033d56b22eb"
+  },
+  "zlib_port_sha512": "8c9642495bafd6fad4ab9fb67f09b268c69ff9af0f4f20cf15dfc18852ff1f312bd8ca41de761b3f8d8e90e77d79f2ccacd3d4c5b19e475ecf09d021fdfe9088",
+  "zlib_port_url": "https://github.com/madler/zlib/archive/refs/tags/v1.3.1.tar.gz"
+}

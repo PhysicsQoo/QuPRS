@@ -1,0 +1,457 @@
+{
+  "distribution_authorized": false,
+  "provenance_receipts": {
+    "provenance/external-receipt.json": "79eecb1f8da791f5cfd2b6950e525189e29e75af2f2cac85784a01adb29aae65",
+    "provenance/historical-source-only-manifest.json": "b7815951c3aea9f7df70745523e5aed62e83e8aa5fe61b0cffafcfc91ccc76c8",
+    "provenance/linux-receipt.json": "831c1e4f2f67b08d99f42aefe11d793c51a135435e8357b1cdc5196afd0e10ec",
+    "provenance/mac-receipt.json": "a85a2d943cbc3e4eb0e40f96b5964c9562a78b4946b14b39a88f87f7828b5074",
+    "provenance/recipe-receipt.json": "c860f861b6855d2d0aaad879fc973d807f4ec3efa18c98253a1b1e403c7154c7",
+    "provenance/rpm-receipt.json": "14347fc46895d157ce36d8ab862b82144ffc9674eea0d1bdbbec8a8582546fd4",
+    "provenance/rust-receipt.json": "28f0a1dd9c3a515f6904511682eb87db82a913a1bcb0e4ae290de767ab7842a7",
+    "provenance/supplement-receipt.json": "9b1cf147aabf3c1abebb870a3187b07c98045be218b7b50cd86dc24ce5e2cac1",
+    "provenance/ubuntu-receipt.json": "c34a4ee21296909c23d4aedc32a155526ddd431895badcbef7a8ab8af8f833c3",
+    "provenance/versioned-binding.json": "bd925aa71bc3d585dc3b24913b2a3718a1baba178b3c37b0e6014d8d3a6bb72a"
+  },
+  "public_native_source_verified": false,
+  "publication_authorized": false,
+  "remaining": [
+    "review applicable GNU LGPL versions and usable recipient relink routes for each static linkage",
+    "review source-only notices and actual linked components",
+    "durable public native source URL and anonymous checksum readback",
+    "owner-approved stable request and immutable stable Playground"
+  ],
+  "routes": {
+    "browser": {
+      "files": 200,
+      "public_url": "https://physicsqoo.github.io/QuPRS/playground/dev/",
+      "source_revision": "c40c70ac0f0f5614891adc299dd4b7d1e6884e59",
+      "status": "PUBLIC_DEV_BYTES_PASS_STABLE_DELIVERY_PENDING"
+    },
+    "ganak_native": {
+      "source": "external/meelgroup-ganak-b4ca02f78301aadeb7fa9acb5ed1524dc3fa0281.tar.gz",
+      "status": "SOURCE_AND_RECIPE_MAPPED_RELINK_REVIEW_PENDING"
+    },
+    "gpmc_native": {
+      "source": "external/PhysicsQoo-GPMC-93cae8dbf2da967e34fea8b7f40bc8f98362e2e0.tar.gz",
+      "status": "SOURCE_AND_RECIPE_MAPPED_RELINK_REVIEW_PENDING"
+    },
+    "rust_native": {
+      "recipe": "native-source/REBUILD.md",
+      "scope": "Linux x64 CP312 vendored MPFR only",
+      "sha256": "545f1ab51e0d8a41466fd71958ca57f3cdd4cee989e3a54024e95ad7d8b0bf71",
+      "source": "rust/quprs-native-rust-source-candidate.tar.gz",
+      "status": "REPRESENTATIVE_MODIFIED_MPFR_WITNESS_PASS"
+    }
+  },
+  "schema": 1,
+  "source_archive_sha256": "7fc15a869186fdf1305cbfb11c4b51dbbdcab2b5fceeb5b887360728bb8e97a8",
+  "source_members": {
+    "BUILD-INPUTS.md": "52dafea9da08951b90e6765cf4af3f037400794b30475f29aecb0acb03a204ae",
+    "external/PhysicsQoo-GPMC-93cae8dbf2da967e34fea8b7f40bc8f98362e2e0.tar.gz": "bf84e7a42179bcb6efdb32edc9878c0558b8aaf90fa1ba3c58c642824e32cdbe",
+    "external/flint-3.2.0-rc1.tar.gz": "56a72af2a46434650c93d39728e0260352a4dc88ab9a29210c2582e184262b19",
+    "external/gmp-6.1.2-11.el8.src.rpm": "2091076622886361d2c12cc0f05ee992dd23e90c4f721f59697556dd9ab7cf42",
+    "external/gmp-6.3.0.tar.xz": "a3c2b80201b89e68616f4ad30bc66aee4927c3ce50e33929ca819d5c43538898",
+    "external/gmp.rb": "60659e5a21da08e05c3ac0b7a924aa6af769ea3952aafddaa39078d5924a1f90",
+    "external/meelgroup-ApproxMC-ccbadb1cc2a365d98b6844dcbb1c00efa2f81470.tar.gz": "d7b04761a8ce0a2626f58565fa69f8190aa8b6d695cf4993337eb30b8fc3746a",
+    "external/meelgroup-SBVA-bf157b1fea71c155251d2991b5fe0de37c57efba.tar.gz": "fea64642471822c4254bf33513c3fa3d9e9dbd68900ddac37a42a5e66d4c09a4",
+    "external/meelgroup-arjun-3485f8d3c448b05baa6ce4eda4f0ecafee3dd9f8.tar.gz": "dfb15fb2baca841cb9e18eb451c64c45a54258707290067db4e032c9d5727345",
+    "external/meelgroup-cadiback-445ddc2f2b5e54421af64e0652c2eb8444175322.tar.gz": "5a97ceafe19781eade6eba971d8aa44db729b2e605bcb5012ebbaca9561747c8",
+    "external/meelgroup-cadical-818c9562f114b315a9246ced943b66b60b38e8fb.tar.gz": "d757cf578f72e5fe4474cac6f3d6f78b25ddfb159d8ca75ad7cb8256b6e6b0f3",
+    "external/meelgroup-ganak-b4ca02f78301aadeb7fa9acb5ed1524dc3fa0281.tar.gz": "92d5a57648322513fbede35c407da9346a56e1964cc8f767c62b66bef6b3be79",
+    "external/meelgroup-treedecomp-0495b40c220b0b97a0d7c8e8d86480b4060476a8.tar.gz": "6605747e0f1befe275b340b44b4726421ded084f9ad5da6fcede9dfd670bbc14",
+    "external/mpfr-3.1.6-1.el8.src.rpm": "686f1b3dab55a770cd5b9ac6b6208f57588280a266084d665e26d5b00438f0c9",
+    "external/mpfr-4.2.2.tar.xz": "b67ba0383ef7e8a8563734e2e889ef5ec3c3b898a01d00fa0a6869ad81c6ce01",
+    "external/mpfr.rb": "6153b8a0eb604abb1e39f058a3f822c0bce64a353091241f4b7985a4f30f44f8",
+    "external/msoos-cryptominisat-03954f7f7815ea3984774c95a66e7c224cd25952.tar.gz": "3f79fdcaef6d7a4df139b9fcfd4d83e361adf13fc0f875f5870a735a5edc4fdd",
+    "external/zlib-1.3.1.tar.gz": "9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23",
+    "gitlinks/meelgroup-ApproxMC/tests/gtest/0bdccf4aa2f5c67af967193caf31d42d5c49bde2.tar.gz": "c17d3de2e28d594507352a2cc0f2ec59737e4f0dd5d14f6db4c585247f2da3c2",
+    "gitlinks/meelgroup-ganak/tests/OutputCheck/1f3c2834a0cbc3c59a3e52b92c19462a1388539a.tar.gz": "7a6b1fb4e10f5e6535eae120f4921182619101c18e107b298978376df928180f",
+    "gitlinks/msoos-cryptominisat/tests/pbsugar/3441462ed0af5f3d7d2b6a7ce55938ae305f34f4.tar.gz": "d47ec67b5f159a821acb2453b62950a35fe4fff290af1c068d62264166112899",
+    "gitlinks/msoos-cryptominisat/tests/simp-checks/simplifiy_testfiles/345531cca666687830df6f57192e51d1f6ac52cc.tar.gz": "9fe1e7d78db3e6b45b6450833d3bb969f2e6569d50ece274f12bb5aeba4a99fa",
+    "gitlinks/msoos-cryptominisat/tests/xor_cnf_tests/a0963d220a22e7f1433d7fb3c23d8f34a67a5611.tar.gz": "0545f2f3f1e7fe8c8580bafceee0e0f228ca4754039eaecc5ca24ce91f222de5",
+    "gitlinks/msoos-cryptominisat/utils/OutputCheck/3232d0937dcabf59df7ceb776f27b4d5cff6194d.tar.gz": "e87ab9dea479eae70105cb1d3633a4d6079f5bff4ff4c82ea236fb114c4c6fb4",
+    "gitlinks/msoos-cryptominisat/utils/cnf-utils/6a9078363e38948648499b3ca8bf66ac84d4d59a.tar.gz": "1876e4b68733c48f41212b1d3aca2836611611a1d9594a87dd6fb7a299e4f35f",
+    "gitlinks/msoos-cryptominisat/utils/gtest/1d17ea141d2c11b8917d2c7d029f1c4e2b9769b2.tar.gz": "9b2e921d95474cbf8698ce778b1f7a5dbbdb5e3f3b42d8b9db7460f3ea4321c3",
+    "gitlinks/msoos-cryptominisat/utils/licensecheck/74128e614361de8e57854d432fb0d22c28624737.tar.gz": "436fa9c5d0c2425397072dc7c44b3a81c9348d8024382654fde84c1b2fe92e1f",
+    "gitlinks/msoos-cryptominisat/utils/lingeling-ala/3c733d8d1c75055d4cc1a722ecaccd6130086b1f.tar.gz": "e81a6d0fd83a018dc1840f59cc764f9cc845b25de446b6eb537a5ac7f7b9ceb8",
+    "gitlinks/msoos-cryptominisat/utils/minisat/b58f67e5c1d4cc0be8ad588095a41182dfdfd259.tar.gz": "dc645e5eec81c6509e5f39f5797d002a16c56e5d9ff9b38ebf55a4a40309ba60",
+    "gitlinks/msoos-cryptominisat/utils/minisat_only_elim_and_subsume/a114747d6509a53c24c7c9a862d1b9111bc874da.tar.gz": "040dbdf7bba0087ae74132120d398bc6a0c3f2649e8245b9c5cc2143417ab897",
+    "gitlinks/msoos-cryptominisat/utils/sha1-sat/e6347c118f183b1ec29d30d05e3f1dc39fccb949.tar.gz": "3b358b1bd90a20ddf8f4152b7d039857a8ffd47a4fd2a9890ce1e97dd2c92b6a",
+    "homebrew/historical/gmp.rb": "a7a712aab26d2b88865ebd9c06f4eeb131c53815f3b6e467578b32ab66ac3b18",
+    "homebrew/historical/mpfr.rb": "1593024dfeecac26b44bf22f9d40f56f4339fcc100dac9d364e5dfb4be473f56",
+    "homebrew/historical/zlib.rb": "87cffca5f0c2604eee8c111143e6908c2d39b570b14fc419318734c24519e0bf",
+    "notices/01ed3e9376530e34903ab5a8f759212aafe280ea8427a316e991002cf36bc781": "01ed3e9376530e34903ab5a8f759212aafe280ea8427a316e991002cf36bc781",
+    "notices/03379001a7b12a2ec997a25554247d985270b353c10d5bafee9ac8d6519820b7": "03379001a7b12a2ec997a25554247d985270b353c10d5bafee9ac8d6519820b7",
+    "notices/04c95d0d6768725f63e4f3987416387d9fb9e42dc408fd4e1ec5738d7f4b1a16": "04c95d0d6768725f63e4f3987416387d9fb9e42dc408fd4e1ec5738d7f4b1a16",
+    "notices/08c6f3dee4c19aa1e57eb7d4ad45829b2e99656313bd07fa0922e2553f500be5": "08c6f3dee4c19aa1e57eb7d4ad45829b2e99656313bd07fa0922e2553f500be5",
+    "notices/0bf700c6654f3e72308035d7ebb60abcc486e673ee8a72d19101f80812288f1c": "0bf700c6654f3e72308035d7ebb60abcc486e673ee8a72d19101f80812288f1c",
+    "notices/0ca8cbe9219a841f9bc8fbb1f8ecdf5e39b1b0e23ee10fb6b0c090d8987dd1eb": "0ca8cbe9219a841f9bc8fbb1f8ecdf5e39b1b0e23ee10fb6b0c090d8987dd1eb",
+    "notices/19abac4c9c16bf5977b1c59e6c20906b35052410b287dd77cb2ebf4feaff2e62": "19abac4c9c16bf5977b1c59e6c20906b35052410b287dd77cb2ebf4feaff2e62",
+    "notices/231f7edcc7352d7734a96eef0b8030f77982678c516876fcb81e25b32d68564c": "231f7edcc7352d7734a96eef0b8030f77982678c516876fcb81e25b32d68564c",
+    "notices/271473073462783410126a469252a7c541da4bbc5432f13b598a897771af4dee": "271473073462783410126a469252a7c541da4bbc5432f13b598a897771af4dee",
+    "notices/2906eca1abfe0c78daea99197a6eb130603c2dac4aa8cd7863526ea52cd3f030": "2906eca1abfe0c78daea99197a6eb130603c2dac4aa8cd7863526ea52cd3f030",
+    "notices/2d36597f7117c38b006835ae7f537487207d8ec407aa9d9980794b2030cbc067": "2d36597f7117c38b006835ae7f537487207d8ec407aa9d9980794b2030cbc067",
+    "notices/32434afcc8666ba060e111d715bfdb6c2d5dd8a35fa4d3ab8ad67d8f850d2f2b": "32434afcc8666ba060e111d715bfdb6c2d5dd8a35fa4d3ab8ad67d8f850d2f2b",
+    "notices/36266a8fd073568394cb81cdb2b124f7fdae2c64c1a7ed09db34b4d22efa2951": "36266a8fd073568394cb81cdb2b124f7fdae2c64c1a7ed09db34b4d22efa2951",
+    "notices/36d4ea7f0c32a677a04e594dc791a9bfccc167a0540133d3104b326aa2d25d9d": "36d4ea7f0c32a677a04e594dc791a9bfccc167a0540133d3104b326aa2d25d9d",
+    "notices/3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+    "notices/39a8ced18e02e66db8d1771df4a7682d487a058a222dc94c4c179bf2d3c186f5": "39a8ced18e02e66db8d1771df4a7682d487a058a222dc94c4c179bf2d3c186f5",
+    "notices/3b5a872eacc96fe493caccc5a29e31e269a0f1600413b3ff1b04e7ca4c920785": "3b5a872eacc96fe493caccc5a29e31e269a0f1600413b3ff1b04e7ca4c920785",
+    "notices/4919cfb14a73cd64fcef67b107613970cf1659a09aa675dba31314f373bc7204": "4919cfb14a73cd64fcef67b107613970cf1659a09aa675dba31314f373bc7204",
+    "notices/4d09a734ab9ce44e380c76cf071cc350c51180c0d7d37c0dc305c9b3bfa1abf3": "4d09a734ab9ce44e380c76cf071cc350c51180c0d7d37c0dc305c9b3bfa1abf3",
+    "notices/51928dce36213c5333ba3172e847d735d4c6e9b7ff2722a326c49067155b82eb": "51928dce36213c5333ba3172e847d735d4c6e9b7ff2722a326c49067155b82eb",
+    "notices/5300074c44853ce8f728eef46916a8d428edf8147a48f4903a97e43f69d6c2d3": "5300074c44853ce8f728eef46916a8d428edf8147a48f4903a97e43f69d6c2d3",
+    "notices/66994e75c03e014b084b4f4fdca49f37882bb3da8b0736b237c074c33d4b212a": "66994e75c03e014b084b4f4fdca49f37882bb3da8b0736b237c074c33d4b212a",
+    "notices/736da4b68a76fa1e027a2ef2366946240662b5a179d1ed95b3b08cc33dab0d89": "736da4b68a76fa1e027a2ef2366946240662b5a179d1ed95b3b08cc33dab0d89",
+    "notices/74c2b24539a53c34abddb559266d89cb653b0198cd2faf9c04763d3223db7f6d": "74c2b24539a53c34abddb559266d89cb653b0198cd2faf9c04763d3223db7f6d",
+    "notices/779676b6f7fc7d20a99f09167e876c835afc9ae431a2b8e596441f6fbbf18819": "779676b6f7fc7d20a99f09167e876c835afc9ae431a2b8e596441f6fbbf18819",
+    "notices/7d366aef5ba325150246de1d7820c4c9926cd27ca61a69948492b26cd3b61601": "7d366aef5ba325150246de1d7820c4c9926cd27ca61a69948492b26cd3b61601",
+    "notices/8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643",
+    "notices/845efc77857d485d91fb3e0b884aaa929368c717ae8186b66fe1ed2495753243": "845efc77857d485d91fb3e0b884aaa929368c717ae8186b66fe1ed2495753243",
+    "notices/84d554e7a5d139b7c7b5d6ef0670ae556c4cdcfa354eaad72a1c07c08012c96f": "84d554e7a5d139b7c7b5d6ef0670ae556c4cdcfa354eaad72a1c07c08012c96f",
+    "notices/8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+    "notices/8d9fa5772d8f68d715749c4cbeab2bf225d631054852491e1ef89a78fd201543": "8d9fa5772d8f68d715749c4cbeab2bf225d631054852491e1ef89a78fd201543",
+    "notices/8dda918d7a0110fb71bc18f8d9dda00df8bc8cfc74608108fe1755128fc7ad36": "8dda918d7a0110fb71bc18f8d9dda00df8bc8cfc74608108fe1755128fc7ad36",
+    "notices/8e6dd335e858988592fc6af52e20151f90bac3e0dd6dba97e1f5e6a74b555b7a": "8e6dd335e858988592fc6af52e20151f90bac3e0dd6dba97e1f5e6a74b555b7a",
+    "notices/9577a58e58dca7ff066b6dbe09d5055109aa2e9d89d64718b610e6a4e393d715": "9577a58e58dca7ff066b6dbe09d5055109aa2e9d89d64718b610e6a4e393d715",
+    "notices/96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc",
+    "notices/9a59b4ee3af067045fe0ea78786201c42d54756fe48cbccf44f3dfc398474717": "9a59b4ee3af067045fe0ea78786201c42d54756fe48cbccf44f3dfc398474717",
+    "notices/9caaed67d8cd9d1c0744ad533b3ed95af756aa54c0402e38746be1f85a4e176c": "9caaed67d8cd9d1c0744ad533b3ed95af756aa54c0402e38746be1f85a4e176c",
+    "notices/9d6b43ce4d8de0c878bf16b54d8e7a10d9bd42b75178153e3af6a815bdc90f74": "9d6b43ce4d8de0c878bf16b54d8e7a10d9bd42b75178153e3af6a815bdc90f74",
+    "notices/9e5b96d63773a5d177ba264254390f792be07e41748ebd94730981c6cac31cc6": "9e5b96d63773a5d177ba264254390f792be07e41748ebd94730981c6cac31cc6",
+    "notices/a39c65806ae205d29d6b0efdc3c8c0cf6b2ca2ff3f9f62d91d7127e1550da62e": "a39c65806ae205d29d6b0efdc3c8c0cf6b2ca2ff3f9f62d91d7127e1550da62e",
+    "notices/a61d06e8f7be57928e71e800eb9273b05cb8868c484108afe41e4305bb320dde": "a61d06e8f7be57928e71e800eb9273b05cb8868c484108afe41e4305bb320dde",
+    "notices/a853c2ffec17057872340eee242ae4d96cbf2b520ae27d903e1b2fef1a5f9d1c": "a853c2ffec17057872340eee242ae4d96cbf2b520ae27d903e1b2fef1a5f9d1c",
+    "notices/a9bdde5616ecdd1e980b44f360600ee8783b1f99b8cc83a2beb163a0a390e861": "a9bdde5616ecdd1e980b44f360600ee8783b1f99b8cc83a2beb163a0a390e861",
+    "notices/aa50de4c2ec93520d4f5003f7d2e5b534695999ff35c7ed45c2e510c75b6cce1": "aa50de4c2ec93520d4f5003f7d2e5b534695999ff35c7ed45c2e510c75b6cce1",
+    "notices/ae8b2a985bd93e0785c3a9caa1762d9e958e62b6df819e705c26b2f7c421a2f6": "ae8b2a985bd93e0785c3a9caa1762d9e958e62b6df819e705c26b2f7c421a2f6",
+    "notices/b4f217294d6910b752eb4d85c1bf1540c475911efaf4b6f86227149d2bc69efe": "b4f217294d6910b752eb4d85c1bf1540c475911efaf4b6f86227149d2bc69efe",
+    "notices/b6df573e85e99fb67895db18829d46292ff7061ba38fa42cda0fbc991379bc52": "b6df573e85e99fb67895db18829d46292ff7061ba38fa42cda0fbc991379bc52",
+    "notices/b82446c166daa6932dc33418961ed7a7f06c5a9fee17e9d214e16079e3442757": "b82446c166daa6932dc33418961ed7a7f06c5a9fee17e9d214e16079e3442757",
+    "notices/b8d0e2bcbf36f6af3cdbf94055ad2ea675d5a19fc623eb0ec82febb2b08e719b": "b8d0e2bcbf36f6af3cdbf94055ad2ea675d5a19fc623eb0ec82febb2b08e719b",
+    "notices/be10aa9f439913b20927dcfeb1d8e517b014b2d8be20fd9ee05ef1819adf3b11": "be10aa9f439913b20927dcfeb1d8e517b014b2d8be20fd9ee05ef1819adf3b11",
+    "notices/c0a2678e14049ef3d4ba0d9dd7abf8b0dbb8335d6e2311b2d2f568035321f2b7": "c0a2678e14049ef3d4ba0d9dd7abf8b0dbb8335d6e2311b2d2f568035321f2b7",
+    "notices/c10e045dd75ab4e9e0f782fd5b0438ca38435453a6b15da3e4db5f51de613f47": "c10e045dd75ab4e9e0f782fd5b0438ca38435453a6b15da3e4db5f51de613f47",
+    "notices/c434a44e656a89e72b5cee13bba6719011e0899bfc626ab9c08205010ab2dbbe": "c434a44e656a89e72b5cee13bba6719011e0899bfc626ab9c08205010ab2dbbe",
+    "notices/c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+    "notices/c83230b770f17ef1386ea1fd3681271dd98aa93646bdbfb5bff3a1b7050fff9d": "c83230b770f17ef1386ea1fd3681271dd98aa93646bdbfb5bff3a1b7050fff9d",
+    "notices/c87b7f8ee88f6195e91743820c00354833583aef091b72e2d4a49c8e28e798a0": "c87b7f8ee88f6195e91743820c00354833583aef091b72e2d4a49c8e28e798a0",
+    "notices/c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566",
+    "notices/d3c95b56fa33e28b57860580f0baf4e4f4de2a268a2b80f1d031a5191bade265": "d3c95b56fa33e28b57860580f0baf4e4f4de2a268a2b80f1d031a5191bade265",
+    "notices/da5870e2f0482c5dc15b4cfed8bbfb51ce1279c8f8fc52bdb8c13c7cee949c32": "da5870e2f0482c5dc15b4cfed8bbfb51ce1279c8f8fc52bdb8c13c7cee949c32",
+    "notices/dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551": "dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551",
+    "notices/dc8a7d86b688287ea3f6f20b3d7aa1f6f757253c1b9dc100d7e5dc5eb7b0058d": "dc8a7d86b688287ea3f6f20b3d7aa1f6f757253c1b9dc100d7e5dc5eb7b0058d",
+    "notices/de9c877d8a1cd8967b67e7454c2807b30cf51dbf636d2f3b1b14f88518e1354d": "de9c877d8a1cd8967b67e7454c2807b30cf51dbf636d2f3b1b14f88518e1354d",
+    "notices/deda581ced57145d3ed4f099f79aeeaf3f0275758db02c607321131a3043fe95": "deda581ced57145d3ed4f099f79aeeaf3f0275758db02c607321131a3043fe95",
+    "notices/e22533e4f93d031e262b9228be0e4b8f3d2c2e5f14a8e305d9644dd59bfec28b": "e22533e4f93d031e262b9228be0e4b8f3d2c2e5f14a8e305d9644dd59bfec28b",
+    "notices/e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118": "e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118",
+    "notices/e67978cd18816c0cb7d29aaaacde7b7447402c2fb321a051698890a8eaedda94": "e67978cd18816c0cb7d29aaaacde7b7447402c2fb321a051698890a8eaedda94",
+    "notices/f0238893e7b0befe162d90c5e213ad77ed73036831b0fe5b34c8d10149bd06fd": "f0238893e7b0befe162d90c5e213ad77ed73036831b0fe5b34c8d10149bd06fd",
+    "notices/f3b7f3e4426b1fa6f60198dae7adfedd94b77b28db2d108adc0253575011e0ff": "f3b7f3e4426b1fa6f60198dae7adfedd94b77b28db2d108adc0253575011e0ff",
+    "notices/fab3dd6bdab226f1c08630b1dd917e11fcb4ec5e1e020e2c16f83a0a13863e85": "fab3dd6bdab226f1c08630b1dd917e11fcb4ec5e1e020e2c16f83a0a13863e85",
+    "notices/fe3bb842117abe47ceb572163532244f3111fd596a2afbbe3eaf573fdca1f21f": "fe3bb842117abe47ceb572163532244f3111fd596a2afbbe3eaf573fdca1f21f",
+    "provenance/external-receipt.json": "79eecb1f8da791f5cfd2b6950e525189e29e75af2f2cac85784a01adb29aae65",
+    "provenance/historical-source-only-manifest.json": "b7815951c3aea9f7df70745523e5aed62e83e8aa5fe61b0cffafcfc91ccc76c8",
+    "provenance/linux-receipt.json": "831c1e4f2f67b08d99f42aefe11d793c51a135435e8357b1cdc5196afd0e10ec",
+    "provenance/mac-receipt.json": "a85a2d943cbc3e4eb0e40f96b5964c9562a78b4946b14b39a88f87f7828b5074",
+    "provenance/recipe-receipt.json": "c860f861b6855d2d0aaad879fc973d807f4ec3efa18c98253a1b1e403c7154c7",
+    "provenance/rpm-receipt.json": "14347fc46895d157ce36d8ab862b82144ffc9674eea0d1bdbbec8a8582546fd4",
+    "provenance/rust-receipt.json": "28f0a1dd9c3a515f6904511682eb87db82a913a1bcb0e4ae290de767ab7842a7",
+    "provenance/supplement-receipt.json": "9b1cf147aabf3c1abebb870a3187b07c98045be218b7b50cd86dc24ce5e2cac1",
+    "provenance/ubuntu-receipt.json": "c34a4ee21296909c23d4aedc32a155526ddd431895badcbef7a8ab8af8f833c3",
+    "provenance/versioned-binding.json": "bd925aa71bc3d585dc3b24913b2a3718a1baba178b3c37b0e6014d8d3a6bb72a",
+    "rust/quprs-native-rust-source-candidate.tar.gz": "545f1ab51e0d8a41466fd71958ca57f3cdd4cee989e3a54024e95ad7d8b0bf71",
+    "ubuntu/gcc-13/gcc-13_13.3.0-6ubuntu2~24.04.1.debian.tar.xz": "5523658f272ad6d15a83b6e26d178fbd5cb7709ec7ce2ca52b0c843e19c228e3",
+    "ubuntu/gcc-13/gcc-13_13.3.0-6ubuntu2~24.04.1.dsc": "86b4012c312ac13e3e092877719a62a5b5dbab082ae7e9680780a25c6a13ddc6",
+    "ubuntu/gcc-13/gcc-13_13.3.0.orig.tar.gz": "3b85d91bf38d1b858d9d01134f4046b3359731968ed4e6e912d29717a35d1a46",
+    "ubuntu/glibc/glibc-0/glibc_2.39-0ubuntu8.9.debian.tar.xz": "d6114f2302896a3c8612453e1bf1d0e61603e3029ba4a7c246fbb1ab4c48d2b0",
+    "ubuntu/glibc/glibc-0/glibc_2.39-0ubuntu8.9.dsc": "1b73a89e0910eb3e5920cde639ac7eb606256d8ee809688ff9b5912b67002711",
+    "ubuntu/glibc/glibc-0/glibc_2.39.orig.tar.xz": "f77bd47cf8170c57365ae7bf86696c118adb3b120d3259c64c502d3dc1e2d926",
+    "ubuntu/glibc/glibc-0/glibc_2.39.orig.tar.xz.asc": "2cce427ef7933c17379f5514e4f0ccf8dffae5bf8c72f0f7e0bf8b8401f34be5",
+    "ubuntu/ubuntu-gmp/gmp_6.3.0+dfsg-2ubuntu6.1.debian.tar.xz": "0a7592ee94876fcc0dba60c9a9fba806a72752c104c04d553803e1b7a97026a3",
+    "ubuntu/ubuntu-gmp/gmp_6.3.0+dfsg-2ubuntu6.1.dsc": "7fdd2464ee453296e33598dad6f84dd489640c08f50552389469bcf90537582e",
+    "ubuntu/ubuntu-gmp/gmp_6.3.0+dfsg.orig.tar.xz": "bd2966e6d277f79328e894a5a9f3ba3fbf2ed2be81def5f48623e30c23fb1572",
+    "ubuntu/ubuntu-mpfr4/mpfr4_4.2.1-1build1.1.debian.tar.xz": "55770c471715c710690129e45c627d77da05547a8f6faee81dd420a9b2b5fded",
+    "ubuntu/ubuntu-mpfr4/mpfr4_4.2.1-1build1.1.dsc": "9adabba2fbe45f0705b630b9b225752d945718ed4742b1c5b9fb1aa0fbcd0766",
+    "ubuntu/ubuntu-mpfr4/mpfr4_4.2.1.orig.tar.xz": "277807353a6726978996945af13e52829e3abd7a9a5b7fb2793894e18f1fcbb2",
+    "ubuntu/zlib/zlib-0/zlib_1.3.dfsg-3.1ubuntu2.debian.tar.xz": "645a2ecc2a3c1d263784717ba7f5ad6672261979523461a4d6cdbed217caae59",
+    "ubuntu/zlib/zlib-0/zlib_1.3.dfsg-3.1ubuntu2.dsc": "53784a98f595c549aed67b3c35caf5d9783223c7a9e3a5493da4c500809a8bd6",
+    "ubuntu/zlib/zlib-0/zlib_1.3.dfsg.orig.tar.xz": "5eea0322c1c21c75cad3b607ac1c43ff5c71e014b8ac4a34300b5e2b80d02e70",
+    "ubuntu/zlib/zlib-1/zlib_1.3.dfsg-3.1ubuntu2.2.debian.tar.xz": "de1c2d532ecb7caf99ccb905fb03c37fe0c8117fbdc79d05be4474b71e6398c2",
+    "ubuntu/zlib/zlib-1/zlib_1.3.dfsg-3.1ubuntu2.2.dsc": "56a7cd029863cbddafce831e4e63cccfa84017f93617929cb7c02f80bb5a122a",
+    "ubuntu/zlib/zlib-1/zlib_1.3.dfsg.orig.tar.xz": "5eea0322c1c21c75cad3b607ac1c43ff5c71e014b8ac4a34300b5e2b80d02e70"
+  },
+  "status": "SOURCE_RELINK_INDEX_ONLY",
+  "system_and_other_source_inputs": {
+    "external/flint-3.2.0-rc1.tar.gz": "56a72af2a46434650c93d39728e0260352a4dc88ab9a29210c2582e184262b19",
+    "external/gmp-6.1.2-11.el8.src.rpm": "2091076622886361d2c12cc0f05ee992dd23e90c4f721f59697556dd9ab7cf42",
+    "external/gmp-6.3.0.tar.xz": "a3c2b80201b89e68616f4ad30bc66aee4927c3ce50e33929ca819d5c43538898",
+    "external/gmp.rb": "60659e5a21da08e05c3ac0b7a924aa6af769ea3952aafddaa39078d5924a1f90",
+    "external/mpfr-3.1.6-1.el8.src.rpm": "686f1b3dab55a770cd5b9ac6b6208f57588280a266084d665e26d5b00438f0c9",
+    "external/mpfr-4.2.2.tar.xz": "b67ba0383ef7e8a8563734e2e889ef5ec3c3b898a01d00fa0a6869ad81c6ce01",
+    "external/mpfr.rb": "6153b8a0eb604abb1e39f058a3f822c0bce64a353091241f4b7985a4f30f44f8",
+    "external/zlib-1.3.1.tar.gz": "9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23",
+    "gitlinks/meelgroup-ApproxMC/tests/gtest/0bdccf4aa2f5c67af967193caf31d42d5c49bde2.tar.gz": "c17d3de2e28d594507352a2cc0f2ec59737e4f0dd5d14f6db4c585247f2da3c2",
+    "gitlinks/meelgroup-ganak/tests/OutputCheck/1f3c2834a0cbc3c59a3e52b92c19462a1388539a.tar.gz": "7a6b1fb4e10f5e6535eae120f4921182619101c18e107b298978376df928180f",
+    "gitlinks/msoos-cryptominisat/tests/pbsugar/3441462ed0af5f3d7d2b6a7ce55938ae305f34f4.tar.gz": "d47ec67b5f159a821acb2453b62950a35fe4fff290af1c068d62264166112899",
+    "gitlinks/msoos-cryptominisat/tests/simp-checks/simplifiy_testfiles/345531cca666687830df6f57192e51d1f6ac52cc.tar.gz": "9fe1e7d78db3e6b45b6450833d3bb969f2e6569d50ece274f12bb5aeba4a99fa",
+    "gitlinks/msoos-cryptominisat/tests/xor_cnf_tests/a0963d220a22e7f1433d7fb3c23d8f34a67a5611.tar.gz": "0545f2f3f1e7fe8c8580bafceee0e0f228ca4754039eaecc5ca24ce91f222de5",
+    "gitlinks/msoos-cryptominisat/utils/OutputCheck/3232d0937dcabf59df7ceb776f27b4d5cff6194d.tar.gz": "e87ab9dea479eae70105cb1d3633a4d6079f5bff4ff4c82ea236fb114c4c6fb4",
+    "gitlinks/msoos-cryptominisat/utils/cnf-utils/6a9078363e38948648499b3ca8bf66ac84d4d59a.tar.gz": "1876e4b68733c48f41212b1d3aca2836611611a1d9594a87dd6fb7a299e4f35f",
+    "gitlinks/msoos-cryptominisat/utils/gtest/1d17ea141d2c11b8917d2c7d029f1c4e2b9769b2.tar.gz": "9b2e921d95474cbf8698ce778b1f7a5dbbdb5e3f3b42d8b9db7460f3ea4321c3",
+    "gitlinks/msoos-cryptominisat/utils/licensecheck/74128e614361de8e57854d432fb0d22c28624737.tar.gz": "436fa9c5d0c2425397072dc7c44b3a81c9348d8024382654fde84c1b2fe92e1f",
+    "gitlinks/msoos-cryptominisat/utils/lingeling-ala/3c733d8d1c75055d4cc1a722ecaccd6130086b1f.tar.gz": "e81a6d0fd83a018dc1840f59cc764f9cc845b25de446b6eb537a5ac7f7b9ceb8",
+    "gitlinks/msoos-cryptominisat/utils/minisat/b58f67e5c1d4cc0be8ad588095a41182dfdfd259.tar.gz": "dc645e5eec81c6509e5f39f5797d002a16c56e5d9ff9b38ebf55a4a40309ba60",
+    "gitlinks/msoos-cryptominisat/utils/minisat_only_elim_and_subsume/a114747d6509a53c24c7c9a862d1b9111bc874da.tar.gz": "040dbdf7bba0087ae74132120d398bc6a0c3f2649e8245b9c5cc2143417ab897",
+    "gitlinks/msoos-cryptominisat/utils/sha1-sat/e6347c118f183b1ec29d30d05e3f1dc39fccb949.tar.gz": "3b358b1bd90a20ddf8f4152b7d039857a8ffd47a4fd2a9890ce1e97dd2c92b6a",
+    "homebrew/historical/gmp.rb": "a7a712aab26d2b88865ebd9c06f4eeb131c53815f3b6e467578b32ab66ac3b18",
+    "homebrew/historical/mpfr.rb": "1593024dfeecac26b44bf22f9d40f56f4339fcc100dac9d364e5dfb4be473f56",
+    "homebrew/historical/zlib.rb": "87cffca5f0c2604eee8c111143e6908c2d39b570b14fc419318734c24519e0bf",
+    "ubuntu/gcc-13/gcc-13_13.3.0-6ubuntu2~24.04.1.debian.tar.xz": "5523658f272ad6d15a83b6e26d178fbd5cb7709ec7ce2ca52b0c843e19c228e3",
+    "ubuntu/gcc-13/gcc-13_13.3.0-6ubuntu2~24.04.1.dsc": "86b4012c312ac13e3e092877719a62a5b5dbab082ae7e9680780a25c6a13ddc6",
+    "ubuntu/gcc-13/gcc-13_13.3.0.orig.tar.gz": "3b85d91bf38d1b858d9d01134f4046b3359731968ed4e6e912d29717a35d1a46",
+    "ubuntu/glibc/glibc-0/glibc_2.39-0ubuntu8.9.debian.tar.xz": "d6114f2302896a3c8612453e1bf1d0e61603e3029ba4a7c246fbb1ab4c48d2b0",
+    "ubuntu/glibc/glibc-0/glibc_2.39-0ubuntu8.9.dsc": "1b73a89e0910eb3e5920cde639ac7eb606256d8ee809688ff9b5912b67002711",
+    "ubuntu/glibc/glibc-0/glibc_2.39.orig.tar.xz": "f77bd47cf8170c57365ae7bf86696c118adb3b120d3259c64c502d3dc1e2d926",
+    "ubuntu/glibc/glibc-0/glibc_2.39.orig.tar.xz.asc": "2cce427ef7933c17379f5514e4f0ccf8dffae5bf8c72f0f7e0bf8b8401f34be5",
+    "ubuntu/ubuntu-gmp/gmp_6.3.0+dfsg-2ubuntu6.1.debian.tar.xz": "0a7592ee94876fcc0dba60c9a9fba806a72752c104c04d553803e1b7a97026a3",
+    "ubuntu/ubuntu-gmp/gmp_6.3.0+dfsg-2ubuntu6.1.dsc": "7fdd2464ee453296e33598dad6f84dd489640c08f50552389469bcf90537582e",
+    "ubuntu/ubuntu-gmp/gmp_6.3.0+dfsg.orig.tar.xz": "bd2966e6d277f79328e894a5a9f3ba3fbf2ed2be81def5f48623e30c23fb1572",
+    "ubuntu/ubuntu-mpfr4/mpfr4_4.2.1-1build1.1.debian.tar.xz": "55770c471715c710690129e45c627d77da05547a8f6faee81dd420a9b2b5fded",
+    "ubuntu/ubuntu-mpfr4/mpfr4_4.2.1-1build1.1.dsc": "9adabba2fbe45f0705b630b9b225752d945718ed4742b1c5b9fb1aa0fbcd0766",
+    "ubuntu/ubuntu-mpfr4/mpfr4_4.2.1.orig.tar.xz": "277807353a6726978996945af13e52829e3abd7a9a5b7fb2793894e18f1fcbb2",
+    "ubuntu/zlib/zlib-0/zlib_1.3.dfsg-3.1ubuntu2.debian.tar.xz": "645a2ecc2a3c1d263784717ba7f5ad6672261979523461a4d6cdbed217caae59",
+    "ubuntu/zlib/zlib-0/zlib_1.3.dfsg-3.1ubuntu2.dsc": "53784a98f595c549aed67b3c35caf5d9783223c7a9e3a5493da4c500809a8bd6",
+    "ubuntu/zlib/zlib-0/zlib_1.3.dfsg.orig.tar.xz": "5eea0322c1c21c75cad3b607ac1c43ff5c71e014b8ac4a34300b5e2b80d02e70",
+    "ubuntu/zlib/zlib-1/zlib_1.3.dfsg-3.1ubuntu2.2.debian.tar.xz": "de1c2d532ecb7caf99ccb905fb03c37fe0c8117fbdc79d05be4474b71e6398c2",
+    "ubuntu/zlib/zlib-1/zlib_1.3.dfsg-3.1ubuntu2.2.dsc": "56a7cd029863cbddafce831e4e63cccfa84017f93617929cb7c02f80bb5a122a",
+    "ubuntu/zlib/zlib-1/zlib_1.3.dfsg.orig.tar.xz": "5eea0322c1c21c75cad3b607ac1c43ff5c71e014b8ac4a34300b5e2b80d02e70"
+  },
+  "third_party_rebuilds": 0,
+  "tree": "751768f295a7f7fae2861eb189cf384c5a1e5551",
+  "upstream_components": [
+    {
+      "additional_notices": [
+        {
+          "in_source_notice_payload": true,
+          "path": "flow-cutter-pace17/LICENSE",
+          "sha256": "8e6dd335e858988592fc6af52e20151f90bac3e0dd6dba97e1f5e6a74b555b7a"
+        },
+        {
+          "in_source_notice_payload": true,
+          "path": "mpfr/copying.txt",
+          "sha256": "b6df573e85e99fb67895db18829d46292ff7061ba38fa42cda0fbc991379bc52"
+        },
+        {
+          "in_source_notice_payload": true,
+          "path": "preprocessor/lib_sharpsat_td/LICENSE",
+          "sha256": "271473073462783410126a469252a7c541da4bbc5432f13b598a897771af4dee"
+        }
+      ],
+      "archive": "external/PhysicsQoo-GPMC-93cae8dbf2da967e34fea8b7f40bc8f98362e2e0.tar.gz",
+      "archive_sha256": "bf84e7a42179bcb6efdb32edc9878c0558b8aaf90fa1ba3c58c642824e32cdbe",
+      "build_recipes": {
+        ".github/workflows/native-release.yml": "190459eced0db92c9274732170921207b94661f241226e34858c75ccecfc307f",
+        "CMakeLists.txt": "6c6d6307028388d54c7f3ab3e5ba751fb9c5dd1e32705b9491e4d448b193a290",
+        "CMakePresets.json": "cfa15f44247b6de9ab96104f3750e344791f6850a13808b0a900c4b46176f969"
+      },
+      "exact_notice_in_source_bundle": true,
+      "git_blob": "7d9950c527f21e3cb6dc183c29d93f33470f8dfd",
+      "license_sha256": "04c95d0d6768725f63e4f3987416387d9fb9e42dc408fd4e1ec5738d7f4b1a16",
+      "repository": "PhysicsQoo/GPMC",
+      "revision": "93cae8dbf2da967e34fea8b7f40bc8f98362e2e0",
+      "root_license": "LICENSE.md"
+    },
+    {
+      "additional_notices": [],
+      "archive": "external/meelgroup-ganak-b4ca02f78301aadeb7fa9acb5ed1524dc3fa0281.tar.gz",
+      "archive_sha256": "92d5a57648322513fbede35c407da9346a56e1964cc8f767c62b66bef6b3be79",
+      "build_recipes": {
+        ".github/workflows/release.yml": "06001b6771a89b11445d74c7b441ce4190a0de34438311847b8121ba04d14e97",
+        "CMakeLists.txt": "b6f6a6107b1af44da1b099eebd34cbbadc14fe541257b38d4fe117f3b6a7b183"
+      },
+      "exact_notice_in_source_bundle": true,
+      "git_blob": "bd0fd659367922355a61aed8d7f8da85c2cf3323",
+      "license_sha256": "e22533e4f93d031e262b9228be0e4b8f3d2c2e5f14a8e305d9644dd59bfec28b",
+      "repository": "meelgroup/ganak",
+      "revision": "b4ca02f78301aadeb7fa9acb5ed1524dc3fa0281",
+      "root_license": "LICENSE.txt"
+    },
+    {
+      "additional_notices": [
+        {
+          "in_source_notice_payload": false,
+          "path": "scripts/license_check/licensecheck.pl",
+          "sha256": "110a92b7b1b5c9d0e97325edac5b16a3f60a630b387986872fd4ece54f7c7b0f"
+        }
+      ],
+      "archive": "external/meelgroup-arjun-3485f8d3c448b05baa6ce4eda4f0ecafee3dd9f8.tar.gz",
+      "archive_sha256": "dfb15fb2baca841cb9e18eb451c64c45a54258707290067db4e032c9d5727345",
+      "build_recipes": {
+        ".github/workflows/release.yml": "c9589751bd6d78b7f5742140307a5addac9e7290b709d342c7a40947393f5442",
+        "CMakeLists.txt": "d5ed5faa1d588a9976ce7259eb53813e056848ee7c7fdb0ee84c05af899278b6"
+      },
+      "exact_notice_in_source_bundle": true,
+      "git_blob": "aacdce47a49b5dfdd7f795f0f83da670d5bfbb96",
+      "license_sha256": "4d09a734ab9ce44e380c76cf071cc350c51180c0d7d37c0dc305c9b3bfa1abf3",
+      "repository": "meelgroup/arjun",
+      "revision": "3485f8d3c448b05baa6ce4eda4f0ecafee3dd9f8",
+      "root_license": "LICENSE"
+    },
+    {
+      "additional_notices": [
+        {
+          "in_source_notice_payload": true,
+          "path": "python/LICENSE",
+          "sha256": "be10aa9f439913b20927dcfeb1d8e517b014b2d8be20fd9ee05ef1819adf3b11"
+        },
+        {
+          "in_source_notice_payload": true,
+          "path": "src/mpicosat/LICENSE",
+          "sha256": "19abac4c9c16bf5977b1c59e6c20906b35052410b287dd77cb2ebf4feaff2e62"
+        },
+        {
+          "in_source_notice_payload": true,
+          "path": "src/yals/LICENSE",
+          "sha256": "8dda918d7a0110fb71bc18f8d9dda00df8bc8cfc74608108fe1755128fc7ad36"
+        }
+      ],
+      "archive": "external/msoos-cryptominisat-03954f7f7815ea3984774c95a66e7c224cd25952.tar.gz",
+      "archive_sha256": "3f79fdcaef6d7a4df139b9fcfd4d83e361adf13fc0f875f5870a735a5edc4fdd",
+      "build_recipes": {
+        ".github/workflows/release.yml": "78b5d5b9c64c270706cfec5beb3a7b79ae75a4f49f733984cf56be2a2dca09d1",
+        "CMakeLists.txt": "2a38445bcc2f90e28f244b154dbf98235e331424d6ac22d99e08c72d70e29fdc"
+      },
+      "exact_notice_in_source_bundle": true,
+      "git_blob": "87d655cc51a25d8eb088dddda6ebba638b3e9c6a",
+      "license_sha256": "c10e045dd75ab4e9e0f782fd5b0438ca38435453a6b15da3e4db5f51de613f47",
+      "repository": "msoos/cryptominisat",
+      "revision": "03954f7f7815ea3984774c95a66e7c224cd25952",
+      "root_license": "LICENSE.txt"
+    },
+    {
+      "additional_notices": [],
+      "archive": "external/meelgroup-ApproxMC-ccbadb1cc2a365d98b6844dcbb1c00efa2f81470.tar.gz",
+      "archive_sha256": "d7b04761a8ce0a2626f58565fa69f8190aa8b6d695cf4993337eb30b8fc3746a",
+      "build_recipes": {
+        ".github/workflows/release.yml": "f31c56d625ccc918bb535c6b6b84c10b699b64023632593dee9e25fc30bde68a",
+        "CMakeLists.txt": "00c2641a7523bc4229675f970f9111e7c9174decaa843bc057a6d38ea3c35167"
+      },
+      "exact_notice_in_source_bundle": true,
+      "git_blob": "35f2c7447a9b090f21e7c4720a255e6da83d98fb",
+      "license_sha256": "f0238893e7b0befe162d90c5e213ad77ed73036831b0fe5b34c8d10149bd06fd",
+      "repository": "meelgroup/ApproxMC",
+      "revision": "ccbadb1cc2a365d98b6844dcbb1c00efa2f81470",
+      "root_license": "LICENSE"
+    },
+    {
+      "additional_notices": [
+        {
+          "in_source_notice_payload": true,
+          "path": "src/flow-cutter-pace17/LICENSE",
+          "sha256": "8e6dd335e858988592fc6af52e20151f90bac3e0dd6dba97e1f5e6a74b555b7a"
+        }
+      ],
+      "archive": "external/meelgroup-treedecomp-0495b40c220b0b97a0d7c8e8d86480b4060476a8.tar.gz",
+      "archive_sha256": "6605747e0f1befe275b340b44b4726421ded084f9ad5da6fcede9dfd670bbc14",
+      "build_recipes": {
+        "CMakeLists.txt": "1ee9d42b9030408e2b4c076ffea3e1bcf1cf49d1f16b2d4ccf2fd9ee083e3fd0"
+      },
+      "exact_notice_in_source_bundle": true,
+      "git_blob": "fa445362cfb8a822f2a48097dbcd605693d8f061",
+      "license_sha256": "3b5a872eacc96fe493caccc5a29e31e269a0f1600413b3ff1b04e7ca4c920785",
+      "repository": "meelgroup/treedecomp",
+      "revision": "0495b40c220b0b97a0d7c8e8d86480b4060476a8",
+      "root_license": "LICENSE.txt"
+    },
+    {
+      "additional_notices": [],
+      "archive": "external/meelgroup-cadiback-445ddc2f2b5e54421af64e0652c2eb8444175322.tar.gz",
+      "archive_sha256": "5a97ceafe19781eade6eba971d8aa44db729b2e605bcb5012ebbaca9561747c8",
+      "build_recipes": {
+        "CMakeLists.txt": "3fa7861e74dc84e87f2e2a79d9832c3021cac8e57dbcba2cc0848361ca833636"
+      },
+      "exact_notice_in_source_bundle": true,
+      "git_blob": "d6c599b5f16dedf5a6e9fee0fc4f910c28c87bb9",
+      "license_sha256": "36d4ea7f0c32a677a04e594dc791a9bfccc167a0540133d3104b326aa2d25d9d",
+      "repository": "meelgroup/cadiback",
+      "revision": "445ddc2f2b5e54421af64e0652c2eb8444175322",
+      "root_license": "LICENSE"
+    },
+    {
+      "additional_notices": [],
+      "archive": "external/meelgroup-cadical-818c9562f114b315a9246ced943b66b60b38e8fb.tar.gz",
+      "archive_sha256": "d757cf578f72e5fe4474cac6f3d6f78b25ddfb159d8ca75ad7cb8256b6e6b0f3",
+      "build_recipes": {
+        "CMakeLists.txt": "d55c9ddafd0b5f63662bb8ccd63982698b5f91e16e8530b06065c2bf20801801"
+      },
+      "exact_notice_in_source_bundle": true,
+      "git_blob": "014079db683e9cd032a03c320df86a42ffed9ed4",
+      "license_sha256": "9caaed67d8cd9d1c0744ad533b3ed95af756aa54c0402e38746be1f85a4e176c",
+      "repository": "meelgroup/cadical",
+      "revision": "818c9562f114b315a9246ced943b66b60b38e8fb",
+      "root_license": "LICENSE"
+    },
+    {
+      "additional_notices": [
+        {
+          "in_source_notice_payload": true,
+          "path": "eigen-3.4.0/COPYING.APACHE",
+          "sha256": "03379001a7b12a2ec997a25554247d985270b353c10d5bafee9ac8d6519820b7"
+        },
+        {
+          "in_source_notice_payload": true,
+          "path": "eigen-3.4.0/COPYING.BSD",
+          "sha256": "51928dce36213c5333ba3172e847d735d4c6e9b7ff2722a326c49067155b82eb"
+        },
+        {
+          "in_source_notice_payload": true,
+          "path": "eigen-3.4.0/COPYING.GPL",
+          "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"
+        },
+        {
+          "in_source_notice_payload": true,
+          "path": "eigen-3.4.0/COPYING.LGPL",
+          "sha256": "dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551"
+        },
+        {
+          "in_source_notice_payload": true,
+          "path": "eigen-3.4.0/COPYING.MINPACK",
+          "sha256": "c87b7f8ee88f6195e91743820c00354833583aef091b72e2d4a49c8e28e798a0"
+        },
+        {
+          "in_source_notice_payload": true,
+          "path": "eigen-3.4.0/COPYING.MPL2",
+          "sha256": "fab3dd6bdab226f1c08630b1dd917e11fcb4ec5e1e020e2c16f83a0a13863e85"
+        },
+        {
+          "in_source_notice_payload": true,
+          "path": "eigen-3.4.0/COPYING.README",
+          "sha256": "c83230b770f17ef1386ea1fd3681271dd98aa93646bdbfb5bff3a1b7050fff9d"
+        },
+        {
+          "in_source_notice_payload": true,
+          "path": "eigen-3.4.0/bench/btl/COPYING",
+          "sha256": "b8d0e2bcbf36f6af3cdbf94055ad2ea675d5a19fc623eb0ec82febb2b08e719b"
+        },
+        {
+          "in_source_notice_payload": false,
+          "path": "eigen-3.4.0/unsupported/Eigen/src/LevenbergMarquardt/CopyrightMINPACK.txt",
+          "sha256": "8887036b1039e299ebcc8b95a73ea1538df548393fb8462361c80bea605a4fbe"
+        }
+      ],
+      "archive": "external/meelgroup-SBVA-bf157b1fea71c155251d2991b5fe0de37c57efba.tar.gz",
+      "archive_sha256": "fea64642471822c4254bf33513c3fa3d9e9dbd68900ddac37a42a5e66d4c09a4",
+      "build_recipes": {
+        ".github/workflows/release.yml": "7146d51e18eb2a2a0e7381ae3b1a9a1d2b6bc3b397649d4bd89f34fa6d04c7ab",
+        "CMakeLists.txt": "88a4ffdcb0a30ea52f4a090b6e25ce634efc259257d2ce37136d2b0b42eb5188"
+      },
+      "exact_notice_in_source_bundle": true,
+      "git_blob": "6b3c643fd082ddd08c20c36cc4a646e1b5b1864b",
+      "license_sha256": "aa50de4c2ec93520d4f5003f7d2e5b534695999ff35c7ed45c2e510c75b6cce1",
+      "repository": "meelgroup/SBVA",
+      "revision": "bf157b1fea71c155251d2991b5fe0de37c57efba",
+      "root_license": "LICENSE"
+    }
+  ]
+}

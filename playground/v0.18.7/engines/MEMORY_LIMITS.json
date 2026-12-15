@@ -1,0 +1,42 @@
+[
+  {
+    "file": "/home/runner/work/_temp/site/pkg/quprs_web_bg.wasm",
+    "memory": [
+      {
+        "minimum_pages": 18,
+        "maximum_pages": 8192
+      }
+    ],
+    "needed_dynamic_libraries": []
+  },
+  {
+    "file": "/home/runner/work/_temp/site/engines/gpmc.wasm",
+    "memory": [
+      {
+        "minimum_pages": 512,
+        "maximum_pages": 8192
+      }
+    ],
+    "needed_dynamic_libraries": []
+  },
+  {
+    "file": "/home/runner/work/_temp/site/engines/phase.wasm",
+    "memory": [
+      {
+        "minimum_pages": 512,
+        "maximum_pages": 1024
+      }
+    ],
+    "needed_dynamic_libraries": []
+  },
+  {
+    "file": "/home/runner/work/_temp/site/engines/rawmocs-v0.5.1/rawmocs.wasm",
+    "memory": [
+      {
+        "minimum_pages": 512,
+        "maximum_pages": 8192
+      }
+    ],
+    "needed_dynamic_libraries": []
+  }
+]

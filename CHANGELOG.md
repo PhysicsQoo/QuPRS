@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## v0.18.6 — CI reliability and engineering consolidation
+
+- Keep Bra-CX rational scaling exact while multiplying by an integer directly, avoiding an intermediate rational allocation.
+- Reuse the Intel macOS runner CMake installation when available; retain all existing source and deployment checks.
+- Include changes to the pinned GPMC installer in CodSpeed selection and reject mismatched GPMC producer revisions in benchmark evidence.
+- Extend benchmark catalog, scope, and reporting checks while retaining the five adaptive shards and the existing primary solvers.
+- Keep timeout budgets, default precision and tolerances unchanged. Experimental encoders and rewrite algorithms are not part of this release.
+
 ## v0.18.5 — Primary solver benchmark coverage and numerical integrity
 
 - Expand routine API Simulation to 48 identities: ten MQTBench Hybrid families paired across GPMC/RaWMoCS and Python/Rust, plus eight solver-free RR controls. QNN4, W-state8, QWalk4 and QPE-inexact8 use source-pinned EQ pairs requiring actual WMC invocation. Preserve 44 native measurements and historical suite compatibility; Ganak remains an optional control.

@@ -1,5 +1,5 @@
 {
-  "core_wasm_sha256": "aaade23ce632af19b5b7bfca1df4ea64bf37f0c8c1c7cfff80e3b532f03fdb53",
+  "core_wasm_sha256": "e23529324733e3be92c769614a3a189cac16810a9c3d609214f19eb78f4d2b02",
   "format": "quprs-browser-build",
   "gpmc_revision": "93cae8dbf2da967e34fea8b7f40bc8f98362e2e0",
   "gpmc_version": "v1.0.2",
@@ -12,5 +12,5 @@
   "rawmocs_version": "0.5.1",
   "rawmocs_wasm_sha256": "1871e16299293cc28322937418fc87704bc165f520ceddb8e41bb685f0927833",
   "schema": 1,
-  "source_sha": "13b158801927b82e3e4722249002eb118f9adc2f"
+  "source_sha": "ef59e26c45bcd31e5c81a03de50a49a6c97d6857"
 }

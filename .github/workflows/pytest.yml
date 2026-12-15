@@ -61,6 +61,8 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - name: Reject non-pilot dispatch
+        run: test "$GITHUB_EVENT_NAME" = workflow_dispatch && test "$GITHUB_REF" = refs/heads/pilot/quprs-intel-cache-20261215
       - name: Test Pytest source-routing safety contracts
         run: node .github/scripts/test-pytest-push-impact.cjs
       - name: Test coverage XML positive and failure contracts
@@ -104,19 +106,18 @@ jobs:
       matrix:
         python-version: ["3.11", "3.12", "3.13", "3.14"]
         os: [ubuntu-latest, ubuntu-24.04-arm, macos-15-intel, macos-15]
-        include:
+        exclude:
           - os: ubuntu-latest
-            arch: auto
-            name: "Linux x86_64"
-          - os: ubuntu-24.04-arm   # ARM64 Linux
-            arch: aarch64
-            name: "Linux ARM64"
-          - os: macos-15-intel    # Intel Mac (x86_64)
-            arch: "x86_64"  # Build only x86_64
+          - os: ubuntu-24.04-arm
+          - os: macos-15
+          - python-version: "3.11"
+          - python-version: "3.13"
+          - python-version: "3.14"
+        include:
+          - python-version: "3.12"
+            os: macos-15-intel
+            arch: "x86_64"
             name: "macOS Intel"
-          - os: macos-15    # Apple Silicon arm64; matches the macOS 15+ wheel support minimum
-            arch: "arm64"   # Build only arm64
-            name: "macOS Silicon"
     env:
       BINARY_DIR: src/QuPRS/utils
     steps:
@@ -158,7 +159,14 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: "rust -> target"
-          key: ${{ matrix.os }}-${{ matrix.arch }}-ganak-2.8.0-${{ hashFiles('src/QuPRS/utils/ganak-release.txt') }}
+          key: ${{ matrix.os }}-${{ matrix.arch }}-ganak-2.8.0-${{ hashFiles('src/QuPRS/utils/ganak-release.txt') }}${{ matrix.os == 'macos-15-intel' && matrix.python-version == '3.12' && '-test-profile-v1' || '' }}
+
+      - name: Inspect restored Cargo fingerprints
+        run: |
+          for profile in debug release; do
+            printf '%s fingerprint JSONs: ' "$profile"
+            find "rust/target/$profile/.fingerprint" -name '*.json' 2>/dev/null | wc -l || true
+          done
 
       # ==========================================
       # System Dependencies Installation
@@ -276,7 +284,10 @@ jobs:
       # Keep one locked Rust correctness run on every OS/architecture.
       - name: Run Rust source tests (once per OS)
         if: matrix.os != 'windows-latest' && matrix.python-version == '3.12'
-        run: cargo test --locked --manifest-path rust/Cargo.toml -p quprs
+        run: |
+          set -o pipefail
+          find rust/target/debug/.fingerprint -name '*.json' 2>/dev/null | wc -l || true
+          /usr/bin/time -p env CARGO_LOG=cargo::core::compiler::fingerprint=info,cargo::compiler::fingerprint=info cargo test --locked --manifest-path rust/Cargo.toml -p quprs
 
       - name: Run tests (Unix)
         if: matrix.os != 'windows-latest'

@@ -282,7 +282,12 @@ def discover_candidate(version,head):
     required=next(j for j in jobs["jobs"] if j["name"]=="Release-Ready / Required")
     delivery=delivery_job(jobs,required,run_id)
     attempt=original_delivery_attempt(producer,delivery)
-    return candidate_pins(version,revision,tree,run_id,attempt)
+    found=candidate_pins(version,revision,tree,run_id,attempt)
+    # Only this trusted merged-PR lookup plus a successful, exact
+    # Release-Ready run can attest a non-ancestor squash promotion.
+    found["exact_promotion"]={"merged_head":head,"revision":revision,
+                              "engineering_tree":tree,"producer_run":run_id}
+    return found
 
 
 def candidate_pins(version,revision,tree,run_id,attempt):
@@ -513,17 +518,25 @@ def ensure_public_source(a,r,source):
     print("PUBLIC_CORRESPONDING_SOURCE_READBACK_PASS",tag,flush=True)
 
 
-def check_tree(a,r):
+def check_tree(a,r,*,exact_promotion=None):
     require(os.environ.get("GITHUB_REPOSITORY")==REPO and os.environ.get("GITHUB_REF")==f"refs/tags/v{a['version']}","not trusted version tag")
     head=run("git","rev-parse","HEAD").decode().strip()
     require(head==os.environ["GITHUB_SHA"],"tag checkout mismatch")
 
-    check_source_scope(a,r,head)
+    check_source_scope(a,r,head,exact_promotion=exact_promotion)
 
 
-def check_source_scope(a,r,head):
+def check_source_scope(a,r,head,*,exact_promotion=None):
     require(run("git","rev-parse",r["revision"]+"^{tree}").decode().strip()==r["engineering_tree"],"engineering tree mismatch")
-    subprocess.run(["git","merge-base","--is-ancestor",r["revision"],head],check=True)
+    if exact_promotion is None:
+        subprocess.run(["git","merge-base","--is-ancestor",r["revision"],head],check=True)
+    else:
+        require(exact_promotion=={"merged_head":head,"revision":r["revision"],
+                                 "engineering_tree":r["engineering_tree"],
+                                 "producer_run":r["producer_run"]},
+                "release request differs from the verified merged promotion")
+        require(run("git","rev-parse",head+"^{tree}").decode().strip()==r["engineering_tree"],
+                "signed squash tag differs from the reviewed engineering tree")
     changes=set(run("git","diff","--name-only","--no-renames",r["revision"],head).decode().splitlines())
     require(changes<=PUBLISHER_PATHS,"unadmitted source change: "+str(changes-PUBLISHER_PATHS))
     expected=a["publisher_files"]
@@ -752,7 +765,7 @@ def admit_signed_candidate(previous,version,head,out,root):
     found=discover_candidate(version,head)
     a=replay_candidate(found,out,root)
     r=json.loads((out/"source"/"release-request.json").read_bytes())
-    check_tree(a,r)
+    check_tree(a,r,exact_promotion=found["exact_promotion"])
     require(sha((out/"source"/"release-request.json").read_bytes())==a["request"]["sha256"],
             "canonical admitted request bytes")
     require(a["distribution_authorized"] is False and a["publication_authorized"] is False
@@ -800,7 +813,12 @@ def publish_staged_source(out,expected):
     require(r["status"]=="RELEASE_REQUEST_CANDIDATE_ONLY" and r["version"]==a["version"]
             and r["distribution_authorized"] is False and r["publication_authorized"] is False,
             "staged request identity")
-    check_tree(a,r)
+    exact_promotion=None
+    if version_key(a["version"])>version_key(approval(REQUEST_PATH)["version"]):
+        head=os.environ["GITHUB_SHA"]
+        signed_tag(a["version"],head)
+        exact_promotion=discover_candidate(a["version"],head)["exact_promotion"]
+    check_tree(a,r,exact_promotion=exact_promotion)
     check_receipt(a,r,(source/"final-delivery-candidate.json").read_bytes())
     ensure_public_source(a,r,source)
     print("EXACT_RELEASE_ARTIFACT_ADMISSION_PASS",r["engineering_tree"],flush=True)

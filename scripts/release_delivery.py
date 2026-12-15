@@ -8,6 +8,7 @@ import io
 import json
 from pathlib import Path, PurePosixPath
 import re
+import os
 import subprocess
 import sys
 import zipfile
@@ -533,17 +534,25 @@ def stage_delivery(a,r,z,out,*,review_only=False):
     return d
 
 def stage_released_browser(release_dir,out,approval_path=None):
-    from prepare_admitted_release import approval,REQUEST_PATH,check_source_scope,source_delivery
+    from prepare_admitted_release import (approval,REQUEST_PATH,check_source_scope,source_delivery,
+                                          verify_staged_tag_provenance)
     a=approval(approval_path or REQUEST_PATH)
     data=(release_dir/"release-request.json").read_bytes()
     require(sha(data)==a["request"]["sha256"],"published request digest")
     r=json.loads(data)
     head=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()
-    check_source_scope(a,r,head)
+    if approval_path is not None and os.environ.get("GITHUB_EVENT_NAME")=="push":
+        verified_promotion=verify_staged_tag_provenance(a,r)
+    else:
+        check_source_scope(a,r,head)
+        verified_promotion=False
     d=check_receipt(a,r,(release_dir/"final-delivery-candidate.json").read_bytes())
     rev=d["browser"]["source_revision"]
     require(subprocess.check_output(["git","rev-parse",rev+"^{tree}"],text=True).strip()==r["engineering_tree"],"Browser engineering tree")
-    subprocess.run(["git","merge-base","--is-ancestor",rev,head],check=True)
+    if not verified_promotion:
+        subprocess.run(["git","merge-base","--is-ancestor",rev,head],check=True)
+    else:
+        require(rev==r["revision"],"Browser must use the exact verified promotion revision")
     e=check_site((release_dir/d["browser"]["name"]).read_bytes(),d)
     source_delivery(a["source_delivery_url"],r["source_archive"]["sha256"])
     source_delivery(a["source_guide_url"],a["delivery"]["guide_sha256"])

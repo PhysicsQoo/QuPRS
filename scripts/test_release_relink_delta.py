@@ -1293,5 +1293,87 @@ class SquashPublicationScopeTests(unittest.TestCase):
                 check_source_scope({"publisher_files": {}}, r, revision)
 
 
+class BrowserSquashReplayTests(unittest.TestCase):
+    def run_stage(self, *, use_automatic=True, signature=True, stale_proof=False, wrong_browser=False, legacy_ancestor=False):
+        import os
+        import subprocess
+        from release_delivery import stage_released_browser
+        revision, head, tree = "a" * 40, "b" * 40, "c" * 40
+        request = {"revision": revision, "engineering_tree": tree, "producer_run": 42,
+                   "source_archive": {"sha256": "d" * 64}}
+        raw = json.dumps(request).encode()
+        a = {"version": "0.18.6", "publisher_files": {}, "request": {"sha256": sha(raw)},
+             "source_delivery_url": "https://example.test/source",
+             "source_guide_url": "https://example.test/guide",
+             "delivery": {"guide_sha256": "e" * 64}}
+        proof = {"revision": revision, "merged_head": head, "engineering_tree": tree,
+                 "producer_run": 17 if stale_proof else 42}
+        browser = {"name": "site.zip", "source_revision": "f" * 40 if wrong_browser else revision}
+        def git(argv, *args, **kwargs):
+            if argv == ["git", "rev-parse", "HEAD"]:
+                return head + "\n"
+            return tree + "\n"
+        def ancestry(argv, *args, **kwargs):
+            if argv[1:3] == ["merge-base", "--is-ancestor"]:
+                if legacy_ancestor:
+                    return subprocess.CompletedProcess(argv, 0)
+                raise subprocess.CalledProcessError(1, argv)
+            raise AssertionError(argv)
+        def source_git(*argv):
+            if argv[1] == "diff":
+                return b""
+            return (head if argv[2] == "HEAD" else tree).encode()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "release-request.json").write_bytes(raw)
+            (root / "final-delivery-candidate.json").write_text("{}")
+            (root / "site.zip").write_bytes(b"site")
+            with patch.dict(os.environ, {"GITHUB_EVENT_NAME": "push" if use_automatic else "workflow_dispatch",
+                                         "GITHUB_REPOSITORY": "PhysicsQoo/QuPRS", "GITHUB_REF": "refs/tags/v0.18.6",
+                                         "GITHUB_SHA": head}), \
+                 patch("prepare_admitted_release.approval",
+                       side_effect=lambda p: {"version": "0.18.2"} if p == Path("releases/stable-request.json") else a), \
+                 patch("prepare_admitted_release.signed_tag",
+                       side_effect=None if signature else ValueError("unsigned")) as signing, \
+                 patch("prepare_admitted_release.discover_candidate",
+                       return_value={"exact_promotion": proof}) as discovery, \
+                 patch("prepare_admitted_release.run", side_effect=source_git), \
+                 patch("prepare_admitted_release.source_delivery") as public_source, \
+                 patch("release_delivery.subprocess.check_output", side_effect=git), \
+                 patch("release_delivery.subprocess.run", side_effect=ancestry), \
+                 patch("release_delivery.check_receipt", return_value={"browser": browser}), \
+                 patch("release_delivery.check_site", return_value={"index.html": b"exact"}):
+                args = (root, root / "staged", root / "admitted.json")
+                if legacy_ancestor or (use_automatic and signature and not stale_proof and not wrong_browser):
+                    stage_released_browser(*args)
+                    self.assertEqual((root / "staged/index.html").read_bytes(), b"exact")
+                    if legacy_ancestor:
+                        discovery.assert_not_called()
+                        signing.assert_not_called()
+                    else:
+                        discovery.assert_called_once_with("0.18.6", head)
+                        signing.assert_called_once_with("0.18.6", head)
+                    self.assertEqual(public_source.call_count, 2)
+                else:
+                    with self.assertRaises((ValueError, subprocess.CalledProcessError)):
+                        stage_released_browser(*args)
+                    self.assertFalse((root / "staged").exists())
+                    public_source.assert_not_called()
+                    if not use_automatic or not signature:
+                        discovery.assert_not_called()
+
+    def test_bound_squash_admission_stages_exact_browser(self):
+        self.run_stage()
+
+    def test_legacy_ancestor_still_stages_without_automatic_dispatch(self):
+        self.run_stage(use_automatic=False, legacy_ancestor=True)
+
+    def test_manual_unsigned_mismatched_producer_and_wrong_browser_remain_fail_closed(self):
+        for kw in ({"use_automatic": False}, {"signature": False}, {"stale_proof": True},
+                   {"wrong_browser": True}):
+            with self.subTest(kw=kw):
+                self.run_stage(**kw)
+
+
 if __name__ == "__main__":
     unittest.main()

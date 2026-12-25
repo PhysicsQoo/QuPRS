@@ -1010,3 +1010,42 @@ The optional WASM/browser transport retains QuPRS verification and numerical cla
 Worker lifecycle management, bounded output collection and the resource-clock shim are adapted from guluchen/PathsumWMC (MIT), copyright 2026 guluchen and contributors. Browser integration was prepared with Codex. The resource shim reports worker wall time and linear memory rather than OS CPU/RSS.
 
 The browser GPMC port pins PhysicsQoo/GPMC 93cae8dbf2da967e34fea8b7f40bc8f98362e2e0. Complete corresponding counter sources, GMP6.3.0 and MPFR4.2.1 source archives, MPFR-C++ notices and rebuild instructions are distributed with the static site. The frontend MIT license does not replace third-party licenses.
+
+
+## Additional third-party benchmark fixture
+
+### Component: AutoQ BV03 source fixture
+
+- **Location**: rust/quprs/tests/fixtures/source_binding/bv03-original.qasm
+- **Source**: <https://github.com/fmlab-iis/AutoQ/blob/7eed39ad7ba5615a87c3f532a24f866e08967c12/benchmarks/all/BV/03/circuit.qasm>
+- **Upstream commit**: 7eed39ad7ba5615a87c3f532a24f866e08967c12
+- **Upstream Git blob**: f399669db5b5e8ac469f70de179491e2008694fb
+- **SHA-256 (unchanged fixture bytes)**: ceeba6a68e7f834784158370ff8f648f58d5f2ba1204eeec57adda62eb896198
+- **License**: MIT License (upstream <https://github.com/fmlab-iis/AutoQ/blob/7eed39ad7ba5615a87c3f532a24f866e08967c12/LICENSE>)
+
+<details>
+<summary>Click to view the full upstream license text.</summary>
+
+MIT License
+
+Copyright (c) 2023 Wei-Lun Tsai
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+</details>

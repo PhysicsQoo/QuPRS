@@ -7,6 +7,61 @@ use crate::rational::{Angle};
 
 /// Parse QASM string into a list of quantum operations
 pub fn parse_qasm_str(source: &str) -> Result<(Vec<QuantumOp>, usize), String> {
+    #[cfg(test)]
+    { parse_qasm_str_impl(source, None) }
+    #[cfg(not(test))]
+    { parse_qasm_str_impl(source) }
+}
+
+// Test-only provenance instrumentation. The ordinary parser runs unchanged
+// without a recorder. Byte ranges are over original UTF-8 source, including
+// original line terminators, not normalized or re-rendered IR.
+#[cfg(test)]
+#[derive(Debug, PartialEq, Eq)]
+struct SourceLineBinding {
+    line: usize,
+    bytes: std::ops::Range<usize>,
+    ops: std::ops::Range<usize>,
+    direct_token: Option<String>,
+}
+
+#[cfg(test)]
+#[derive(Debug)]
+struct SourceBinding<'a> {
+    source: &'a str,
+    digest: [u8; 32],
+    ops: Vec<QuantumOp>,
+    qubits: usize,
+    lines: Vec<SourceLineBinding>,
+}
+
+#[cfg(test)]
+impl<'a> SourceBinding<'a> {
+    fn admit(source: &'a str, expected: [u8; 32]) -> Result<Self, String> {
+        use sha2::{Digest, Sha256};
+        let digest: [u8; 32] = Sha256::digest(source.as_bytes()).into();
+        if digest != expected { return Err("source digest mismatch".into()); }
+        let mut lines = Vec::new();
+        let (ops, qubits) = parse_qasm_str_impl(source, Some(&mut lines))?;
+        Ok(Self { source, digest, ops, qubits, lines })
+    }
+
+    // This binds one terminal direct parse event, not an alias expansion,
+    // a semantic gate certificate, or external SourceTrust admission.
+    fn direct(&self, line: usize, exact_token: &str) -> Option<&QuantumOp> {
+        let b = self.lines.get(line.checked_sub(1)?)?;
+        if b.line != line || b.direct_token.as_deref() != Some(exact_token)
+            || b.ops.end.checked_sub(b.ops.start)? != 1 {
+            return None;
+        }
+        self.ops.get(b.ops.start)
+    }
+}
+
+fn parse_qasm_str_impl(
+    source: &str,
+    #[cfg(test)] mut provenance: Option<&mut Vec<SourceLineBinding>>,
+) -> Result<(Vec<QuantumOp>, usize), String> {
     let mut ops = Vec::new();
     let mut register_map: HashMap<String, usize> = HashMap::new();
     let mut register_sizes: HashMap<String, usize> = HashMap::new();
@@ -16,6 +71,24 @@ pub fn parse_qasm_str(source: &str) -> Result<(Vec<QuantumOp>, usize), String> {
     let mut version: Option<u8> = None;
 
     for (line_num, raw_line) in source.lines().enumerate() {
+        #[cfg(test)]
+        if let Some(trace) = provenance.as_deref_mut() {
+            // Close the previous range before observing another source line.
+            // All existing continue branches (no-op or multi-op) are covered.
+            let start = if let Some(prev) = trace.last_mut() {
+                prev.ops.end = ops.len();
+                prev.bytes.end
+            } else { 0 };
+            let end = source[start..].find('\n')
+                .map_or(source.len(), |offset| start + offset + 1);
+            trace.push(SourceLineBinding {
+                line: line_num + 1,
+                bytes: start..end,
+                ops: ops.len()..ops.len(),
+                direct_token: None,
+            });
+        }
+
         // Trailing comments are harmless; multiple statements per line are
         // still rejected by the normal strict target/semicolon checks.
         let line = raw_line.split("//").next().unwrap_or("").trim();
@@ -247,7 +320,20 @@ pub fn parse_qasm_str(source: &str) -> Result<(Vec<QuantumOp>, usize), String> {
             "u" => QuantumOp::U(qubits[0], params[0].clone(), params[1].clone(), params[2].clone()),
             _ => unreachable!("All gate names validated above"),
         };
+        #[cfg(test)]
+        if let Some(trace) = provenance.as_deref_mut() {
+            if let Some(line) = trace.last_mut() {
+                line.direct_token = Some(full_gate_part.to_owned());
+            }
+        }
         ops.push(op);
+    }
+    #[cfg(test)]
+    if let Some(trace) = provenance.as_deref_mut() {
+        if let Some(last) = trace.last_mut() { last.ops.end = ops.len(); }
+        if version.is_none() {
+            return Err("source binding requires an explicit QASM header".into());
+        }
     }
     if version == Some(3) && current_qubit_count == 0 {
         return Err("QASM3 program requires a quantum register in this verifier".to_string());
@@ -720,4 +806,77 @@ mod tests {
                    cp_unreduced_basis_phases(&cz, true));
     }
 
+}
+
+#[cfg(test)]
+mod source_binding_tests {
+    use super::*;
+    use sha2::{Digest, Sha256};
+    fn sha(s: &str) -> [u8; 32] { Sha256::digest(s.as_bytes()).into() }
+    const BV03: &str = include_str!("../tests/fixtures/source_binding/bv03-original.qasm");
+
+    #[test]
+    fn original_bytes_and_actual_line_binding() {
+        let expected = sha(BV03);
+        assert_eq!(format!("{:x}", Sha256::digest(BV03.as_bytes())),
+                   "ceeba6a68e7f834784158370ff8f648f58d5f2ba1204eeec57adda62eb896198");
+        let got = SourceBinding::admit(BV03, expected).unwrap();
+        assert_eq!(got.source.as_bytes(), BV03.as_bytes());
+        assert_eq!(got.digest, expected);
+        let (ops, n) = parse_qasm_str(BV03).unwrap();
+        assert_eq!((got.ops.clone(), got.qubits), (ops, n));
+        assert_eq!(got.lines[8].ops, 4..5);
+        assert_eq!(&got.source[got.lines[8].bytes.clone()], "z qubits[3];\n");
+        assert_eq!(got.direct(9, "z"), Some(&QuantumOp::Z(3)));
+        assert_eq!(got.direct(8, "z"), None);
+        assert_eq!(got.direct(9, "Z"), None);
+        assert_eq!(got.direct(0, "z"), None);
+        assert_eq!(got.lines[3].ops, 0..0);
+    }
+
+    #[test]
+    fn exact_digest_not_normalized_ir() {
+        let crlf = BV03.replace('\n', "\r\n");
+        let n = BV03.replace(", ", ",");
+        assert_eq!(parse_qasm_str(&crlf), parse_qasm_str(BV03));
+        assert_eq!(parse_qasm_str(&n), parse_qasm_str(BV03));
+        assert!(SourceBinding::admit(&crlf, sha(BV03)).is_err());
+        assert!(SourceBinding::admit(&n, sha(BV03)).is_err());
+        let got = SourceBinding::admit(&crlf, sha(&crlf)).unwrap();
+        assert_eq!(&got.source[got.lines[8].bytes.clone()], "z qubits[3];\r\n");
+        assert_eq!(got.direct(9, "z"), Some(&QuantumOp::Z(3)));
+        let reconstructed: Vec<u8> = got.lines.iter().flat_map(|l| got.source.as_bytes()[l.bytes.clone()].iter().copied()).collect();
+        assert_eq!(reconstructed, crlf.as_bytes());
+    }
+
+    #[test]
+    fn multi_ir_expansion_and_zero_ir_are_not_direct_slots() {
+        let s = "OPENQASM 2.0;\ninclude \"qelib1.inc\";\nqreg q[2];\n// comment ?\nsx q[0];\nch q[0],q[1];\nid q[0];\nbarrier q[0],q[1];\nz q[1];";
+        let got = SourceBinding::admit(s, sha(s)).unwrap();
+        assert_eq!(got.lines[3].ops, 0..0);
+        assert_eq!(got.lines[4].ops, 0..3);
+        assert_eq!(got.lines[5].ops, 3..6);
+        assert_eq!(got.lines[6].ops, 6..6);
+        assert_eq!(got.lines[7].ops, 6..6);
+        assert_eq!(got.lines[8].ops, 6..7);
+        for (line, token) in [(5,"sx"),(6,"ch"),(7,"id"),(8,"barrier")] {
+            assert_eq!(got.direct(line,token), None);
+        }
+        assert_eq!(got.direct(9,"z"), Some(&QuantumOp::Z(1)));
+        assert_eq!(got.lines.last().unwrap().bytes.end, s.len());
+        assert_eq!(got.ops, parse_qasm_str(s).unwrap().0);
+    }
+
+    #[test]
+    fn unsupported_and_legacy_headerless_fail_closed() {
+        let good = "OPENQASM 2.0;\ninclude \"qelib1.inc\";\nqreg q[2];\n";
+        for suffix in ["measure q[0];", "reset q[0];", "z q[0]; x q[1];", "alias q[0];"] {
+            let s = format!("{good}{suffix}");
+            assert!(parse_qasm_str(&s).is_err());
+            assert!(SourceBinding::admit(&s, sha(&s)).is_err());
+        }
+        let legacy = "qreg q[2];\nz q[0];";
+        assert!(parse_qasm_str(legacy).is_ok());
+        assert!(SourceBinding::admit(legacy, sha(legacy)).is_err());
+    }
 }

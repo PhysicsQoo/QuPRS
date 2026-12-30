@@ -4,6 +4,10 @@
 use super::gf2::{bit, combine, dot, kernel, pack, solve, Bits};
 use quprs::PathSum;
 
+#[cfg(test)]
+#[path = "signed.rs"]
+mod signed;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Support {
     Unreachable,
@@ -85,9 +89,9 @@ impl Query {
         })
     }
 
-    pub fn at(&self, input: Bits, output: Bits) -> Support {
+    fn fibre(&self, input: Bits, output: Bits) -> Result<(Bits, Vec<Bits>), Support> {
         if (input | output) >= bit(self.n) {
-            return Support::Unknown;
+            return Err(Support::Unknown);
         }
         let inputs = (0..self.n).map(|i| (bit(i), input & bit(i) != 0));
         let targets = self
@@ -95,8 +99,20 @@ impl Query {
             .iter()
             .enumerate()
             .map(|(i, &(row, c))| (row, c ^ (output & bit(i) != 0)));
-        let Some((point, dirs)) = solve(self.width, inputs.chain(targets)) else {
-            return Support::Unreachable;
+        solve(self.width, inputs.chain(targets)).ok_or(Support::Unreachable)
+    }
+
+    fn phase(&self, x: Bits) -> i32 {
+        self.terms
+            .iter()
+            .filter(|(m, _)| x & m == *m)
+            .fold(0, |p, (_, a)| (p + a) & 7)
+    }
+
+    pub fn at(&self, input: Bits, output: Bits) -> Support {
+        let (point, dirs) = match self.fibre(input, output) {
+            Ok(data) => data,
+            Err(s) => return s,
         };
         let h = dirs.len();
         if h == 0 {
@@ -105,14 +121,8 @@ impl Query {
         if h > 40 {
             return Support::Unknown;
         }
-        let phase = |x: Bits| {
-            self.terms
-                .iter()
-                .filter(|(m, _)| x & m == *m)
-                .fold(0, |p, (_, a)| (p + a) & 7)
-        };
-        let offset = phase(point);
-        let f = |x: Bits| (phase(point ^ combine(&dirs, x)) - offset) & 7;
+        let offset = self.phase(point);
+        let f = |x: Bits| (self.phase(point ^ combine(&dirs, x)) - offset) & 7;
         check(h, f)
     }
 }

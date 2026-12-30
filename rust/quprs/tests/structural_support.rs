@@ -162,3 +162,61 @@ fn full_output_including_spectators_is_the_interference_key() {
     assert_eq!(q.at(0, 3), Support::Nonzero { order: 0 });
     assert_eq!(q.at(0, 2), Support::Unreachable);
 }
+
+#[test]
+fn exhaustive_real_cubics_keep_relative_slice_signs() {
+    let mut found = [false; 2];
+    for code in 0u32..1 << 14 {
+        let mut ps = hidden(4);
+        let mut truth = [1i64; 16];
+        for m in 1..15usize {
+            if code >> (m - 1) & 1 != 0 {
+                let vars = (0..4).filter(|i| m >> i & 1 != 0).collect();
+                ps.p.add_term(vars, PhaseCoeff::HALF);
+                for (v, s) in truth.iter_mut().enumerate() {
+                    if v & m == m {
+                        *s = -*s;
+                    }
+                }
+            }
+        }
+        let q = Query::new(&ps).unwrap();
+        let (sum, count) = q.signed(0, 0).unwrap();
+        assert_eq!(sum, truth.iter().sum::<i64>(), "code {code}");
+        if count > 1 && q.at(0, 0) == Support::Unknown {
+            found[usize::from(sum != 0)] = true;
+        }
+    }
+    assert_eq!(found, [true; 2]);
+}
+
+#[test]
+fn signed_slices_have_strict_limits() {
+    let mut ps = hidden(15);
+    for i in (0..12).step_by(3) {
+        ps.p.add_term(vec![i, i + 1, i + 2], PhaseCoeff::HALF);
+    }
+    assert_eq!(
+        Query::new(&ps).unwrap().signed(0, 0),
+        Some((6i64.pow(4) * 8, 16))
+    );
+    ps.p.add_term(vec![12, 13, 14], PhaseCoeff::HALF);
+    assert_eq!(Query::new(&ps).unwrap().signed(0, 0), None);
+    ps = hidden(1);
+    ps.p.add_term(vec![0], PhaseCoeff::QUARTER);
+    assert_eq!(Query::new(&ps).unwrap().signed(0, 0), None);
+    assert_eq!(Query::new(&hidden(21)).unwrap().signed(0, 0), None);
+
+    let mut ps = PathSum::new(1);
+    ps.set_auto_reduce(false);
+    for op in [H(0), Z(0), H(0)] {
+        op.apply(&mut ps, false);
+    }
+    let q = Query::new(&ps).unwrap();
+    for x in 0..2 {
+        for y in 0..2 {
+            assert_eq!(q.signed(x, y), Some((if x == y { 0 } else { 2 }, 1)));
+        }
+    }
+    assert_eq!(q.signed(0, 2), None);
+}

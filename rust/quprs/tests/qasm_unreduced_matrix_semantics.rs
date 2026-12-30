@@ -238,3 +238,34 @@ fn controlled_hadamard_full_matrix_and_adjoint() {
         compare(&pathsum_matrix(&ops,&ops),&matmul(&expected,&conjugate_transpose(&expected)),"CH miter");
     }
 }
+
+#[test]
+fn y_is_hermitian_including_its_phase() {
+    for wire in 0..2 {
+        let y = ket_source(&format!("y q[{wire}];"));
+        let mut expected = [[C::new(0.0, 0.0); 4]; 4];
+        for input in 0..4 {
+            let bit = (input >> wire) & 1;
+            expected[input ^ (1 << wire)][input] = C::new(0.0, if bit == 0 { 1.0 } else { -1.0 });
+        }
+        compare(&pathsum_matrix(&y, &[]), &expected, "Y");
+        compare(&pathsum_matrix(&[], &y), &expected, "Y adjoint");
+    }
+}
+
+#[test]
+fn y_miters_preserve_exact_scalar_after_reduction() {
+    use quprs::{PhaseCoeff, VerificationStrategy};
+    let y = ket_source("y q[0];");
+    let x = ket_source("x q[0];");
+    let zy = ket_source("y q[0];\nz q[0];");
+    // ZY = -iX, so X (ZY)† = iI and (ZY) X† = -iI.
+    for (left, right, phase) in [
+        (&y, &y, PhaseCoeff::ZERO),
+        (&x, &zy, PhaseCoeff::QUARTER),
+        (&zy, &x, PhaseCoeff::THREE_QUARTERS),
+    ] {
+        let ps = VerificationStrategy::Proportional.run(PathSum::new(2), left, right);
+        assert_eq!(ps.get_global_phase(), Some(phase));
+    }
+}

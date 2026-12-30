@@ -88,13 +88,11 @@ impl QuantumGates for PathSum {
                 self.apply_x(qubit, Side::Ket);
             }
             Side::Bra => {
-                // Y† = -i * Z * X
-                // 1. Global Phase: -i 
-                let phase_conj = PhaseCoeff::new_constant(Rational::new(3, 4));
-                self.p += phase_conj;
-                // 2. Operators: Z * X
-                self.apply_x(qubit, Side::Bra);
+                // Bra operations multiply on the right. Append Z then X
+                // to get Y† = -i Z X, including its global phase.
+                self.p += PhaseCoeff::THREE_QUARTERS;
                 self.apply_z(qubit, Side::Bra);
+                self.apply_x(qubit, Side::Bra);
             }
         }
     }

@@ -609,3 +609,6 @@ mod repeated_precise_weight_tests;
 
 #[cfg(test)]
 mod exact_unweighted_count_tests;
+
+#[cfg(all(test, feature = "rawmocs-native", not(target_arch = "wasm32")))]
+mod orbit_tests;

@@ -1,16 +1,16 @@
 {
-  "core_wasm_sha256": "e89f9b31b6d15d134b39b02e7d609b41bb65be08a13d6ef02964fe6c430070fe",
+  "core_wasm_sha256": "02573a174a59805dbf74b76ba8e48265d093bf1e1904f11b318b7680ce2c03fc",
   "format": "quprs-browser-build",
   "gpmc_revision": "93cae8dbf2da967e34fea8b7f40bc8f98362e2e0",
   "gpmc_version": "v1.0.2",
   "gpmc_wasm_sha256": "4d09729f093c69899fe22b10f0f573f454d4892ba651f853b9af47b2c46b1842",
   "identity_kind": "build-reported",
   "phase_wasm_sha256": "217db7983276d16d04ee235485f3ff2404f9b69417a69c6891f6750f15a69a6b",
-  "rawmocs_distribution_zip_sha256": "f3caf3de3bcdb2beeda4b635f9da8cde9443bc2ff1758391be8c411a61927081",
-  "rawmocs_release_id": 462740910,
-  "rawmocs_revision": "793886f3408ad3c8f02655011a9778913a65060c",
-  "rawmocs_version": "0.5.1",
-  "rawmocs_wasm_sha256": "1871e16299293cc28322937418fc87704bc165f520ceddb8e41bb685f0927833",
+  "rawmocs_distribution_zip_sha256": "f5a47cedc00e62743f47ac80067b9ccc0675e53372862254d066ec923a246c24",
+  "rawmocs_release_id": 505177520,
+  "rawmocs_revision": "bbc35fd828279ee163374960c8fbac7bd9a8744f",
+  "rawmocs_version": "0.5.4",
+  "rawmocs_wasm_sha256": "e5ecf2197e96ebb57b14ffc709bdcb3c71a7f0327aa87a410ea3339c4c401e09",
   "schema": 1,
-  "source_sha": "a287986baf1d22121d82c4c3728ffa615dd3c21c"
+  "source_sha": "5990ba7dbefca83ccb56fc62c21ba392a9ffb3cf"
 }

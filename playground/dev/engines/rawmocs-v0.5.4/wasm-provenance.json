@@ -1,13 +1,13 @@
 {
-  "candidate_digest": "sha256:c04f5b8419ef0849f9a4c63fae329ec1d8db6c4bba1628dec1bb64038a7fb173",
-  "crate_sha256": "56cefca6ef80756ea591823c76da7da64703fefcc2e677465bed79529f5b3615",
-  "distribution_archive": "rawmocs-0.5.1-wasm.zip",
+  "candidate_digest": "sha256:d9189f2fb6ba455ee6ddf6a1186650326e23fac2bfc72a8374584fd37589ca6b",
+  "crate_sha256": "4e4ff769bd44172ec5fb87e3145a148d413ce4d58ac4f62bad89328bf3767f00",
+  "distribution_archive": "rawmocs-0.5.4-wasm.zip",
   "distribution_sha256": {
     "rawmocs.js": "725add721ab2d3c13559a73d63b4c0ab8a10c60123ec86e5a1448ed0ab77b24b",
-    "rawmocs.wasm": "1871e16299293cc28322937418fc87704bc165f520ceddb8e41bb685f0927833",
+    "rawmocs.wasm": "e5ecf2197e96ebb57b14ffc709bdcb3c71a7f0327aa87a410ea3339c4c401e09",
     "worker.js": "c8ee3ae09b3c9eeb35ff081befcfc798b96b942505843703504332b5c61a201c"
   },
-  "distribution_zip_sha256": "f3caf3de3bcdb2beeda4b635f9da8cde9443bc2ff1758391be8c411a61927081",
+  "distribution_zip_sha256": "f5a47cedc00e62743f47ac80067b9ccc0675e53372862254d066ec923a246c24",
   "license_inventory": [
     "rawmocs/LICENSE",
     "toolchain/emscripten/AUTHORS",
@@ -162,7 +162,7 @@
   ],
   "license_sha256": {
     "REBUILD.md": "239692e48480119fd6961ca3ecea1feab070fcbde5301b33d42bc68f4eeece1c",
-    "THIRD-PARTY-NOTICES.txt": "8e9b7a8801f54e1b45a07f9a5bc8f1db2d4c5d39f36e0499471d094903b7396b",
+    "THIRD-PARTY-NOTICES.txt": "ab596acd942b8dfec36cdab388dc7097ce24c580a9fcc93741bd3a02b383a7fe",
     "licenses/rawmocs/LICENSE": "e59c9cced4c4451840c02a986e793ca3137f52724a54fc6edaabed261a2806c8",
     "licenses/toolchain/emscripten/AUTHORS": "8585fa1b981f576f52806833481323007ccac5c00f31a873215e31c0f42820f0",
     "licenses/toolchain/emscripten/LICENSE": "620a78084fc7ca97c0b5dea9abf891f3ffcadfdbf305276f099c9c4e12fc1d86",
@@ -315,11 +315,11 @@
     "licenses/vendor/windows-sys/license-mit": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383",
     "licenses/vendor/zmij/LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
   },
-  "review_sha256": "a9febd7d27d26c28516b06db45d79a6b2c234d15c88b90c866923d8c4e830008",
-  "revision": "793886f3408ad3c8f02655011a9778913a65060c",
+  "review_sha256": "6e19966702b389a2f8ea90149d29e91395967eed230a4300a43702a2f6e631fa",
+  "revision": "bbc35fd828279ee163374960c8fbac7bd9a8744f",
   "solver": "RaWMoCS",
-  "source_archive": "rawmocs-0.5.1-wasm-source.zip",
-  "source_zip_sha256": "86dae613548c9b6e274e89d6d2f30c6bfa5c16ef5b9cda22ada2eb3d33fd6554",
+  "source_archive": "rawmocs-0.5.4-wasm-source.zip",
+  "source_zip_sha256": "78e0d5a7d1f1153367dd9518b669859db900776eb10ee78106cd14290699dbe3",
   "status": "released",
-  "version": "0.5.1"
+  "version": "0.5.4"
 }

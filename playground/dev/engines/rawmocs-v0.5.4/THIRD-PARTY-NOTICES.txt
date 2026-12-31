@@ -1,7 +1,7 @@
-RaWMoCS 0.5.1 — MIT licensed application
+RaWMoCS 0.5.4 — MIT licensed application
 This combined work uses Rug, gmp-mpfr-sys, GMP and MPFR under their applicable licenses, including the GNU LGPL. See the included notices and GPL/LGPL license texts. Modification of these libraries and reverse engineering to debug modifications are permitted under the applicable licenses.
 Rust and Emscripten runtime notices are included; see the toolchain inventory and corresponding source link map for review.
-Same-version corresponding source: https://github.com/PhysicsQoo/RaWMoCS/releases/tag/v0.5.1
+Same-version corresponding source: https://github.com/PhysicsQoo/RaWMoCS/releases/tag/v0.5.4
 See REBUILD.md for offline modification and relinking instructions.
 
 Included documents:

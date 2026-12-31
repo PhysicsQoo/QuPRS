@@ -30,7 +30,7 @@
     "needed_dynamic_libraries": []
   },
   {
-    "file": "/home/runner/work/_temp/site/engines/rawmocs-v0.5.1/rawmocs.wasm",
+    "file": "/home/runner/work/_temp/site/engines/rawmocs-v0.5.4/rawmocs.wasm",
     "memory": [
       {
         "minimum_pages": 512,

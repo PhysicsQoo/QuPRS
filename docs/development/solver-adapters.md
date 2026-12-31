@@ -92,7 +92,7 @@ an unchanged version needs no build unless full validation is requested.
 The browser integration remains owned by Website CI; the full platform
 and release artifact checks are not replaced by this scoped admission.
 
-For RaWMoCS v0.5.3, the official Python wheels are CPython 3.12 only
+For the current [pinned RaWMoCS release](../../scripts/web/rawmocs-release.json), the official Python wheels are CPython 3.12 only
 (Linux x86_64/ARM64 and macOS Intel/ARM64). This is separate from QuPRS's
 own Python compatibility and its Rust-native solver capability. The
 version pin includes the four wheels, their corresponding-source

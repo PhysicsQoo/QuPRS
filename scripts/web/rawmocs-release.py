@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """One immutable RaWMoCS release pin for native and browser. Network only on explicit refresh/stage."""
 from pathlib import Path, PurePosixPath
-import argparse, hashlib, json, os, re, stat, subprocess, tarfile, tempfile, tomllib, zipfile
+import argparse, hashlib, json, os, re, stat, subprocess, sys, tarfile, tempfile, tomllib, zipfile
 from email.parser import BytesParser
 ROOT=Path(__file__).resolve().parents[2]
 PIN=ROOT/"scripts/web/rawmocs-release.json"
@@ -197,8 +197,14 @@ def apply_refresh(plan,download_dir=None):
             s,n=re.subn(pattern,lambda m:m.group(0)[:m.start(1)-m.start(0)]+v+m.group(0)[m.end(1)-m.start(0):],s)
             require(n>0,"missing version mirror: "+name)
         f.write_text(s)
-    for manifest in ("rust/Cargo.toml","rust/quprs/Cargo.toml"):
-        subprocess.run(["cargo","update","--manifest-path",manifest,"-p","rawmocs","--precise",v],cwd=ROOT,check=True,timeout=240)
+    subprocess.run(["cargo","update","--manifest-path","rust/Cargo.toml","-p","rawmocs","--precise",v],cwd=ROOT,check=True,timeout=240)
+    # A member manifest still resolves the parent workspace lock. Use the
+    # existing publication staging tool to resolve the real standalone crate.
+    with tempfile.TemporaryDirectory(prefix="quprs-rawmocs-lock-sync-") as d:
+        staged=Path(d)/"standalone"
+        subprocess.run([sys.executable,str(ROOT/"scripts/stage_rust_crate_candidate.py"),"--output",str(staged)],cwd=ROOT,check=True,timeout=60)
+        subprocess.run(["cargo","update","--manifest-path",str(staged/"Cargo.toml"),"-p","rawmocs","--precise",v],cwd=ROOT,check=True,timeout=240)
+        (ROOT/"rust/quprs/Cargo.lock").write_bytes((staged/"Cargo.lock").read_bytes())
     check(p)
     PIN.write_text(json.dumps(p,indent=2,sort_keys=True)+"\n")
     print("RAWMOCS_UPDATE_CANDIDATE",v,flush=True)

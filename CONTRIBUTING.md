@@ -12,6 +12,33 @@ The `CodSpeed` workflow tracks **Simulation** benchmarks on both `main` and
 `dev` pushes, and on affected PRs. It checks five complete, nonempty shards,
 but a green CI result by itself **does not prove there is no regression**.
 
+## First-party RaWMoCS solver co-development
+
+RaWMoCS is developed as QuPRS's first-party WMC solver. Develop its research,
+precision/count semantics, API/FFI, data representation and memory/performance
+features against QuPRS's actual PathSum/RR/WMC requirements, not standalone
+benchmarks alone. Mature solver changes need scoped, representative QuPRS
+end-to-end evidence: include the encoding, routing, transfer, solving,
+validation and fallback costs where relevant.
+
+Before a RaWMoCS stable release, test the exact candidate commit with the
+latest QuPRS dev using the existing applicable Embedded API, Rust/Python
+and WASM contracts and targeted E2E. A research candidate is not a formal
+registry release. Preserve public compatibility/status/deadline/cancellation
+semantics; resolve shared defects with coordinated paired PRs rather than
+leaving QuPRS permanently on an old solver. GPMC remains the independent
+correctness/performance comparison and Ganak remains optional.
+
+Immediately after an official RaWMoCS stable release, upgrade QuPRS dev
+using the existing unified `scripts/web/rawmocs-release.py` release pin
+and its admission workflow, including Rust locks, Python and WASM mirrors
+and immutable reviewed official assets. Use the corresponding scope of
+existing CI and CodSpeed, reusing applicable exact evidence; do not add
+duplicate matrices or another permanent gate. Retain independent
+repositories, workspaces, packages, and release cadences; version numbers
+need not match. Formal publication and native/scientific admission remain
+separate from development integration.
+
 ## CI scope and Rust test organization
 
 Keep Rust production implementations separate from unit-test bodies.

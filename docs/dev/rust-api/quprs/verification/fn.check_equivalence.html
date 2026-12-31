@@ -19,7 +19,7 @@
     circuit1: &amp;<a class="struct" href="../circuit/struct.QuantumCircuit.html" title="struct quprs::circuit::QuantumCircuit">QuantumCircuit</a>,
     circuit2: &amp;<a class="struct" href="../circuit/struct.QuantumCircuit.html" title="struct quprs::circuit::QuantumCircuit">QuantumCircuit</a>,
     options: &amp;<a class="struct" href="../struct.VerificationOptions.html" title="struct quprs::VerificationOptions">VerificationOptions</a>,
-) -&gt; <a class="type" href="https://docs.rs/anyhow/1.0.102/anyhow/type.Result.html" title="type anyhow::Result">Result</a>&lt;<a class="struct" href="../struct.EquivalenceCheckResult.html" title="struct quprs::EquivalenceCheckResult">EquivalenceCheckResult</a>&gt;</code></pre><details class="toggle top-doc" open><summary class="hideme"><span>Expand description</span></summary><div class="docblock"><p>Compare two native Rust circuits using the same verification engine as
+) -&gt; <a class="type" href="https://docs.rs/anyhow/1.0.105/anyhow/type.Result.html" title="type anyhow::Result">Result</a>&lt;<a class="struct" href="../struct.EquivalenceCheckResult.html" title="struct quprs::EquivalenceCheckResult">EquivalenceCheckResult</a>&gt;</code></pre><details class="toggle top-doc" open><summary class="hideme"><span>Expand description</span></summary><div class="docblock"><p>Compare two native Rust circuits using the same verification engine as
 the CLI and PyO3 extension. A circuit-width mismatch returns an
 <code>anyhow::Error</code> from input validation, not a fabricated final PathSum
 (Python’s mismatch convention differs). This is not a dedicated

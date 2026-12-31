@@ -137,8 +137,13 @@ assert.equal(isVersionOnlyChange('pyproject.toml', '', ''), null);
 // Package metadata is safe; compiler/dependencies/features/third-party lock
 // source changes are not, even when bundled alongside version updates.
 const cargo = actual['rust/Cargo.toml'];
+const editions = [...cargo.matchAll(/^edition = "(\d{4})"[ \t]*\r?$/gm)];
+assert.equal(editions.length, 1, 'workspace edition declaration must be unique');
+const changedEdition = cargo.replace(editions[0][0],
+  editions[0][0].replace(editions[0][1], editions[0][1] === '2024' ? '2021' : '2024'));
+assert.notEqual(changedEdition, cargo, 'negative fixture must modify the edition');
 assert.equal(isVersionOnlyChange('rust/Cargo.toml', previous['rust/Cargo.toml'],
-  cargo.replace('edition = "2021"', 'edition = "2024"')), null);
+  changedEdition), null);
 assert.equal(isVersionOnlyChange('rust/Cargo.toml', previous['rust/Cargo.toml'],
   cargo.replace('publish = false', 'publish = true')), null);
 assert.equal(isVersionOnlyChange('rust/Cargo.toml', previous['rust/Cargo.toml'],

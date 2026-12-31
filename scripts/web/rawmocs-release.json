@@ -1,75 +1,75 @@
 {
   "assets": {
-    "rawmocs-0.5.3-cp312-cp312-macosx_10_12_x86_64.whl": {
-      "id": 970512218,
-      "sha256": "c16590a58cbf5dbaa3688e19742c9d9c13221a260058ec47e79eeb0e56cf7fdd"
+    "rawmocs-0.5.4-cp312-cp312-macosx_10_12_x86_64.whl": {
+      "id": 977222987,
+      "sha256": "3a6f1817225c1f59a006cc0525c6c648180093b1d56d952d161114b07f14984e"
     },
-    "rawmocs-0.5.3-cp312-cp312-macosx_11_0_arm64.whl": {
-      "id": 970512079,
-      "sha256": "af58e05437b0e1d9945cefa5620c2e6414ca55369b683d2793b60745bed00f5e"
+    "rawmocs-0.5.4-cp312-cp312-macosx_11_0_arm64.whl": {
+      "id": 977222929,
+      "sha256": "9c3395683b8276798c493afd683bb2898c614451e5414d3795da2b417a407550"
     },
-    "rawmocs-0.5.3-cp312-cp312-manylinux_2_28_aarch64.whl": {
-      "id": 970512023,
-      "sha256": "7079e6ce18c8bad7e6734fd2167967b9a91e68c9a0e641022a247efb12b7ac90"
+    "rawmocs-0.5.4-cp312-cp312-manylinux_2_28_aarch64.whl": {
+      "id": 977222809,
+      "sha256": "0dfc8dbdab45486afdb25140022f96493c274a2fd17536a398cc382791976591"
     },
-    "rawmocs-0.5.3-cp312-cp312-manylinux_2_28_x86_64.whl": {
-      "id": 970512004,
-      "sha256": "af3ae7e53e7246da431545a414915dfc3539582aaddcb5152c133b5da81d573c"
+    "rawmocs-0.5.4-cp312-cp312-manylinux_2_28_x86_64.whl": {
+      "id": 977222778,
+      "sha256": "dbecd829325d53e030f6a7094bd8b9528e682f6478e18cf6a1889bb1c271394a"
     },
-    "rawmocs-0.5.3-macosx_10_12_x86_64-wheel-source.tar.gz": {
-      "id": 970512224,
-      "sha256": "47358e38bd2fd4a1fe2e5eb73bc9ba0f1d8585ceed2ed6fe672823e5d565eb79"
+    "rawmocs-0.5.4-macosx_10_12_x86_64-wheel-source.tar.gz": {
+      "id": 977222993,
+      "sha256": "9687276e5a9e9c8a11101f72e675444f3378afad070cd5256b78ffacabf94175"
     },
-    "rawmocs-0.5.3-macosx_11_0_arm64-wheel-source.tar.gz": {
-      "id": 970512095,
-      "sha256": "df3e008fe9defb93c27bc3059892037e5ada08507b9bf50fae335de5d01de3e2"
+    "rawmocs-0.5.4-macosx_11_0_arm64-wheel-source.tar.gz": {
+      "id": 977222948,
+      "sha256": "725e5d89cfbdab37905ffeb89c16deb15a3e164d4edd5ccb795af28d3b56504d"
     },
-    "rawmocs-0.5.3-manylinux_2_28_aarch64-wheel-source.tar.gz": {
-      "id": 970512059,
-      "sha256": "f8be7a060bbac144fd558368f0f744595cd6ccef7943c29aaaa3a505613a05f5"
+    "rawmocs-0.5.4-manylinux_2_28_aarch64-wheel-source.tar.gz": {
+      "id": 977222845,
+      "sha256": "4c342d3743e68dbfa321f6e613c3c083e40829ae852d275f65aff0a8c9145bc0"
     },
-    "rawmocs-0.5.3-manylinux_2_28_x86_64-wheel-source.tar.gz": {
-      "id": 970512014,
-      "sha256": "4b618a8a9450e65d18c3b38ee74f9fe85b9fcaacd07fdcef40c7f642c94f90e5"
+    "rawmocs-0.5.4-manylinux_2_28_x86_64-wheel-source.tar.gz": {
+      "id": 977222784,
+      "sha256": "153d5a1027e30d2697f65763ab2fdcc74aa2e23c245999cd3b72125d83d22bfe"
     },
-    "rawmocs-0.5.3-wasm-source.zip": {
-      "id": 970511926,
-      "sha256": "e8ea0c3c4fcae811f06d5e956257de2a3177cf09b386bae4a8a83522cef9bf30"
+    "rawmocs-0.5.4-wasm-source.zip": {
+      "id": 977222701,
+      "sha256": "78e0d5a7d1f1153367dd9518b669859db900776eb10ee78106cd14290699dbe3"
     },
-    "rawmocs-0.5.3-wasm.zip": {
-      "id": 970511913,
-      "sha256": "7a0e538dad767b2bf188f7285f7aadde5ace21e1e351c2f02fe644a4ebbc434e"
+    "rawmocs-0.5.4-wasm.zip": {
+      "id": 977222684,
+      "sha256": "f5a47cedc00e62743f47ac80067b9ccc0675e53372862254d066ec923a246c24"
     },
-    "rawmocs-0.5.3.crate": {
-      "id": 970511854,
-      "sha256": "30e29cd2c31883c0242f80a6b52f65a0c0b0e6bf274137125e265d4a392602cd"
+    "rawmocs-0.5.4.crate": {
+      "id": 977222641,
+      "sha256": "4e4ff769bd44172ec5fb87e3145a148d413ce4d58ac4f62bad89328bf3767f00"
     },
-    "rawmocs-0.5.3.tar.gz": {
-      "id": 970511792,
-      "sha256": "52aa84f1dbded8151623851e5e1476aa6a9b4c2cb3b2e1d64f63f1eff200b3b5"
+    "rawmocs-0.5.4.tar.gz": {
+      "id": 977222553,
+      "sha256": "948e22e01af8648524c4d495ef9a9d6ba61f5113401fc1680fac7e9e56cd2b9a"
     },
     "wasm-SHA256SUMS": {
-      "id": 970512003,
-      "sha256": "9a2fffd319a38c886c36b0c8686d9719ed199e536f87e6d2e305e9616e83d05f"
+      "id": 977222744,
+      "sha256": "d802292fdcbb546697c81b165fb3b7c7f74da1be5be80f9d23f3bfcd1faaac43"
     },
     "wasm-provenance.json": {
-      "id": 970511931,
-      "sha256": "45d2adaf3a12bb62f5e4c6696e452fd3f22e2d9ebdaa16df5d2f267cf592574d"
+      "id": 977222713,
+      "sha256": "fa6205b3c417c8212d1b10ba831f6218a5e32a28dd1f165806429d9072e5ed0a"
     },
     "wasm-review.json": {
-      "id": 970511929,
-      "sha256": "dbb65d16a31cb246414908a6d343fc2b076e8d6a0a2cd4a12e5f03f09c1b230b"
+      "id": 977222712,
+      "sha256": "6e19966702b389a2f8ea90149d29e91395967eed230a4300a43702a2f6e631fa"
     },
     "wheel-distribution.json": {
-      "id": 970512269,
-      "sha256": "19df6cf4efcee3caecfc0cbaaa98e2bf0e9390cb42213f7e2ee2ccadbf6be92a"
+      "id": 977223005,
+      "sha256": "bb0758f11cb7b49fec5f59cb2e2418a1b228d14def66ed7335b0e41a0c70ea5c"
     },
     "wheel-review.json": {
-      "id": 970512295,
-      "sha256": "d13e98bcb71a92d5390ad69d48c95e938609f9f4a42de959dbbd2a5256c74efa"
+      "id": 977223075,
+      "sha256": "6cf7890e16cf8419e919ac757e57ada0dc0a943f3cda7adc88f12213bf9a1614"
     }
   },
-  "release_id": 503651828,
-  "revision": "8a84de980aca90a5de7c0001371c44e17e8c861e",
-  "version": "0.5.3"
+  "release_id": 505177520,
+  "revision": "bbc35fd828279ee163374960c8fbac7bd9a8744f",
+  "version": "0.5.4"
 }

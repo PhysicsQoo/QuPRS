@@ -10,7 +10,7 @@ from QuPRS.utils.precision_count import (
 )
 
 # Generated mirror of scripts/web/rawmocs-release.json; checked on every admission.
-RAWMOCS_VERSION = "0.5.3"
+RAWMOCS_VERSION = "0.5.4"
 
 
 class SolverExecutionError(RuntimeError):

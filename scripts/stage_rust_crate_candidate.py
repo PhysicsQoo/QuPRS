@@ -21,7 +21,7 @@ def replace_once(text: str, old: str, new: str) -> str:
     return text.replace(old, new, 1)
 
 
-def stage(destination: Path) -> None:
+def stage(destination: Path, *, _lock_sync: bool = False) -> None:
     destination = destination.resolve()
     if destination == ROOT or ROOT in destination.parents or destination in ROOT.parents:
         raise ValueError("staged candidate must live outside the repository")
@@ -52,8 +52,10 @@ def stage(destination: Path) -> None:
         raise AssertionError("standalone quprs Cargo.lock is missing")
     locked = tomllib.loads(lockfile.read_text())
     packages = [entry for entry in locked.get("package", [])
-                if entry.get("name") == "quprs" and entry.get("version") == package["version"]]
-    if len(packages) != 1:
+                if entry.get("name") == "quprs" and "source" not in entry]
+    # Only the explicit developer lock-sync command may stage a stale local
+    # package into temporary storage. Release CLI/default remains fail closed.
+    if len(packages) != 1 or (not _lock_sync and packages[0].get("version") != package["version"]):
         raise AssertionError("standalone quprs Cargo.lock does not match the release version")
 
     shutil.copytree(SOURCE, destination, ignore=shutil.ignore_patterns("target", ".git", "__pycache__", "*.pyc"))

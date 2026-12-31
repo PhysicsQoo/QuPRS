@@ -27,17 +27,21 @@ impl PathSum {
 }
 
 fn extract_circuit(obj: &Bound<'_, PyAny>) -> PyResult<(Vec<QuantumOp>, usize)> {
-    if let Ok(s) = obj.extract::<String>() {
-        let path = Path::new(&s);
-        if path.exists() {
-            qasm::parse_file(path).map_err(|e| PyValueError::new_err(e))
-        } else {
-            qasm::parse_qasm_str(&s).map_err(|e| PyValueError::new_err(e))
+    match obj.extract::<String>() {
+        Ok(s) => {
+            let path = Path::new(&s);
+            if path.exists() {
+                qasm::parse_file(path).map_err(|e| PyValueError::new_err(e))
+            } else {
+                qasm::parse_qasm_str(&s).map_err(|e| PyValueError::new_err(e))
+            }
         }
-    } else if let Ok(qc) = obj.extract::<PyRef<'_, QuantumCircuit>>() {
-        Ok((qc.ops.clone(), qc.num_qubits))
-    } else {
-        Err(PyTypeError::new_err("Input must be a QASM path, string, or QuantumCircuit."))
+        Err(_) => match obj.extract::<PyRef<'_, QuantumCircuit>>() {
+            Ok(qc) => Ok((qc.ops.clone(), qc.num_qubits)),
+            Err(_) => Err(PyTypeError::new_err(
+                "Input must be a QASM path, string, or QuantumCircuit.",
+            )),
+        },
     }
 }
 

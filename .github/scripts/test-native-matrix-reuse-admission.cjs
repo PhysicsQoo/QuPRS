@@ -50,6 +50,13 @@ assert.match(dev, /cargo update --workspace --manifest-path rust\/Cargo\.toml/);
 assert.match(dev, /git diff --exit-code -- rust\/Cargo\.lock/);
 assert.match(dev, /cargo update --workspace --manifest-path "\$RUNNER_TEMP\/quprs-parity\/Cargo\.toml"/);
 assert.match(dev, /cmp rust\/quprs\/Cargo\.lock "\$RUNNER_TEMP\/quprs-parity\/Cargo\.lock"/);
+assert.match(dev, /cargo update --workspace --manifest-path benchmarks\/rust_core\/Cargo\.toml/);
+assert.match(dev, /git diff --exit-code -- benchmarks\/rust_core\/Cargo\.lock/);
+assert.match(dev, /git diff --quiet "\$BASE_SHA" HEAD -- [^\n]*benchmarks\/rust_core\/Cargo\.toml benchmarks\/rust_core\/Cargo\.lock/);
+const codspeed=fs.readFileSync('.github/workflows/codspeed.yml','utf8');
+assert.equal((codspeed.match(/cargo metadata --locked --format-version 1 --filter-platform/g)||[]).length,2);
+assert.equal((codspeed.match(/cargo codspeed build\n\s+git diff --exit-code -- Cargo\.lock/g)||[]).length,2);
+
 assert.match(dev, /git diff --quiet "\$BASE_SHA" HEAD -- rust\/Cargo\.toml rust\/Cargo\.lock rust\/quprs\/Cargo\.toml rust\/quprs\/Cargo\.lock/);
 assert.ok(!fs.existsSync('.github/workflows/release-lockfile-parity.yml'), 'standalone lockfile runner must be retired');
 assert.match(pr, /native-source-matrix:\n    needs: \[ci-impact\]\n    if: \$\{\{ needs\.ci-impact\.outputs\.run_heavy == 'true' \}\}/);

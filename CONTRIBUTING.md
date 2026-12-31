@@ -63,6 +63,22 @@ for the three-stage gate, the Linux/macOS support boundaries, and the
 required evidence. Do not add duplicate OS/Python matrices to ordinary PRs
 merely to recheck packaging compatibility.
 
+## Rust tooling and reproducibility
+
+Use the rolling stable channel in `rust-toolchain.toml` for ordinary development
+and existing CI jobs. The Docker planner and builder share one Rust/cargo-chef
+installation. A cached Docker base remains valid until the normal base refresh;
+we do not create six-week compiler-version PRs.
+
+Record the actual `rustc -Vv`, `cargo -Vv`, commit, lockfile hashes, compiler flags
+and platform for research and release receipts. The paired CodSpeed jobs bind
+both source trees to one stable executable and preserve their respective locks.
+Do not credit an algorithm with differences measured across compiler versions;
+re-establish the comparison on the same compiler. For exact historical
+reproduction set `RUSTUP_TOOLCHAIN` to the recorded compiler before building;
+release publishing continues to use the admitted compiler rather than rolling
+stable. Edition and resolver migration are independent from toolchain selection.
+
 ## Performance review for feat/fix -> dev
 
 For changes to quantum-circuit reductions, circuit encodings, Rust/Python

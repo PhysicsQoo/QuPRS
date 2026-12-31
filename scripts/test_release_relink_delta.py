@@ -476,6 +476,92 @@ class WheelDeliveryTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     browser_build_inputs(core,site,lock,revision)
 
+    def test_browser_rawmocs_versioned_pin_and_source(self):
+        from release_delivery import verify_rawmocs_browser
+        v="0.5.4"; rev="a"*40; prefix=f"engines/rawmocs-v{v}/"
+        payload={"rawmocs.js":b"js","rawmocs.wasm":b"\x00asm-data","worker.js":b"worker",
+                 "THIRD-PARTY-NOTICES.txt":b"notice","REBUILD.md":b"rebuild","licenses/rawmocs/LICENSE":b"MIT"}
+        def zip_bytes(files):
+            out=io.BytesIO()
+            with zipfile.ZipFile(out,"w") as z:
+                for n,b in files.items():z.writestr(n,b)
+            return out.getvalue()
+        dist=f"rawmocs-{v}-wasm.zip"; source=f"rawmocs-{v}-wasm-source.zip"
+        candidate="sha256:"+"b"*64
+        review=encode({"status":"APPROVED_FOR_REDISTRIBUTION","scope":"binary-corresponding-source-licenses",
+                       "revision":rev,"version":v,"candidate_digest":candidate})
+        blobs={dist:zip_bytes(payload),source:zip_bytes({"source.rs":b"source"}),"wasm-review.json":review}
+        crate=sha(b"crate")
+        prov={"solver":"RaWMoCS","status":"released","revision":rev,"version":v,"candidate_digest":candidate,
+              "crate_sha256":crate,"distribution_zip_sha256":sha(blobs[dist]),"source_zip_sha256":sha(blobs[source]),
+              "review_sha256":sha(review),"distribution_sha256":{n:sha(payload[n]) for n in ("rawmocs.js","rawmocs.wasm","worker.js")},
+              "license_sha256":{n:sha(b) for n,b in payload.items() if n not in ("rawmocs.js","rawmocs.wasm","worker.js")}}
+        blobs["wasm-provenance.json"]=encode(prov)
+        blobs["wasm-SHA256SUMS"]=b"".join((sha(b)+"  "+n+"\n").encode() for n,b in sorted(blobs.items()))
+        pin={"version":v,"revision":rev,"release_id":42,"assets":{**{n:{"sha256":sha(b)} for n,b in blobs.items()},f"rawmocs-{v}.crate":{"sha256":crate}}}
+        files={prefix+n:b for n,b in {**payload,**blobs}.items()}
+        companion={"version":v,"revision":rev,"release_id":42,"distribution_zip_sha256":sha(blobs[dist]),
+                   "provenance_sha256":sha(blobs["wasm-provenance.json"]),
+                   "files":{n.removeprefix("engines/"):sha(b) for n,b in files.items()}}
+        files["engines/RAWMOCS_PROVENANCE.json"]=encode(companion)
+        self.assertEqual(verify_rawmocs_browser(files,pin)["wasm_sha256"],sha(payload["rawmocs.wasm"]))
+        for n in (prefix+source,prefix+"rawmocs.wasm",prefix+"licenses/rawmocs/LICENSE",prefix+"wasm-review.json"):
+            with self.subTest(n=n),self.assertRaises(ValueError):
+                verify_rawmocs_browser({**files,n:b"tampered"},pin)
+        with self.assertRaises(ValueError):
+            verify_rawmocs_browser({**files,"engines/rawmocs-v0.5.1/rawmocs.wasm":b"old"},pin)
+
+    def test_browser_supplement_uses_current_lock_and_reuses_only_matching_crates(self):
+        from release_delivery import refresh_browser_supplement
+        with tempfile.TemporaryDirectory() as tmp:
+            native=Path(tmp)/"native.tar.gz"
+            with tarfile.open(native,"w:gz") as z:
+                data=b"{}"; info=tarfile.TarInfo("native-source/vendor/covered-1/.cargo-checksum.json");info.size=len(data);z.addfile(info,io.BytesIO(data))
+            old=io.BytesIO()
+            with zipfile.ZipFile(old,"w") as z:
+                z.writestr("reuse-1.crate",b"same");z.writestr("obsolete-1.crate",b"old")
+            registry={("covered","1"):sha(b"covered"),("reuse","1"):sha(b"same"),("fresh","2"):sha(b"new")}
+            def fetch(n,v):
+                self.assertEqual((n,v),("fresh","2"));return b"new"
+            result=refresh_browser_supplement(native,registry,old.getvalue(),fetch)
+            with zipfile.ZipFile(io.BytesIO(result)) as z:
+                self.assertEqual({n:z.read(n) for n in z.namelist()},{"reuse-1.crate":b"same","fresh-2.crate":b"new"})
+            with self.assertRaisesRegex(ValueError,"crate digest"):
+                refresh_browser_supplement(native,registry,old.getvalue(),lambda *_:b"wrong")
+
+    def test_browser_gpmc_notice_update_is_source_bound(self):
+        from release_delivery import verify_gpmc_source_delta
+        def archive(notice,code=b"same"):
+            out=io.BytesIO()
+            with tarfile.open(fileobj=out,mode="w:gz") as z:
+                for n,b in {"source-bundle/QuPRS-browser-NOTICE.md":notice,"source-bundle/gpmc.cpp":code}.items():
+                    m=tarfile.TarInfo(n);m.size=len(b);z.addfile(m,io.BytesIO(b))
+            return out.getvalue()
+        verify_gpmc_source_delta(archive(b"new"),archive(b"old"),b"new",b"old")
+        with self.assertRaisesRegex(ValueError,"source drift"):
+            verify_gpmc_source_delta(archive(b"new",b"tampered"),archive(b"old"),b"new",b"old")
+        with self.assertRaisesRegex(ValueError,"notice"):
+            verify_gpmc_source_delta(archive(b"forged"),archive(b"old"),b"new",b"old")
+
+    def test_browser_current_target_notices_follow_versions_and_declared_license(self):
+        from release_delivery import current_browser_notices
+        with tempfile.TemporaryDirectory() as tmp:
+            vendor=Path(tmp); p=vendor/"new-crate-2.0.0";p.mkdir()
+            (p/"Cargo.toml").write_text('[package]\nname="new-crate"\nversion="2.0.0"\nlicense-file="terms.txt"\n')
+            (p/"terms.txt").write_bytes(b"new license")
+            (p/"NOTICE").write_bytes(b"new notice")
+            registry={("new-crate","2.0.0"):sha(b"crate"),("not-in-target","1"):sha(b"other")}
+            normal={("new-crate","2.0.0"),("quprs-web","0.18.8")}
+            rows,payload=current_browser_notices(vendor,registry,normal,{"COPYRIGHT.html":b"toolchain"})
+            self.assertEqual(rows[0]["registry_checksum"],registry["new-crate","2.0.0"])
+            self.assertEqual(rows[0]["notice_candidates"],{"terms.txt":sha(b"new license"),"NOTICE":sha(b"new notice")})
+            self.assertEqual(payload["licenses/quprs-core/registry/new-crate-2.0.0/terms.txt"],b"new license")
+            self.assertEqual(payload["licenses/quprs-core/toolchain/COPYRIGHT.html"],b"toolchain")
+            self.assertEqual(len(rows),1)
+            (p/"terms.txt").write_bytes(b"")
+            with self.assertRaisesRegex(ValueError,"missing notice"):
+                current_browser_notices(vendor,registry,normal,{})
+
     def test_final_delivery_assembly_and_replay(self):
         from release_delivery import assemble_delivery, check_site, stage_delivery
         from release_relink_delta import PLATFORMS, WITNESS, file_sha

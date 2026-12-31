@@ -160,6 +160,126 @@ def browser_build_inputs(core_zip,tested,lock,revision):
     return raw,values[0],values[1],docs
 
 
+def verify_rawmocs_browser(site,pin):
+    """Bind the current versioned Browser payload to the official reviewed release."""
+    v=pin["version"]; revision=pin["revision"]; release=pin["release_id"]
+    require(re.fullmatch(r"\d+\.\d+\.\d+",v) and re.fullmatch(r"[a-f0-9]{40}",revision)
+            and type(release) is int and release>0,"RaWMoCS release pin")
+    prefix=f"engines/rawmocs-v{v}/"
+    distribution=f"rawmocs-{v}-wasm.zip"; source=f"rawmocs-{v}-wasm-source.zip"
+    public={distribution,source,"wasm-provenance.json","wasm-review.json","wasm-SHA256SUMS"}
+    assets=pin["assets"]
+    for n in public:
+        require(prefix+n in site and sha(site[prefix+n])==assets[n]["sha256"],"RaWMoCS pinned asset "+n)
+    m=json.loads(site[prefix+"wasm-provenance.json"]); review=json.loads(site[prefix+"wasm-review.json"])
+    require(m["solver"]=="RaWMoCS" and m["status"]=="released" and m["version"]==v
+            and m["revision"]==revision,"RaWMoCS provenance identity")
+    for n,k in ((distribution,"distribution_zip_sha256"),(source,"source_zip_sha256"),
+                ("wasm-review.json","review_sha256"),(f"rawmocs-{v}.crate","crate_sha256")):
+        require(m[k]==assets[n]["sha256"],"RaWMoCS cross-asset identity "+n)
+    require(review["status"]=="APPROVED_FOR_REDISTRIBUTION" and review["scope"]=="binary-corresponding-source-licenses"
+            and review["revision"]==revision and review["version"]==v
+            and review["candidate_digest"]==m["candidate_digest"],"RaWMoCS redistribution review")
+    expected={**m["distribution_sha256"],**m["license_sha256"]}
+    require(set(m["distribution_sha256"])=={"rawmocs.js","rawmocs.wasm","worker.js"}
+            and {"THIRD-PARTY-NOTICES.txt","REBUILD.md","licenses/rawmocs/LICENSE"}<=set(m["license_sha256"])
+            and not set(m["distribution_sha256"])&set(m["license_sha256"]),"RaWMoCS payload contract")
+    with zipfile.ZipFile(io.BytesIO(site[prefix+distribution])) as z: payload=entries(z)
+    require({n:sha(b) for n,b in payload.items()}==expected and payload["rawmocs.wasm"][:4]==b"\x00asm",
+            "RaWMoCS distribution inventory")
+    staged={n.removeprefix(prefix):b for n,b in site.items() if n.startswith(prefix)}
+    require(set(staged)==set(payload)|public and all(staged[n]==b for n,b in payload.items())
+            and all(n.startswith(prefix) for n in site if n.startswith("engines/rawmocs-v")),
+            "RaWMoCS staged member inventory")
+    companion=json.loads(site["engines/RAWMOCS_PROVENANCE.json"])
+    require((companion["version"],companion["revision"],companion["release_id"])==(v,revision,release)
+            and companion["distribution_zip_sha256"]==assets[distribution]["sha256"]
+            and companion["provenance_sha256"]==assets["wasm-provenance.json"]["sha256"]
+            and companion["files"]=={(prefix+n).removeprefix("engines/"):sha(b) for n,b in staged.items()},
+            "RaWMoCS companion provenance")
+    return {"version":v,"revision":revision,"release_id":release,"wasm_sha256":expected["rawmocs.wasm"],
+            "distribution_sha256":assets[distribution]["sha256"],"source_sha256":assets[source]["sha256"],
+            "review_sha256":assets["wasm-review.json"]["sha256"]}
+
+
+def verify_gpmc_source_delta(current,historical,current_notice,historical_notice):
+    """Only the checkout-bound QuPRS notice in the external source archive may change."""
+    import tarfile
+    def inventory(data):
+        result={}
+        with tarfile.open(fileobj=io.BytesIO(data),mode="r:gz") as t:
+            for m in t:
+                safe(m.name)
+                if m.isdir():continue
+                require(m.isfile() and m.name not in result,"unexpected Browser source member")
+                result[m.name]=hashlib.file_digest(t.extractfile(m),"sha256").hexdigest()
+        return result
+    a,b=inventory(current),inventory(historical)
+    n="source-bundle/QuPRS-browser-NOTICE.md"
+    require(a.pop(n,None)==sha(current_notice) and b.pop(n,None)==sha(historical_notice),"GPMC Browser notice identity")
+    require(a==b,"GPMC Browser source drift")
+
+
+def refresh_browser_supplement(native,registry,previous,fetch=None):
+    """Keep the historical replay recipe, but bind the supplement to the CURRENT lock."""
+    import tarfile
+    from seal_native_wheel_notices import write_member
+    if fetch is None:
+        from urllib.request import urlopen
+        def fetch(n,v):
+            require(re.fullmatch(r"[A-Za-z0-9_-]+",n) and re.fullmatch(r"[A-Za-z0-9.+-]+",v),"registry source name")
+            with urlopen(f"https://static.crates.io/crates/{n}/{n}-{v}.crate",timeout=60) as response:
+                data=response.read(32*1024*1024+1)
+            require(len(data)<=32*1024*1024,"oversized registry source")
+            return data
+    with tarfile.open(native,"r:gz") as t:
+        vendored=set()
+        for m in t:
+            p=safe(m.name)
+            if len(p.parts)==4 and p.parts[:2]==("native-source","vendor") and p.name==".cargo-checksum.json":
+                require(m.isfile() and p.parts[2] not in vendored,"invalid native vendor inventory")
+                vendored.add(p.parts[2])
+    wanted={n+"-"+v:(n,v,h) for (n,v),h in registry.items()}
+    require(vendored<=set(wanted),"native vendor outside current lock")
+    with zipfile.ZipFile(io.BytesIO(previous)) as z: old=entries(z)
+    out=io.BytesIO()
+    with zipfile.ZipFile(out,"w") as z:
+        for folder in sorted(set(wanted)-vendored):
+            n,v,h=wanted[folder]; filename=folder+".crate"
+            data=old[filename] if filename in old else fetch(n,v)
+            require(sha(data)==h,"registry crate digest "+filename)
+            write_member(z,filename,data)
+    return out.getvalue()
+
+
+def current_browser_notices(vendor,registry,normal,docs):
+    """Inventory current target dependencies from verified vendor bytes, not old version labels."""
+    import tomllib
+    payload={}; rows=[]
+    for n,v in sorted(normal & set(registry)):
+        folder=vendor/(n+"-"+v)
+        meta=tomllib.loads((folder/"Cargo.toml").read_text())["package"]
+        require(meta["name"]==n and meta["version"]==v,"Browser registry manifest identity")
+        declared=meta.get("license-file"); expression=meta.get("license")
+        require(expression or declared,"Browser missing license declaration "+n)
+        candidates={}
+        for f in sorted(folder.rglob("*")):
+            if (f.is_file() and f.name.upper().startswith(("LICENSE","COPYING","NOTICE","COPYRIGHT","AUTHORS"))
+                    and f.suffix.lower() not in (".rs",".c",".h",".py")):
+                candidates[f.relative_to(folder).as_posix()]=f.read_bytes()
+        if declared:
+            rel=safe(declared).as_posix()
+            candidates[rel]=(folder/rel).read_bytes()
+        require(candidates and all(candidates.values()),"Browser missing notice candidates "+n)
+        for rel,data in candidates.items():payload[f"licenses/quprs-core/registry/{n}-{v}/{rel}"]=data
+        rows.append({"component":n,"version":v,"registry_checksum":registry[n,v],
+                     "source_member":"native-source/vendor/"+n+"-"+v,"license_expression":expression,
+                     "license_file":declared,"notice_candidates":{k:sha(b) for k,b in candidates.items()}})
+    require(rows,"empty Browser registry inventory")
+    for n,data in docs.items():payload["licenses/quprs-core/toolchain/"+n]=data
+    return rows,payload
+
+
 def prepare_browser_recipient(history,oldsite,source,tested_site,core_zip,project,out):
     """Produce the actual offline replay receipt and prepared site, without a build.
 
@@ -199,24 +319,24 @@ def prepare_browser_recipient(history,oldsite,source,tested_site,core_zip,projec
     rustc,compiler,commit,docs=browser_build_inputs(core_zip,original,lock,revision)
     wasm={n:sha(b) for n,b in original.items() if n.endswith(".wasm")}
     require(len(wasm)==4,"four tested WASM")
-    for n,h in wasm.items():
-        if n=="engines/gpmc.wasm" or n.endswith("/rawmocs.wasm"):
-            require(oldd["browser"]["wasm"][n]==h,"external Browser WASM drift")
+    require("engines/gpmc.wasm" in wasm and oldd["browser"]["wasm"].get("engines/gpmc.wasm")==wasm["engines/gpmc.wasm"],
+            "external GPMC Browser WASM drift")
+    rawmocs=verify_rawmocs_browser(original,json.loads(git("show","HEAD:scripts/web/rawmocs-release.json")))
+    require(wasm[f'engines/rawmocs-v{rawmocs["version"]}/rawmocs.wasm']==rawmocs["wasm_sha256"],
+            "RaWMoCS tested WASM identity")
+    oldbase=git("show",oldr["dev_revision"]+":NOTICE.md")
+    newbase=git("show",revision+":NOTICE.md")
     gpmc="engines/sources/gpmc-mpfr-browser-source.tar.gz"
-    def tar_hashes(data):
-        with tarfile.open(fileobj=io.BytesIO(data),mode="r:gz") as t:
-            result={}
-            for m in t:
-                safe(m.name)
-                if m.isdir():continue
-                require(m.isfile() and m.name not in result,"unexpected Browser source member")
-                result[m.name]=hashlib.file_digest(t.extractfile(m),"sha256").hexdigest()
-            return result
-    require(tar_hashes(original[gpmc])==tar_hashes(oldsite[gpmc]),"GPMC Browser source drift")
+    verify_gpmc_source_delta(original[gpmc],oldsite[gpmc],newbase,oldbase)
     core="engines/sources/quprs-core/"
     historical=json.loads(oldsite["core-target-notice-review.json"])
     historical_notices=historical.get("notice_payload",historical.get("payload"))
     require(isinstance(historical_notices,dict) and historical_notices,"historical notice inventory")
+    packages=tomllib.loads(lock.decode())["package"]
+    require(all(not p.get("source") or p["source"].startswith("registry+") for p in packages),
+            "unsupported Browser dependency source")
+    registry={(p["name"],p["version"]):p["checksum"] for p in packages
+              if p.get("source","").startswith("registry+")}
     require(not out.exists(),"Browser recipient output exists")
     out.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".browser-recipient-",dir=out.parent) as tmp:
@@ -234,10 +354,11 @@ def prepare_browser_recipient(history,oldsite,source,tested_site,core_zip,projec
         subprocess.run([sys.executable,str(offline/RECIPE),str(source),
                         str(work/"external-reconstructed")],check=True,timeout=180)
         vendor_recipe=oldsite[core+"prepare_browser_core_vendor.py"]
-        supplement=oldsite[core+"browser-lock-source-supplement.zip"]
-        require(re.search(rb'^SUPPLEMENT="'+sha(supplement).encode()+rb'"$',vendor_recipe,re.M),
+        prior_supplement=oldsite[core+"browser-lock-source-supplement.zip"]
+        require(re.search(rb'^SUPPLEMENT="'+sha(prior_supplement).encode()+rb'"$',vendor_recipe,re.M),
                 "signed Browser supplement identity")
-        for key,value in ((b"NATIVE",native_sha),(b"LOCK",sha(lock))):
+        supplement=refresh_browser_supplement(native,registry,prior_supplement)
+        for key,value in ((b"NATIVE",native_sha),(b"LOCK",sha(lock)),(b"SUPPLEMENT",sha(supplement))):
             vendor_recipe,count=re.subn(rb'^'+key+rb'="[a-f0-9]{64}"$',
                                      key+b'="'+value.encode()+b'"',vendor_recipe,flags=re.M)
             require(count==1,"unexpected historical Browser recipe pin "+key.decode())
@@ -271,35 +392,25 @@ def prepare_browser_recipient(history,oldsite,source,tested_site,core_zip,projec
                 pairs.add(m.groups())
             return pairs,raw
         normal,nt=graph("normal");allgraph,bt=graph("normal,build")
-        registry={(p["name"],p["version"]):p["checksum"] for p in tomllib.loads(lock.decode())["package"]
-                  if p.get("source","").startswith("registry+")}
-        oldnormal=historical["normal_registry_components"]
-        oldbuild=historical.get("build_only_registry_components",historical.get("build_only_resolution_candidates"))
-        require(normal & set(registry)=={(p["component"],p["version"]) for p in oldnormal}
-                and normal<=allgraph and (allgraph-normal)&set(registry)==
-                {(p["name"],p["version"]) for p in oldbuild}&set(registry),"Browser target dependency drift")
-        payload={}
-        for row in oldnormal:
+        require(normal<=allgraph<={(p["name"],p["version"]) for p in packages},"Browser target dependency graph")
+        rows,payload=current_browser_notices(vendor,registry,normal,docs)
+        # Reused registry versions must still carry every historical notice byte.
+        for row in historical["normal_registry_components"]:
             n,v=row["component"],row["version"]
+            if (n,v) not in normal:continue
             require(registry[n,v]==row["registry_checksum"],"Browser registry identity")
             for rel,h in row["notice_candidates"].items():
                 p="licenses/quprs-core/registry/"+n+"-"+v+"/"+rel
-                data=(vendor/(n+"-"+v)/safe(rel)).read_bytes()
-                require(sha(data)==h==sha(oldsite[p])==historical_notices[p],"Browser registry notice "+p)
-                payload[p]=data
-        for n in historical_notices:
-            if n.startswith("licenses/quprs-core/toolchain/"):
-                payload[n]=docs[Path(n).name]
-        require(set(payload)==set(historical_notices) and
-                {Path(n).name for n in payload if n.startswith("licenses/quprs-core/toolchain/")}==set(docs),
-                "Browser notice inventory")
+                require(p in payload and sha(payload[p])==h==sha(oldsite[p])==historical_notices[p],
+                        "Browser retained registry notice "+p)
         workspace=git("archive","--format=tar.gz","--prefix=quprs-core-source/",revision,
                       "rust","LICENSE.md","NOTICE.md")
         receipt={"status":"V"+version.replace(".","")+"_OFFLINE_SOURCE_AND_BROWSER_TARGET_PASS",
                  "engineering_tree":tree,"source_revision":revision,"source_archive_sha256":srcsha,
                  "native_source_sha256":native_sha,"cargo_lock_sha256":sha(lock),
                  "core_wasm_sha256":wasm["pkg/quprs_web_bg.wasm"],"workspace_sha256":sha(workspace),
-                 "registry_packages":len(registry),"normal_registry_components":oldnormal,
+                 "registry_packages":len(registry),"normal_registry_components":rows,
+                 "rawmocs_release":rawmocs,"browser_supplement_sha256":sha(supplement),
                  "build_only_registry_components":[{"name":n,"version":v} for n,v in sorted((allgraph-normal)&set(registry))],
                  "notice_payload":{n:sha(b) for n,b in payload.items()},"toolchain":rustc.decode(),
                  "historical_receipt_sha256":sha(oldsite["core-target-notice-review.json"]),
@@ -321,17 +432,21 @@ def prepare_browser_recipient(history,oldsite,source,tested_site,core_zip,projec
             return data
         scope=("\n\nCurrent source: "+source_url+"\n\nSHA256: "+srcsha+
                "\n\nRebuild and relink: "+guide_url+
-               "\n\nRetained third-party runtime and notices are historical evidence; "
-               "current offline source and target resolution are recorded separately. Owner review pending.\n").encode()
-        oldbase=git("show",oldr["dev_revision"]+":NOTICE.md")
-        newbase=git("show",revision+":NOTICE.md")
+               "\n\nGPMC retains historical byte-identical runtime and source evidence; RaWMoCS uses the current "
+               "pinned reviewed distribution and corresponding source. Browser registry and toolchain notices "
+               "are regenerated from verified current inputs; see core-target-notice-review.json. "
+               f"RaWMoCS notices and corresponding source: engines/rawmocs-v{rawmocs['version']}/. "
+               "Owner review pending.\n").encode()
         require(oldsite["NOTICE.md"].startswith(oldbase) and original["NOTICE.md"]==newbase,
                 "Browser notice base identity")
         historical_heading=("\n\n## Historical notice material ("+history["tag"]+")\n\n"
                             "The following retained text describes the signed historical release.\n\n").encode()
+        rebuild=current_links(oldsite[core+"REBUILD.md"])
+        rebuild,count=re.subn(rb"Install Rust \d+\.\d+\.\d+ with",b"Install Rust "+compiler.encode()+b" with",rebuild)
+        require(count==1,"historical Browser rebuild compiler pin")
         additions={**payload,core+"browser-lock-source-supplement.zip":supplement,
                    core+"prepare_browser_core_vendor.py":vendor_recipe,core+"quprs-core-workspace.tar.gz":workspace,
-                   core+"REBUILD.md":current_links(oldsite[core+"REBUILD.md"])+scope,
+                   core+"REBUILD.md":rebuild+scope,
                    "core-target-notice-review.json":offraw,"SOURCE_DELIVERY.md":scope,
                    "source-relink-index.json":previous["source-relink-index.json"],
                    "THIRD_PARTY_NOTICES.md":scope+historical_heading+oldsite["THIRD_PARTY_NOTICES.md"],

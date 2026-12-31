@@ -138,13 +138,14 @@ Record user-visible compatibility changes under the **Unreleased**
 CHANGELOG section until a release tag is actually published. Before an
 official version is announced, confirm that the Python package version,
 Rust workspace version, supported wheel targets and release notes agree.
-Synchronize the isolated CodSpeed path-package lock alongside every workspace
-version bump (it is not inherited from the shipping workspace):
-`cargo update --workspace --manifest-path benchmarks/rust_core/Cargo.toml`.
-Review and commit that lockfile with the version change; the existing Dev Fast
-lockfile parity step rejects drift, and the existing CodSpeed jobs require a
-resolved locked graph and an unchanged lock after build. No external dependency
-upgrade is implied by this path-only version synchronization.
+After changing the shared Rust and matching Python version, synchronize all
+three path-package locks before committing:
+`python scripts/release_version.py --sync-local-locks` (add `--offline`
+when the required Cargo cache is available). This updates the workspace,
+standalone crate and isolated CodSpeed locks using Cargo, refusing changes other
+than local package versions. Review and commit all affected locks with the
+version change. Existing Dev Fast parity and CodSpeed locked-build checks remain
+required; this command does not update external dependencies or release a package.
 Only the protected `dev` to `main` Release-Ready gate admits the final
 source and installed-artifact matrices. Do not rerun the source matrix on
 `main` pushes after this mandatory acceptance. Keep the native required

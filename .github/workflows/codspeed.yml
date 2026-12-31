@@ -709,8 +709,9 @@ jobs:
           sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT sh scripts/install_linux_deps.sh --apt-packages-no-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev
           cargo install --locked --version 6.0.0 cargo-codspeed
           cd benchmarks/rust_core
-          cargo metadata --locked --no-deps --format-version 1 >/dev/null
+          cargo metadata --locked --format-version 1 --filter-platform "$(rustc -vV | sed -n 's/^host: //p')" >/dev/null
           cargo codspeed build
+          git diff --exit-code -- Cargo.lock
       - name: CodSpeed Rust CPU
         uses: ./.github/actions/run-codspeed
         with:
@@ -758,8 +759,9 @@ jobs:
           sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT sh scripts/install_linux_deps.sh --apt-packages-no-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev
           cargo install --locked --version 6.0.0 cargo-codspeed
           cd benchmarks/rust_core
-          cargo metadata --locked --no-deps --format-version 1 >/dev/null
+          cargo metadata --locked --format-version 1 --filter-platform "$(rustc -vV | sed -n 's/^host: //p')" >/dev/null
           cargo codspeed build
+          git diff --exit-code -- Cargo.lock
       - name: CodSpeed Rust Memory
         uses: ./.github/actions/run-codspeed
         with:

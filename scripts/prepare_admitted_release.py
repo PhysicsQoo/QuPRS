@@ -712,48 +712,14 @@ def signed_tag(version,head):
     return obj
 
 
-def scope_document(path,data,version):
-    """Normalize only the first-party workspace version in Cargo metadata."""
-    doc=tomllib.loads(data.decode())
-    if path=="rust/Cargo.toml":
-        require(doc["workspace"]["package"]["version"]==version,"workspace version")
-        doc["workspace"]["package"]["version"]="QUPRS_VERSION"
-    else:
-        local={"quprs","quprs-web","quprs_python","QuPRS_cli"}
-        for pkg in doc["package"]:
-            if "source" not in pkg and pkg["name"] in local:
-                require(pkg["version"]==version,"local lockfile version")
-                pkg["version"]="QUPRS_VERSION"
-    return doc
-
-
-def require_unchanged_distribution_scope(anchor,head,old_version,version):
-    """The signed-tag lane is limited to the existing reviewed dependency scope."""
-    changed=run("git","diff","--name-only","--no-renames","-z",anchor,head).decode().split("\0")
-    normalizable={"rust/Cargo.toml","rust/Cargo.lock","rust/quprs/Cargo.lock"}
-    for path in filter(None,changed):
-        name=Path(path).name.lower()
-        if path in normalizable:
-            require(scope_document(path,run("git","show",anchor+":"+path),old_version)
-                    ==scope_document(path,run("git","show",head+":"+path),version),
-                    "distribution dependency scope changed: "+path)
-        elif (name in {"cargo.toml","cargo.lock","pyproject.toml","uv.lock","package.json",
-                       "package-lock.json","pipfile","pipfile.lock","poetry.lock"}
-              or name.startswith(("license","notice","copying","copyright","requirements"))
-              or name.endswith("-release.txt") or name=="rawmocs-release.json"):
-            raise ValueError("distribution scope changed; explicit current review required: "+path)
-
-
 def current_tag_review(version):
-    """Read the optional exact current-version review from the signed tag message."""
+    """Read the exact current-version review from the signed tag message."""
     message=run("git","for-each-ref","--format=%(contents)","refs/tags/v"+version).decode()
-    if "QuPRS-Reviewed-" not in message:
-        return None
     delivery=re.findall(r"^QuPRS-Reviewed-Delivery-SHA256: ([a-f0-9]{64})$",message,re.M)
     promotion=re.findall(r"^QuPRS-Reviewed-Promotion: ([a-f0-9]{40})$",message,re.M)
     producer=re.findall(r"^QuPRS-Reviewed-Run: ([1-9][0-9]*)$",message,re.M)
     require(len(delivery)==len(promotion)==len(producer)==1 and message.count("QuPRS-Reviewed-")==3,
-            "malformed or ambiguous current signed review")
+            "signed current review requires exact delivery SHA256, promotion SHA and producer run")
     return {"promotion":promotion[0],"delivery_sha256":delivery[0],"producer_run":int(producer[0])}
 
 
@@ -764,24 +730,6 @@ def bind_current_review(a,r,head,review):
     require(changes<=PUBLISHER_PATHS,"unadmitted source change: "+str(changes-PUBLISHER_PATHS))
     a["publisher_files"]={p:sha(Path(p).read_bytes()) for p in changes-{str(REQUEST_PATH)}}
     a["current_review"]=review
-
-
-def signed_review_scope(previous,version,head):
-    """Check owner intent and unchanged reviewed distribution scope before any rebuild."""
-    require(version_key(version)>version_key(previous["version"]),"new release version required")
-    obj=signed_tag(version,head)
-    tag="v"+previous["version"]
-    ref=api("git/ref/tags/"+tag)
-    require(ref["object"]["type"]=="tag","signed review anchor required")
-    old=api("git/tags/"+ref["object"]["sha"])
-    anchor=old["object"]["sha"]
-    require(old["sha"]==ref["object"]["sha"] and old["tag"]==tag and old["object"]["type"]=="commit"
-            and old["verification"]["verified"] is True and old["verification"]["reason"]=="valid"
-            and json.loads(run("git","show",anchor+":"+str(REQUEST_PATH)))==previous,
-            "historical owner review anchor mismatch")
-    subprocess.run(["git","merge-base","--is-ancestor",anchor,head],check=True)
-    require_unchanged_distribution_scope(anchor,head,previous["version"],version)
-    return obj,tag,anchor
 
 
 def stage_tag_candidate(previous,version,head,out,root):
@@ -799,20 +747,14 @@ def stage_tag_candidate(previous,version,head,out,root):
 
 def admit_signed_candidate(previous,version,head,out,root):
     """Signed owner authority still requires exact candidate replay."""
+    require(version_key(version)>version_key(previous["version"]),"new release version required")
     review=current_tag_review(version)
-    if review is None:
-        obj,tag,anchor=signed_review_scope(previous,version,head)
-        promotion=head
-    else:
-        require(version_key(version)>version_key(previous["version"]),"new release version required")
-        obj=signed_tag(version,head)
-        promotion=review["promotion"]
-    found=(discover_candidate(version,promotion,review["producer_run"]) if review is not None
-           else discover_candidate(version,promotion))
+    obj=signed_tag(version,head)
+    promotion=review["promotion"]
+    found=discover_candidate(version,promotion,review["producer_run"])
     a=replay_candidate(found,out,root)
     r=json.loads((out/"source"/"release-request.json").read_bytes())
-    if review is not None:
-        bind_current_review(a,r,head,review)
+    bind_current_review(a,r,head,review)
     check_tree(a,r,exact_promotion=found["exact_promotion"])
     require(sha((out/"source"/"release-request.json").read_bytes())==a["request"]["sha256"],
             "canonical admitted request bytes")
@@ -824,9 +766,7 @@ def admit_signed_candidate(previous,version,head,out,root):
     # This is scoped owner authorization, not independent legal certification.
     a.update(license_review="PASS",corresponding_source_review="PASS",relink_review="PASS",
              distribution_authorized=True,publication_authorized=True,
-             review_reference=(f"Signed tag {obj}; exact current review of delivery {review['delivery_sha256']} from {promotion}; exact candidate replay."
-                               if review is not None else
-                               f"Signed tag {obj}; unchanged reviewed distribution scope from {tag} ({anchor}); exact candidate replay."))
+             review_reference=f"Signed tag {obj}; exact current review of delivery {review['delivery_sha256']} from {promotion}; exact candidate replay.")
     return validate_approval(a),r
 
 
@@ -857,11 +797,9 @@ def verify_staged_tag_provenance(a,r):
         head=os.environ["GITHUB_SHA"]
         signed_tag(a["version"],head)
         review=a.get("current_review")
-        if review is not None:
-            require(current_tag_review(a["version"])==review and
-                    a["delivery"]["sha256"]==review["delivery_sha256"],"signed current review mismatch")
-        found=(discover_candidate(a["version"],review["promotion"],review["producer_run"]) if review else
-               discover_candidate(a["version"],head))
+        require(review is not None and current_tag_review(a["version"])==review and
+                a["delivery"]["sha256"]==review["delivery_sha256"],"signed current review mismatch")
+        found=discover_candidate(a["version"],review["promotion"],review["producer_run"])
         exact_promotion=found["exact_promotion"]
     check_tree(a,r,exact_promotion=exact_promotion)
     return exact_promotion is not None

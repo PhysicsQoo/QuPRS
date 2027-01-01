@@ -15,8 +15,8 @@ permissions:
 jobs:
   source-correctness:
     name: Source correctness
-    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.title == 'Release publisher-only repair') }}
     uses: ./.github/workflows/pytest.yml
+    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.title == 'Release publisher-only repair') }}
     with:
       allow_dev_reuse: true
 

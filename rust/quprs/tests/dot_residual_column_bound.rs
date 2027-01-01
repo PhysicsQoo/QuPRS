@@ -1,0 +1,98 @@
+// Research-only fixed-column witness; no solver, RR or public API changes.
+use num_bigint::BigInt;
+use num_rational::BigRational as Q;
+use num_traits::{One, Zero};
+use quprs::{PathSum,ir::QuantumOp,qasm::parse_qasm_str};
+use std::collections::BTreeMap;
+type Z8=[i64;4];
+fn q(n:i64,d:i64)->Q{Q::new(n.into(),d.into())}
+fn add(a:&mut Z8,b:Z8) {for i in 0..4{a[i]+=b[i];}}
+fn mul(a:Z8,b:Z8)->Z8{
+    let mut c=[0;4];
+    for i in 0..4{for j in 0..4{let k=i+j; c[k%4]+=if k<4{a[i]*b[j]}else{-a[i]*b[j]};}}c
+}
+fn conj(a:Z8)->Z8{[a[0],-a[3],-a[2],-a[1]]}
+fn norm2(a:Z8)->Option<i64>{
+    let [r,b,i,d]=a;
+    if r*(b-d)+i*(b+d)!=0{return None}
+    Some(r*r+b*b+i*i+d*d)
+}
+fn mask(m:&[u32])->Option<u64>{m.iter().try_fold(0u64,|a,&v|Some(a|1u64.checked_shl(v)?))}
+fn phase(c:&quprs::PhaseCoeff)->Option<i64>{
+    let d=c.constant.denom;
+    if c.radians.is_some()||!c.symbols.is_empty()||d<=0||8%d!=0{return None}
+    Some(c.constant.numer.checked_mul(8/d)?.rem_euclid(8))
+}
+// Contract: authenticated, unreduced circuit-generated PathSum only, no
+// parameter/radian phases, contiguous path IDs, fixed computational input,
+// bounded h and full output support. Other callers must return UNKNOWN.
+fn column(ps:&PathSum, input:u64)->Option<(usize,BTreeMap<u64,Z8>)>{
+    let n=ps.v.num_qubits;
+    let h=(ps.v.next_id as usize).checked_sub(n)?;
+    if n>20||h>14||n+h>63||input>=(1u64<<n)||ps.rr_approximate||
+      !ps.v.continuous_vars.is_empty()||ps.f.functions.len()!=n||
+      ps.v.path_vars.len()!=n+h||(0..ps.v.next_id).any(|i|!ps.v.path_vars.contains(&i)){return None}
+    let f=ps.f.functions.iter().map(|p|p.iter().map(|m|mask(m)).collect::<Option<Vec<_>>>()).collect::<Option<Vec<_>>>()?;
+    let p=ps.p.terms.iter().map(|(m,c)|Some((mask(m)?,phase(c)?))).collect::<Option<Vec<_>>>()?;
+    if f.iter().flatten().any(|&m|m>> (n+h)!=0)||p.iter().any(|&(m,_)|m>>(n+h)!=0){return None}
+    let mut out=BTreeMap::new();
+    for x in 0..1u64<<h{
+        let z=input|(x<<n);
+        let y=f.iter().enumerate().fold(0,|y,(j,v)|y|(((v.iter().filter(|&&m|m&z==m).count()%2) as u64)<<j));
+        let k=p.iter().filter(|&&(m,_)|m&z==m).map(|&(_,c)|c).sum::<i64>().rem_euclid(8) as usize;
+        let mut v=[0;4];v[k%4]=if k<4{1}else{-1};
+        add(out.entry(y).or_insert([0;4]),v);
+    }
+    out.retain(|_,v|v!=&[0;4]);
+    // Rational norm scope only, exact normalization.
+    let norm=out.values().try_fold(0i64,|s,&v|s.checked_add(norm2(v)?))?;
+    if norm!=1i64<<h{return None}
+    Some((h,out))
+}
+fn build(g:&[QuantumOp],n:usize)->PathSum{
+    let mut p=PathSum::new(n);p.set_auto_reduce(false);
+    for op in g{op.apply(&mut p,false);}
+    p
+}
+fn overlap_sq(a:&(usize,BTreeMap<u64,Z8>),b:&(usize,BTreeMap<u64,Z8>))->Option<Q>{
+    let mut z=[0;4];for (&i,&v) in &a.1{if let Some(&w)=b.1.get(&i){add(&mut z,mul(conj(v),w));}}
+    Some(q(norm2(z)?,1i64<<(a.0+b.0)))
+}
+// Unitarity is an external premise: source-authenticated U,V, same dimension,
+// fixed basis column; p=1-|<Ux,Vx>|². With r=sqrt(1-p), |tr(U†V)|≤N−2+2r.
+// For p=1 use sharp 2/N; otherwise sqrt concavity gives safe p/N.
+// No EQ result, no claim if p=0, malformed or not strictly above eps².
+fn lower_d2(p:&Q,n:usize)->Option<Q>{
+    if n==0||n>20||p<=&Q::zero()||p>&Q::one(){return None}
+    let dimension=Q::from_integer(BigInt::from(1u64<<n));
+    let delta=if p==&Q::one(){q(2,1)/dimension}else{p/dimension};
+    Some(q(2,1)*&delta-&delta*&delta)
+}
+#[test]
+#[ignore = "opt-in bounded research witness; inputs supplied by Q71_SOURCE_DIR"]
+fn authentic_mod5_source_bound_and_negative(){
+    let dir=std::path::PathBuf::from(std::env::var("Q71_SOURCE_DIR").unwrap());
+    let orig=std::fs::read_to_string(dir.join("mod5_4.qasm")).unwrap();
+    let other=std::fs::read_to_string(dir.join("mod5_4_decomposed.qasm")).unwrap();
+    let (ops,n)=parse_qasm_str(&orig).unwrap();let (decomp,m)=parse_qasm_str(&other).unwrap();
+    assert_eq!((n,m),(5,5));
+    let mut altered=ops.clone();
+    let j=altered.iter().position(|g| matches!(g,QuantumOp::CX(3,4))).unwrap();
+    altered.remove(j);
+    let p=[build(&ops,n),build(&decomp,n),build(&altered,n)];
+    let begin=std::time::Instant::now();
+    for input in [0u64,8]{
+       let a=column(&p[0],input).unwrap();let b=column(&p[1],input).unwrap();let c=column(&p[2],input).unwrap();
+       let s=overlap_sq(&a,&b).unwrap();assert_eq!(s,Q::one());
+       let s=overlap_sq(&a,&c).unwrap();let leak=Q::one()-s;
+       let bound=lower_d2(&leak,n);
+       println!("MOD5 input={input} h={}/{}/{} support={}/{}/{} leakage={leak} D2={bound:?}",a.0,b.0,c.0,a.1.len(),b.1.len(),c.1.len());
+       if input==0{assert!(bound.is_none())}else{assert_eq!(leak,Q::one());assert_eq!(bound,Some(q(31,256)));assert!(bound.unwrap()>q(1,10000));}
+    }
+    println!("elapsed_us={}",begin.elapsed().as_micros());
+    // Phase-only I versus Z on |0> cannot establish EQ.
+    let i=column(&build(&[],1),0).unwrap();let z=column(&build(&[QuantumOp::Z(0)],1),0).unwrap();
+    assert!(lower_d2(&(Q::one()-overlap_sq(&i,&z).unwrap()),1).is_none());
+    let mut invalid=build(&ops,n);invalid.rr_approximate=true;assert!(column(&invalid,8).is_none());
+    assert!(lower_d2(&q(2,1),5).is_none());
+}

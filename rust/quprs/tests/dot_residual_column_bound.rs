@@ -285,3 +285,51 @@ fn authentic_tof3_rank_dag_without_mask_enumeration(){
     // A non-permutation phase gate is explicitly refused by the extractor.
     assert!(permutation(&build(&[QuantumOp::Z(0)],1),1).is_none());
 }
+
+// Exact min-cost dominance for source-validated one-hot reachable columns.
+// No need to construct all 2^n columns or test bilateral rank. Off-scope
+// superposition or phase is refused; this is not a general production route.
+type Key=(u64,u32,usize);
+fn one_hot(p:&PathSum,x:usize)->Option<usize>{
+    let (h,c)=column(p,x as u64)?;if h%2!=0||c.len()!=1{return None}
+    let (&y,&v)=c.iter().next()?;if v!=[1i64<<(h/2),0,0,0]{return None}Some(y as usize)
+}
+fn sparse_stages(ops:&[QuantumOp],n:usize,labels:&[usize])->Option<Vec<(PathSum,PathSum)>>{
+    if n>5||labels.is_empty()||labels.len()>12||labels.windows(2).any(|w|w[0]>=w[1])||labels.last()? >= &ops.len(){return None}
+    let mut stages=Vec::new();let mut start=0;
+    for (i,&j) in labels.iter().enumerate(){
+        let end=if i+1==labels.len(){ops.len()}else{j+1};
+        let a=build(&ops[start..end],n);let b=ops[start..end].iter().enumerate().filter(|(q,_)|start+q!=j).map(|(_,g)|g.clone()).collect::<Vec<_>>();
+        stages.push((a,build(&b,n)));start=end;
+    }Some(stages)
+}
+fn min_onehot(stages:&[(PathSum,PathSum)],prices:&[u64],initial:usize,fail:impl Fn(usize)->bool)->Option<(Option<Key>,usize,usize,usize)>{
+    if stages.len()!=prices.len()||stages.len()>12{return None}
+    let mut b=BTreeMap::from([(initial,(0u64,0u32,0usize))]);let mut visited=0;let mut peak=1;
+    for (i,(a,alt)) in stages.iter().enumerate(){
+        let mut next=BTreeMap::<usize,Key>::new();
+        for (&x,&key) in &b{for (del,p) in [(false,a),(true,alt)]{
+            let y=one_hot(p,x)?;visited+=1;
+            let cand=if del{(key.0.checked_add(prices[i])?,key.1+1,key.2|(1<<i))}else{key};
+            next.entry(y).and_modify(|k|*k=(*k).min(cand)).or_insert(cand);
+        }}peak=peak.max(b.len()+next.len());b=next;
+    }
+    let found=b.iter().filter(|&(x,_)|fail(*x)).map(|(_,v)|*v).min();
+    Some((found,visited,peak,b.len()))
+}
+#[test]
+#[ignore = "opt-in exact cost dominance on two source-authenticated families; Q74_SOURCE_DIR"]
+fn source_weighted_reachable_dominance(){
+    use sha2::{Digest,Sha256};let dir=std::path::PathBuf::from(std::env::var("Q74_SOURCE_DIR").unwrap());
+    let read=|file:&str,digest:&str|{let t=std::fs::read_to_string(dir.join(file)).unwrap();assert_eq!(format!("{:x}",Sha256::digest(t.as_bytes())),digest);parse_qasm_str(&t).unwrap()};
+    let (ops,n)=read("tof_3.qasm","68903280e338ac920da6177eef589267c416e23c63babd33442724e3dc2b21f1");let prices=[2,10,3];assert!(spec_valid(&ops,&[2,7,12],&prices));let st=sparse_stages(&ops,n,&[2,7,12]).unwrap();
+    let t=std::time::Instant::now();let pos=min_onehot(&st,&prices,7,|x|x==7).unwrap();assert_eq!(pos.0,Some((5,2,5)));
+    let neg=min_onehot(&st,&prices,7,|x|x!=15).unwrap();assert_eq!(neg.0,Some((2,1,1))); // broader query solved independently; R73 rank-one refusal remains.
+    println!("R74 tof_3 pos={pos:?} broad={neg:?} elapsed_us={}",t.elapsed().as_micros());
+    let (ops,n)=read("mod5_4.qasm","c277690c4715fc8241062a142b30770c3b50a197d3f1ee8722881c1f6510656e");let labels=[3,6,9,12,15,18,21,22];let prices=[2,7,5,3,8,4,1,6];assert!(labels.iter().all(|&j|matches!(ops[j],QuantumOp::CX(..)|QuantumOp::CCX(..))));
+    let st=sparse_stages(&ops,n,&labels).unwrap();let t=std::time::Instant::now();let c=min_onehot(&st,&prices,8,|x|x==24).unwrap();assert_eq!(c.0,Some((5,1,4)));
+    let z=min_onehot(&st,&prices,0,|x|x!=16).unwrap();assert!(z.0.is_none());
+    println!("R74 mod5_4 pos={c:?} no_witness={z:?} elapsed_us={}",t.elapsed().as_micros());
+    assert!(sparse_stages(&ops,n,&[3,3]).is_none());assert!(min_onehot(&st,&[1],8,|_|true).is_none());
+    let st=sparse_stages(&[QuantumOp::Z(0)],1,&[0]).unwrap();assert!(min_onehot(&st,&[1],1,|_|true).is_none());
+}

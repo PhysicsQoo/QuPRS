@@ -333,3 +333,75 @@ fn source_weighted_reachable_dominance(){
     assert!(sparse_stages(&ops,n,&[3,3]).is_none());assert!(min_onehot(&st,&[1],8,|_|true).is_none());
     let st=sparse_stages(&[QuantumOp::Z(0)],1,&[0]).unwrap();assert!(min_onehot(&st,&[1],1,|_|true).is_none());
 }
+
+// Scoped superposition extraction with exact total cyclotomic normalization.
+fn column_ring(ps:&PathSum, input:u64)->Option<(usize,BTreeMap<u64,Z8>)>{
+    let n=ps.v.num_qubits;
+    let h=(ps.v.next_id as usize).checked_sub(n)?;
+    if n>20||h>14||n+h>63||input>=(1u64<<n)||ps.rr_approximate||
+      !ps.v.continuous_vars.is_empty()||ps.f.functions.len()!=n||
+      ps.v.path_vars.len()!=n+h||(0..ps.v.next_id).any(|i|!ps.v.path_vars.contains(&i)){return None}
+    let f=ps.f.functions.iter().map(|p|p.iter().map(|m|mask(m)).collect::<Option<Vec<_>>>()).collect::<Option<Vec<_>>>()?;
+    let p=ps.p.terms.iter().map(|(m,c)|Some((mask(m)?,phase(c)?))).collect::<Option<Vec<_>>>()?;
+    if f.iter().flatten().any(|&m|m>> (n+h)!=0)||p.iter().any(|&(m,_)|m>>(n+h)!=0){return None}
+    let mut out=BTreeMap::new();
+    for x in 0..1u64<<h{
+        let z=input|(x<<n);
+        let y=f.iter().enumerate().fold(0,|y,(j,v)|y|(((v.iter().filter(|&&m|m&z==m).count()%2) as u64)<<j));
+        let k=p.iter().filter(|&&(m,_)|m&z==m).map(|&(_,c)|c).sum::<i64>().rem_euclid(8) as usize;
+        let mut v=[0;4];v[k%4]=if k<4{1}else{-1};
+        add(out.entry(y).or_insert([0;4]),v);
+    }
+    out.retain(|_,v|v!=&[0;4]);
+    // Sum exact cyclotomic norm, not each output norm separately.
+    let mut norm=[0;4];for &v in out.values(){add(&mut norm,mul(conj(v),v));}
+    if norm!=[1i64<<h,0,0,0]{return None}
+    Some((h,out))
+}
+
+// Each exact circuit stage is represented by a common nonzero scalar times
+// its integer cyclotomic column map. Only zero/nonzero queries are admitted.
+// Cumulative h bound controls i64 integer magnitude. Rational-vector basis
+// over four coordinates per complex amplitude is sound (not always minimal).
+fn apply_ring(p:&PathSum,v:&[i64],visits:&mut usize)->Option<Vec<i64>>{
+    let n=p.v.num_qubits;let d=1usize<<n;if n>5||v.len()!=4*d{return None}
+    let mut out=vec![[0;4];d];
+    for (x,a) in v.chunks_exact(4).enumerate(){let a:Z8=a.try_into().ok()?;if a==[0;4]{continue}
+        let (_,cols)=column_ring(p,x as u64)?;*visits+=1;
+        for (y,b) in cols{add(&mut out[y as usize],mul(a,b));}
+    }Some(out.into_iter().flatten().collect())
+}
+fn min_ring(stages:&[(PathSum,PathSum)],prices:&[u64],initial:usize,query:impl Fn(usize)->bool)->Option<(Option<Key>,usize,usize,usize,usize)>{
+    if stages.is_empty()||stages.len()!=prices.len()||stages.len()>12{return None}
+    let n=stages[0].0.v.num_qubits;if n>5||initial>=1usize<<n{return None}
+    let total_h=stages.iter().try_fold(0usize,|sum,(a,b)|{
+        if a.v.num_qubits!=n||b.v.num_qubits!=n{return None}
+        Some(sum.checked_add(((a.v.next_id as usize).checked_sub(n)?).max((b.v.next_id as usize).checked_sub(n)?))?)
+    })?;if total_h>24{return None}
+    let mut v=vec![0i64;4*(1usize<<n)];v[4*initial]=1;
+    let mut live=vec![(v,(0u64,0u32,0usize))];let mut visits=0;let mut peak=1;let mut peak_support=1;let mut expanded=0;
+    for (i,(a,b)) in stages.iter().enumerate(){
+        let mut candidate=BTreeMap::<Vec<i64>,Key>::new();
+        for (v,key) in &live{for (del,p) in [(false,a),(true,b)]{
+            let w=apply_ring(p,v,&mut visits)?;expanded+=1;peak_support=peak_support.max(w.chunks_exact(4).filter(|a|a.iter().any(|&x|x!=0)).count());
+            let nxt=if del{(key.0.checked_add(prices[i])?,key.1+1,key.2|(1<<i))}else{*key};
+            candidate.entry(w).and_modify(|k|*k=(*k).min(nxt)).or_insert(nxt);
+        }}
+        let mut ordered=candidate.iter().map(|(v,k)|(*k,v.clone())).collect::<Vec<_>>();ordered.sort();
+        let retained=basis(ordered.into_iter().map(|(_,v)|v).collect());peak=peak.max(live.len()+retained.len());
+        live=retained.into_iter().map(|v|{let k=candidate[&v];(v,k)}).collect();
+    }
+    let min=live.iter().filter(|(v,_)|v.chunks_exact(4).enumerate().any(|(y,a)|query(y)&&a.iter().any(|&x|x!=0))).map(|(_,k)|*k).min();
+    Some((min,visits,peak,peak_support,expanded))
+}
+#[test]
+#[ignore = "opt-in exact cost-filtered cyclotomic superposition witness; Q75_SOURCE_DIR"]
+fn source_cyclotomic_dominance_without_mask_enumeration(){
+    use sha2::{Digest,Sha256};let dir=std::path::PathBuf::from(std::env::var("Q75_SOURCE_DIR").unwrap());
+    let t=std::fs::read_to_string(dir.join("mod5_4_decomposed.qasm")).unwrap();assert_eq!(format!("{:x}",Sha256::digest(t.as_bytes())),"e8bc957ff8fda7ca2d8434b99f1355bc8e3f64602830b0aac2710ec49bbe9d16");
+    let (ops,n)=parse_qasm_str(&t).unwrap();assert_eq!((n,ops.len()),(5,64));let labels=[2,31,47];let prices=[2,10,3];assert!(labels.iter().all(|&i|matches!(ops[i],QuantumOp::H(4))));
+    let stages=sparse_stages(&ops,n,&labels).unwrap();assert!(min_onehot(&stages,&prices,8,|x|x==24).is_none());
+    let time=std::time::Instant::now();let p=min_ring(&stages,&prices,8,|x|x==24).unwrap();assert_eq!(p.0,Some((2,1,1)));assert!(p.3>1);
+    let no=min_ring(&stages,&prices,8,|x|x&1!=0).unwrap();assert!(no.0.is_none());
+    println!("R75 real decomposed mod5_4 target24={p:?} protected q0={no:?} elapsed_us={} (min,columns,peak_basis,peak_support,expanded)",time.elapsed().as_micros());
+}

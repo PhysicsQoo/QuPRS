@@ -27,10 +27,98 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY
 
 </details>
 
-### Component: `ganak`
-- **Location**: `QuPRS/utils/wmc_tools/ganak.*`
-- **Source**: <https://github.com/meelgroup/ganak>
-- **License**: BSD 2-style License
+### Component: `ganak` (separate native solver executable)
+- **Location**: `QuPRS/utils/wmc_tools/ganak` or `ganak.exe` (where provisioned); not linked into the QuPRS solver adapter.
+- **Source**: <https://github.com/meelgroup/ganak/tree/b4ca02f78301aadeb7fa9acb5ed1524dc3fa0281> (release/v2.8.0; archive and executable identities in `ganak-release.txt`).
+- **Upstream Ganak source license**: MIT for Ganak's own code; BSD-2-Clause-style terms for FlowCutter portions (both texts below). The compiled executable includes other components; this source-license statement is not a blanket MIT/BSD license for the binary.
+- **Linked-library terms**: GMP/GMPXX (GMP 6.x offers GNU LGPL v3 and GPL v2 alternatives; see [GMP](https://gmplib.org/)), MPFR ([LGPL v3 or later](https://www.mpfr.org/)), and FLINT (FLINT 3.1+ [LGPL v3 or later](https://flintlib.org/doc/introduction.html)). Build logs show zlib on Linux/macOS. The solver/library components and embedded third-party notices below also apply as applicable. QuPRS's own MIT license is unchanged.
+
+#### Exact Ganak 2.8.0 release component identities and notices
+
+The five upstream archives and executables at [release/v2.8.0](https://github.com/meelgroup/ganak/releases/tag/release/v2.8.0) were checked against the existing pin. The [upstream build run](https://github.com/meelgroup/ganak/actions/runs/37997932960) records actual dependency revisions; all five binaries contain the same revision strings. These are the historical build inputs, not the potentially different entries in upstream's Nix development lock. Root license files below are from the corresponding-source archive and are already carried by the four v0.18.7 native wheels under `dist-info/licenses/third-party/external-candidates/<SHA256>.txt` (and the source archive under `notices/<SHA256>`). Consult the original files and their nested third-party notices; a root license alone does not establish a recursive license closure.
+
+| Component | Actual revision | Upstream license file | SHA256 of exact notice |
+| --- | --- | --- | --- |
+| `meelgroup/ganak` | [`b4ca02f78301`](https://github.com/meelgroup/ganak/tree/b4ca02f78301aadeb7fa9acb5ed1524dc3fa0281) | [`LICENSE.txt`](https://github.com/meelgroup/ganak/blob/b4ca02f78301aadeb7fa9acb5ed1524dc3fa0281/LICENSE.txt) | `e22533e4f93d031e262b9228be0e4b8f3d2c2e5f14a8e305d9644dd59bfec28b` |
+| `meelgroup/arjun` | [`3485f8d3c448`](https://github.com/meelgroup/arjun/tree/3485f8d3c448b05baa6ce4eda4f0ecafee3dd9f8) | [`LICENSE`](https://github.com/meelgroup/arjun/blob/3485f8d3c448b05baa6ce4eda4f0ecafee3dd9f8/LICENSE) | `4d09a734ab9ce44e380c76cf071cc350c51180c0d7d37c0dc305c9b3bfa1abf3` |
+| `msoos/cryptominisat` | [`03954f7f7815`](https://github.com/msoos/cryptominisat/tree/03954f7f7815ea3984774c95a66e7c224cd25952) | [`LICENSE.txt`](https://github.com/msoos/cryptominisat/blob/03954f7f7815ea3984774c95a66e7c224cd25952/LICENSE.txt) | `c10e045dd75ab4e9e0f782fd5b0438ca38435453a6b15da3e4db5f51de613f47` |
+| `meelgroup/ApproxMC` | [`ccbadb1cc2a3`](https://github.com/meelgroup/ApproxMC/tree/ccbadb1cc2a365d98b6844dcbb1c00efa2f81470) | [`LICENSE`](https://github.com/meelgroup/ApproxMC/blob/ccbadb1cc2a365d98b6844dcbb1c00efa2f81470/LICENSE) | `f0238893e7b0befe162d90c5e213ad77ed73036831b0fe5b34c8d10149bd06fd` |
+| `meelgroup/treedecomp` | [`0495b40c220b`](https://github.com/meelgroup/treedecomp/tree/0495b40c220b0b97a0d7c8e8d86480b4060476a8) | [`LICENSE.txt`](https://github.com/meelgroup/treedecomp/blob/0495b40c220b0b97a0d7c8e8d86480b4060476a8/LICENSE.txt) | `3b5a872eacc96fe493caccc5a29e31e269a0f1600413b3ff1b04e7ca4c920785` |
+| `meelgroup/cadiback` | [`445ddc2f2b5e`](https://github.com/meelgroup/cadiback/tree/445ddc2f2b5e54421af64e0652c2eb8444175322) | [`LICENSE`](https://github.com/meelgroup/cadiback/blob/445ddc2f2b5e54421af64e0652c2eb8444175322/LICENSE) | `36d4ea7f0c32a677a04e594dc791a9bfccc167a0540133d3104b326aa2d25d9d` |
+| `meelgroup/cadical` | [`818c9562f114`](https://github.com/meelgroup/cadical/tree/818c9562f114b315a9246ced943b66b60b38e8fb) | [`LICENSE`](https://github.com/meelgroup/cadical/blob/818c9562f114b315a9246ced943b66b60b38e8fb/LICENSE) | `9caaed67d8cd9d1c0744ad533b3ed95af756aa54c0402e38746be1f85a4e176c` |
+| `meelgroup/SBVA` | [`bf157b1fea71`](https://github.com/meelgroup/SBVA/tree/bf157b1fea71c155251d2991b5fe0de37c57efba) | [`LICENSE`](https://github.com/meelgroup/SBVA/blob/bf157b1fea71c155251d2991b5fe0de37c57efba/LICENSE) | `aa50de4c2ec93520d4f5003f7d2e5b534695999ff35c7ed45c2e510c75b6cce1` |
+
+The GNU license copies for the arithmetic libraries are also present in the versioned source-delivery notice payload. In particular, archived FLINT 3.2.0-rc1 and MPFR 4.2.2 `COPYING` SHA256 `3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986`, and `COPYING.LESSER` SHA256 `e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118`; GMP 6.3.0 `COPYING.LESSERv3` SHA256 `a853c2ffec17057872340eee242ae4d96cbf2b520ae27d903e1b2fef1a5f9d1c`, and `COPYINGv2` SHA256 `8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643`. Use the exact applicable library sources/terms for each artifact; see also the [GNU LGPL v3](https://www.gnu.org/licenses/lgpl-3.0.html) and [GPL v3](https://www.gnu.org/licenses/gpl-3.0.html). The notice does not substitute for the corresponding-source and permitted modification/relink requirements.
+
+#### Linkage, source delivery, and verified scope
+
+- The upstream Linux x86-64 and AArch64 ELF executables are statically linked (no dynamic section); the macOS arm64 and x86-64 executables load only the system `libc++.1.dylib` and `libSystem.B.dylib` and link the numerical libraries and solver components statically. The Windows PE imports `libflint-24.dll`, `libgcc_s_seh-1.dll`, `libwinpthread-1.dll`, `libstdc++-6.dll` and Windows system DLLs; its upstream ZIP contains the executable, headers and import libraries, not those runtime DLLs. Do not assume a static Windows/standalone distribution or convey extra DLLs without their own appropriate sources/terms.
+- The four actually published QuPRS v0.18.7 Linux/macOS wheels each contain the exact pinned executable. The v0.18.7 Rust crate, Python source distribution and browser delivery do not embed the native Ganak executable; the browser solver is a GPMC port. No Windows wheel was in that release's native wheel set.
+- The already published v0.18.7 [corresponding-source archive](https://github.com/PhysicsQoo/QuPRS/releases/download/source-v0.18.7/quprs-v0.18.7-source-only-candidate.tar.gz) (SHA256 `dc14258928fa29f4dfe3422f59c8f1c5a471b14e356f078d9b7c64af9c0ef47a`) includes the exact Ganak and solver source revisions, Ubuntu source packages including the logged GMP/MPFR versions, FLINT 3.2.0-rc1, and historical recipes. The [relink guide](https://github.com/PhysicsQoo/QuPRS/releases/download/source-v0.18.7/quprs-v0.18.7-source-delivery.zip) (SHA256 `9f728716c0bff368f585c89133f4816016b082fc5e8e2d3493ac00e44ef7dc73`) retains a Linux x86-64 modified-MPFR rebuild/relink witness from v0.18.0 (same external Ganak executable SHA; not a new relink witness for every destination), and the current recipient reconstruction/delta evidence. Do not conflate the independently linked QuPRS extension's GMP/MPFR libraries with those in the standalone Ganak executable. Exact cross-platform source/patch/relink and recursive notice coverage must remain tied to the distributed bytes.
+- For any subsequent binary release, retain revision- and platform-specific sources, applicable licenses/notices and a usable recipient modification/relink route for the LGPL-covered linked libraries, including appropriate corresponding application source or relink materials when necessary. Do not treat this notice correction or a historical witness as blanket authorization for newer Ganak versions or additional redistributed binaries.
+
+#### Additional embedded-source attribution
+
+The upstream Ganak 2.8.0 source includes BuDDy 2.4 objects in its build and MurmurHash3; retain these notices for the source and any resulting binary containing that code. CryptoMiniSat also includes MPicoSAT and YalSAT notices in the mapped payload (`src/mpicosat/LICENSE` SHA256 `19abac4c9c16bf5977b1c59e6c20906b35052410b287dd77cb2ebf4feaff2e62`; `src/yals/LICENSE` SHA256 `8dda918d7a0110fb71bc18f8d9dda00df8bc8cfc74608108fe1755128fc7ad36`). SBVA's Eigen sources carry per-file terms; keep the source notice collection. Ancillary or optional components are not automatically asserted to be linked. See the exact upstream sources for further notice requirements.
+
+<details>
+<summary>BuDDy 2.4 — upstream README / kernel.c copyright and permission notice</summary>
+
+Copyright (C) 1996-2002 by Jorn Lind-Nielsen
+All rights reserved
+
+Permission is hereby granted, without written agreement and without
+license or royalty fees, to use, reproduce, prepare derivative
+works, distribute, and display this software and its documentation
+for any purpose, provided that (1) the above copyright notice and
+the following two paragraphs appear in all copies of the source code
+and (2) redistributions, including without limitation binaries,
+reproduce these notices in the supporting documentation. Substantial
+modifications to this software may be copyrighted by their authors
+and need not follow the licensing terms described here, provided
+that the new terms are clearly indicated in all files where they apply.
+
+IN NO EVENT SHALL JORN LIND-NIELSEN, OR DISTRIBUTORS OF THIS
+SOFTWARE BE LIABLE TO ANY PARTY FOR DIRECT, INDIRECT, SPECIAL,
+INCIDENTAL, OR CONSEQUENTIAL DAMAGES ARISING OUT OF THE USE OF THIS
+SOFTWARE AND ITS DOCUMENTATION, EVEN IF THE AUTHORS OR ANY OF THE
+ABOVE PARTIES HAVE BEEN ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+JORN LIND-NIELSEN SPECIFICALLY DISCLAIM ANY WARRANTIES, INCLUDING,
+BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND
+FITNESS FOR A PARTICULAR PURPOSE. THE SOFTWARE PROVIDED HEREUNDER IS
+ON AN "AS IS" BASIS, AND THE AUTHORS AND DISTRIBUTORS HAVE NO
+OBLIGATION TO PROVIDE MAINTENANCE, SUPPORT, UPDATES, ENHANCEMENTS, OR
+MODIFICATIONS.
+
+</details>
+
+MurmurHash3: Austin Appleby placed the source in the public domain (upstream `src/MurmurHash3.cpp`).
+
+<details>
+<summary>CryptoMiniSat CCNR source copyright and MIT notice</summary>
+
+Copyright (c) 2019, Shaowei Cai
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+</details>
 
 <details>
 <summary>Click to view the full license text. </summary>
@@ -1010,3 +1098,42 @@ The optional WASM/browser transport retains QuPRS verification and numerical cla
 Worker lifecycle management, bounded output collection and the resource-clock shim are adapted from guluchen/PathsumWMC (MIT), copyright 2026 guluchen and contributors. Browser integration was prepared with Codex. The resource shim reports worker wall time and linear memory rather than OS CPU/RSS.
 
 The browser GPMC port pins PhysicsQoo/GPMC 93cae8dbf2da967e34fea8b7f40bc8f98362e2e0. Complete corresponding counter sources, GMP6.3.0 and MPFR4.2.1 source archives, MPFR-C++ notices and rebuild instructions are distributed with the static site. The frontend MIT license does not replace third-party licenses.
+
+
+## Additional third-party benchmark fixture
+
+### Component: AutoQ BV03 source fixture
+
+- **Location**: rust/quprs/tests/fixtures/source_binding/bv03-original.qasm
+- **Source**: <https://github.com/fmlab-iis/AutoQ/blob/7eed39ad7ba5615a87c3f532a24f866e08967c12/benchmarks/all/BV/03/circuit.qasm>
+- **Upstream commit**: 7eed39ad7ba5615a87c3f532a24f866e08967c12
+- **Upstream Git blob**: f399669db5b5e8ac469f70de179491e2008694fb
+- **SHA-256 (unchanged fixture bytes)**: ceeba6a68e7f834784158370ff8f648f58d5f2ba1204eeec57adda62eb896198
+- **License**: MIT License (upstream <https://github.com/fmlab-iis/AutoQ/blob/7eed39ad7ba5615a87c3f532a24f866e08967c12/LICENSE>)
+
+<details>
+<summary>Click to view the full upstream license text.</summary>
+
+MIT License
+
+Copyright (c) 2023 Wei-Lun Tsai
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+</details>

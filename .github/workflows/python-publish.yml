@@ -341,7 +341,9 @@ jobs:
           toolchain="$(cat "$assets/rust-toolchain.txt")"
           [[ "$toolchain" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           rustup toolchain install "$toolchain" --profile minimal
-          rustup override set "$toolchain"
+          # The exact admitted compiler overrides the rolling stable project default.
+          export RUSTUP_TOOLCHAIN="$toolchain"
+          echo "RUSTUP_TOOLCHAIN=$toolchain" >> "$GITHUB_ENV"
           python3 scripts/stage_rust_crate_candidate.py --output "$RUNNER_TEMP/quprs-crate"
           # Cargo publish has no prebuilt archive argument. Repackage only.
           cargo package --manifest-path "$RUNNER_TEMP/quprs-crate/Cargo.toml" --locked --no-verify

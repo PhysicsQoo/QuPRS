@@ -570,6 +570,8 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$HEAD_SHA"
           test "$(git -C pr-walltime-base rev-parse HEAD)" = "$BASE_SHA"
+          export RUSTUP_TOOLCHAIN=stable
+          export RUSTC="$(rustup which --toolchain stable rustc)"
           for variant in base head; do
             if [[ "$variant" == base ]]; then
               source_root="$GITHUB_WORKSPACE/pr-walltime-base"
@@ -581,10 +583,15 @@ jobs:
             "$venv/bin/python" -m pip install --disable-pip-version-check maturin
             (
               cd "$source_root"
-              VIRTUAL_ENV="$venv" "$venv/bin/maturin" develop --release -E dev
+              "$RUSTC" -Vv > "$RUNNER_TEMP/pr-walltime-$variant-rustc.txt"
+              cargo -Vv > "$RUNNER_TEMP/pr-walltime-$variant-cargo.txt"
+              sha256sum rust/Cargo.lock > "$RUNNER_TEMP/pr-walltime-$variant-lock.txt"
+              VIRTUAL_ENV="$venv" "$venv/bin/maturin" develop --locked --release -E dev
             )
             "$venv/bin/python" -m pip freeze > "$RUNNER_TEMP/pr-walltime-$variant-freeze.txt"
           done
+          cmp "$RUNNER_TEMP/pr-walltime-base-rustc.txt" "$RUNNER_TEMP/pr-walltime-head-rustc.txt"
+          cmp "$RUNNER_TEMP/pr-walltime-base-cargo.txt" "$RUNNER_TEMP/pr-walltime-head-cargo.txt"
           "$RUNNER_TEMP/quprs-pr-walltime-head/bin/python" -m pip install --disable-pip-version-check pytest-codspeed==5.0.3
           {
             echo "### PR CodSpeed WallTime provenance"
@@ -646,6 +653,12 @@ jobs:
           path: |
             ${{ runner.temp }}/pr-walltime-base-freeze.txt
             ${{ runner.temp }}/pr-walltime-head-freeze.txt
+            ${{ runner.temp }}/pr-walltime-base-rustc.txt
+            ${{ runner.temp }}/pr-walltime-base-cargo.txt
+            ${{ runner.temp }}/pr-walltime-base-lock.txt
+            ${{ runner.temp }}/pr-walltime-head-rustc.txt
+            ${{ runner.temp }}/pr-walltime-head-cargo.txt
+            ${{ runner.temp }}/pr-walltime-head-lock.txt
             ${{ runner.temp }}/quprs-paired-walltime-codspeed.json
             ${{ runner.temp }}/quprs-paired-walltime-provenance.jsonl
             ${{ runner.temp }}/quprs-source-oracle.json
@@ -696,8 +709,9 @@ jobs:
           sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT sh scripts/install_linux_deps.sh --apt-packages-no-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev
           cargo install --locked --version 6.0.0 cargo-codspeed
           cd benchmarks/rust_core
-          cargo metadata --locked --no-deps --format-version 1 >/dev/null
+          cargo metadata --locked --format-version 1 --filter-platform "$(rustc -vV | sed -n 's/^host: //p')" >/dev/null
           cargo codspeed build
+          git diff --exit-code -- Cargo.lock
       - name: CodSpeed Rust CPU
         uses: ./.github/actions/run-codspeed
         with:
@@ -745,8 +759,9 @@ jobs:
           sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT sh scripts/install_linux_deps.sh --apt-packages-no-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev
           cargo install --locked --version 6.0.0 cargo-codspeed
           cd benchmarks/rust_core
-          cargo metadata --locked --no-deps --format-version 1 >/dev/null
+          cargo metadata --locked --format-version 1 --filter-platform "$(rustc -vV | sed -n 's/^host: //p')" >/dev/null
           cargo codspeed build
+          git diff --exit-code -- Cargo.lock
       - name: CodSpeed Rust Memory
         uses: ./.github/actions/run-codspeed
         with:
@@ -1146,13 +1161,23 @@ jobs:
           test "$(git rev-parse HEAD)" = "$HEAD_SHA"
           test "$(git -C cross-method-base rev-parse HEAD)" = "$BASE_SHA"
           sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT sh scripts/install_linux_deps.sh --apt-packages-no-recommends cmake pkg-config libgmp-dev libmpfr-dev zlib1g-dev
+          export RUSTUP_TOOLCHAIN=stable
+          export RUSTC="$(rustup which --toolchain stable rustc)"
           for variant in base head; do
             if [[ "$variant" == base ]]; then source="$GITHUB_WORKSPACE/cross-method-base"; else source="$GITHUB_WORKSPACE"; fi
             venv="$RUNNER_TEMP/cross-method-$variant"
             python -m venv "$venv"
             "$venv/bin/python" -m pip install --disable-pip-version-check maturin
-            (cd "$source" && VIRTUAL_ENV="$venv" "$venv/bin/maturin" develop --release -E dev)
+            (
+              cd "$source"
+              "$RUSTC" -Vv > "$RUNNER_TEMP/cross-method-$variant-rustc.txt"
+              cargo -Vv > "$RUNNER_TEMP/cross-method-$variant-cargo.txt"
+              sha256sum rust/Cargo.lock > "$RUNNER_TEMP/cross-method-$variant-lock.txt"
+              VIRTUAL_ENV="$venv" "$venv/bin/maturin" develop --locked --release -E dev
+            )
           done
+          cmp "$RUNNER_TEMP/cross-method-base-rustc.txt" "$RUNNER_TEMP/cross-method-head-rustc.txt"
+          cmp "$RUNNER_TEMP/cross-method-base-cargo.txt" "$RUNNER_TEMP/cross-method-head-cargo.txt"
           "$RUNNER_TEMP/cross-method-head/bin/python" -m pip install --disable-pip-version-check pytest-codspeed==5.0.3
       - name: Run same-source cross-method instrument
         uses: ./.github/actions/run-codspeed
@@ -1175,6 +1200,12 @@ jobs:
           path: |
             ${{ env.QUPRS_CODSPEED_EXPORT }}
             ${{ runner.temp }}/manifest.json
+            ${{ runner.temp }}/cross-method-base-rustc.txt
+            ${{ runner.temp }}/cross-method-base-cargo.txt
+            ${{ runner.temp }}/cross-method-base-lock.txt
+            ${{ runner.temp }}/cross-method-head-rustc.txt
+            ${{ runner.temp }}/cross-method-head-cargo.txt
+            ${{ runner.temp }}/cross-method-head-lock.txt
           if-no-files-found: error
           retention-days: 14
 

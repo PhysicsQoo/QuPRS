@@ -84,7 +84,7 @@ have a retention window; the source pins below remain in the tree.
   equivalent to pinning the environment.
 - Verify the source-controlled
   [GPMC 1.0.2 pin](../../src/QuPRS/utils/gpmc-release.txt),
-  [RaWMoCS 0.5.1 pin](../../scripts/web/rawmocs-release.json), and
+  [RaWMoCS release pin](../../scripts/web/rawmocs-release.json), and
   [CodSpeed CLI and instrument digests](../../scripts/codspeed-runner-pin.json).
   The `rawmocs-native` Rust build and the verified Python solver wheel are
   separate inputs. Preserve native library versions and binary hashes.

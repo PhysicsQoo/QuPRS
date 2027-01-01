@@ -245,7 +245,8 @@ fn download_and_extract_ganak(target_os: &str, target_arch: &str, dest_path: &Pa
         let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).expect("Invalid Ganak ZIP");
         for i in 0..archive.len() {
             let mut entry = archive.by_index(i).unwrap();
-            if Path::new(entry.name()).file_name().and_then(|s| s.to_str()) == Some("ganak.exe") {
+            let name = entry.name().expect("Invalid Ganak ZIP entry name");
+            if Path::new(name.as_ref()).file_name().and_then(|s| s.to_str()) == Some("ganak.exe") {
                 entry.read_to_end(&mut executable).unwrap();
                 break;
             }

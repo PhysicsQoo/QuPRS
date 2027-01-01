@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## v0.18.8 — Phase correctness and solver/toolchain maintenance
+
+- Correct the order of the bra-side Pauli-Y operations so the conjugate phase is preserved; add an unreduced matrix regression. Add test-only QASM source-line binding checks without changing the public parser API.
+- Move Rust workspaces to Edition 2024 and Resolver 3, track stable Rust, and share the Docker planner/builder toolchain. Keep the independently locked benchmark workspace, synchronize local path-package versions, and update compatible Rust dependencies.
+- Update the admitted RaWMoCS Rust, Python and Browser/WASM distribution to v0.5.4, including the unified release asset identities. Keep GPMC and the optional Ganak 2.8.0 unchanged.
+- Correct third-party NOTICE attribution and include the BuDDy notice in future distributions. Preserve earlier release artifacts.
+- Preserve verification tolerances, solver selection and supported platform scope. Research-only routes are not enabled; no overall speedup is claimed.
+
 ## v0.18.7 — Browser release admission
 
 - Verify the Browser artifact against the same owner-signed, exact dev-to-main squash promotion used for package admission. Preserve the existing manual and historical checks, exact source and delivery digests, and public readbacks.

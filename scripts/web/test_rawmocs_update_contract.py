@@ -164,10 +164,21 @@ class UpdateContract(unittest.TestCase):
     def test_future_sync_simulated_cargo_resolution(self):
         p=self.future();v=p["version"];old=self.old["version"];calls=[]
         def cargo(args,**kwargs):
-            calls.append(args)
-            self.assertEqual(args[-4:],["-p","rawmocs","--precise",v])
             self.assertEqual(kwargs["cwd"],self.root)
-            lock=self.root/Path(args[args.index("--manifest-path")+1]).with_name("Cargo.lock")
+            calls.append(args)
+            if "--output" in args:
+                self.assertEqual(Path(args[1]),self.root/"scripts/stage_rust_crate_candidate.py")
+                staged=Path(args[args.index("--output")+1])
+                self.assertFalse(staged.is_relative_to(self.root))
+                staged.mkdir()
+                shutil.copy2(self.root/"rust/quprs/Cargo.lock",staged/"Cargo.lock")
+                return
+            self.assertEqual(args[-4:],["-p","rawmocs","--precise",v])
+            manifest=Path(args[args.index("--manifest-path")+1])
+            # Cargo invoked on the member would update rust/Cargo.lock, NOT
+            # rust/quprs/Cargo.lock. Require the staged isolated manifest.
+            self.assertNotEqual(manifest,Path("rust/quprs/Cargo.toml"))
+            lock=self.root/manifest.with_name("Cargo.lock")
             s=lock.read_text()
             pattern=r'(\[\[package\]\]\nname = "rawmocs"\nversion = ")'+re.escape(old)+r'("\nsource = "registry\+https://github\.com/rust-lang/crates\.io-index"\nchecksum = ")[0-9a-f]{64}(")'
             s,n=re.subn(pattern,lambda m:m[1]+v+m[2]+p["assets"][f"rawmocs-{v}.crate"]["sha256"]+m[3],s)
@@ -176,7 +187,8 @@ class UpdateContract(unittest.TestCase):
             plan=release.plan_refresh(v)
             release.apply_refresh(plan,self.root/"verified-assets")
             fetch.assert_called_once_with(p,self.root/"verified-assets")
-        self.assertEqual(len(calls),2)
+        self.assertEqual(len(calls),3)
+        self.assertIn('--output',calls[1])
         self.assertEqual(release.load(),p)
         release.check(p)
         print("RAWMOCS_SIMULATED_FUTURE_SYNC_PASS",v)

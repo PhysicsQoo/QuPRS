@@ -63,6 +63,22 @@ for the three-stage gate, the Linux/macOS support boundaries, and the
 required evidence. Do not add duplicate OS/Python matrices to ordinary PRs
 merely to recheck packaging compatibility.
 
+## Rust tooling and reproducibility
+
+Use the rolling stable channel in `rust-toolchain.toml` for ordinary development
+and existing CI jobs. The Docker planner and builder share one Rust/cargo-chef
+installation. A cached Docker base remains valid until the normal base refresh;
+we do not create six-week compiler-version PRs.
+
+Record the actual `rustc -Vv`, `cargo -Vv`, commit, lockfile hashes, compiler flags
+and platform for research and release receipts. The paired CodSpeed jobs bind
+both source trees to one stable executable and preserve their respective locks.
+Do not credit an algorithm with differences measured across compiler versions;
+re-establish the comparison on the same compiler. For exact historical
+reproduction set `RUSTUP_TOOLCHAIN` to the recorded compiler before building;
+release publishing continues to use the admitted compiler rather than rolling
+stable. Edition and resolver migration are independent from toolchain selection.
+
 ## Performance review for feat/fix -> dev
 
 For changes to quantum-circuit reductions, circuit encodings, Rust/Python
@@ -122,6 +138,14 @@ Record user-visible compatibility changes under the **Unreleased**
 CHANGELOG section until a release tag is actually published. Before an
 official version is announced, confirm that the Python package version,
 Rust workspace version, supported wheel targets and release notes agree.
+After changing the shared Rust and matching Python version, synchronize all
+three path-package locks before committing:
+`python scripts/release_version.py --sync-local-locks` (add `--offline`
+when the required Cargo cache is available). This updates the workspace,
+standalone crate and isolated CodSpeed locks using Cargo, refusing changes other
+than local package versions. Review and commit all affected locks with the
+version change. Existing Dev Fast parity and CodSpeed locked-build checks remain
+required; this command does not update external dependencies or release a package.
 Only the protected `dev` to `main` Release-Ready gate admits the final
 source and installed-artifact matrices. Do not rerun the source matrix on
 `main` pushes after this mandatory acceptance. Keep the native required

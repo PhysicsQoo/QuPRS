@@ -120,14 +120,14 @@ jobs:
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Verify workspace and standalone crate lockfile parity when affected
+      - name: Verify workspace, standalone crate and benchmark lockfile parity when affected
         shell: bash
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
           # Missing history is checked; only an exact unaffected diff skips.
-          if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] && git diff --quiet "$BASE_SHA" HEAD -- rust/Cargo.toml rust/Cargo.lock rust/quprs/Cargo.toml rust/quprs/Cargo.lock scripts/stage_rust_crate_candidate.py .github/workflows/dev-fast.yml; then
+          if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] && git diff --quiet "$BASE_SHA" HEAD -- rust/Cargo.toml rust/Cargo.lock rust/quprs/Cargo.toml rust/quprs/Cargo.lock benchmarks/rust_core/Cargo.toml benchmarks/rust_core/Cargo.lock scripts/stage_rust_crate_candidate.py .github/workflows/dev-fast.yml; then
             echo "LOCKFILE_PARITY_NOT_AFFECTED"
             exit 0
           fi
@@ -140,6 +140,11 @@ jobs:
           cmp rust/quprs/Cargo.lock "$RUNNER_TEMP/quprs-parity/Cargo.lock"
           cargo metadata --locked --manifest-path "$RUNNER_TEMP/quprs-parity/Cargo.toml" --format-version 1 --no-deps >/dev/null
           sha256sum rust/quprs/Cargo.lock "$RUNNER_TEMP/quprs-parity/Cargo.lock"
+          # The isolated CodSpeed workspace has its own path dependency lock.
+          # --no-deps metadata alone accepts a stale path package version.
+          cargo update --workspace --manifest-path benchmarks/rust_core/Cargo.toml
+          git diff --exit-code -- benchmarks/rust_core/Cargo.lock
+          sha256sum benchmarks/rust_core/Cargo.lock
           echo LOCKFILE_PARITY_PASS
 
       - name: Cache Rust dependencies

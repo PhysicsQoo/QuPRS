@@ -9,6 +9,9 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 import re
+import shutil
+import subprocess
+import tempfile
 import tomllib
 
 
@@ -60,10 +63,85 @@ def verify_source(root: Path = ROOT) -> tuple[str, str]:
     return cargo, python
 
 
+def _local_version_only(before: bytes, after: bytes, versions: dict[str, str]) -> None:
+    """Require exact parsed lock equality except local path-package versions."""
+    expected = tomllib.loads(before.decode())
+    seen = set()
+    for entry in expected["package"]:
+        if "source" not in entry:
+            name = entry["name"]
+            if name not in versions or name in seen:
+                raise ValueError(f"Unexpected local lock package: {name}")
+            seen.add(name)
+            entry["version"] = versions[name]
+    if seen != set(versions) or tomllib.loads(after.decode()) != expected:
+        raise ValueError("Cargo lock synchronization changed more than local package versions")
+
+
+def sync_local_locks(*, offline: bool = False) -> None:
+    """Synchronize bumped path-package versions without updating dependencies."""
+    from stage_rust_crate_candidate import stage
+
+    version, _ = verify_source()
+    workspace = tomllib.loads((ROOT / "rust/Cargo.toml").read_text())["workspace"]
+    names = [
+        tomllib.loads((ROOT / "rust" / member / "Cargo.toml").read_text())["package"]["name"]
+        for member in workspace["members"]
+    ]
+    benchmark = tomllib.loads((ROOT / "benchmarks/rust_core/Cargo.toml").read_text())["package"]
+    specs = {
+        "rust/Cargo.lock": {name: version for name in names},
+        "rust/quprs/Cargo.lock": {"quprs": version},
+        "benchmarks/rust_core/Cargo.lock": {"quprs": version, benchmark["name"]: benchmark["version"]},
+    }
+    before = {path: (ROOT / path).read_bytes() for path in specs}
+    with tempfile.TemporaryDirectory(prefix="quprs-local-lock-sync-") as directory:
+        temp = Path(directory)
+        # Cargo resolves the real workspace manifests and path layout, but all
+        # lock updates are isolated until every registry/package record agrees.
+        ignore = shutil.ignore_patterns("target", ".git", "__pycache__", "*.pyc")
+        shutil.copytree(ROOT / "rust", temp / "rust", ignore=ignore)
+        shutil.copytree(ROOT / "benchmarks/rust_core", temp / "benchmarks/rust_core", ignore=ignore)
+        stage(temp / "standalone", _lock_sync=True)
+        manifests = {
+            "rust/Cargo.lock": temp / "rust/Cargo.toml",
+            "rust/quprs/Cargo.lock": temp / "standalone/Cargo.toml",
+            "benchmarks/rust_core/Cargo.lock": temp / "benchmarks/rust_core/Cargo.toml",
+        }
+        after = {}
+        for path, manifest in manifests.items():
+            command = ["cargo", "update", "--workspace", "--manifest-path", str(manifest)]
+            if offline:
+                command.append("--offline")
+            subprocess.run(command, cwd=ROOT, check=True)
+            after[path] = manifest.with_name("Cargo.lock").read_bytes()
+            _local_version_only(before[path], after[path], specs[path])
+        if any((ROOT / path).read_bytes() != content for path, content in before.items()):
+            raise ValueError("Source lock changed during sync; retry on an unchanged checkout")
+        if verify_source()[0] != version:
+            raise ValueError("Workspace version changed during sync")
+        for path, content in after.items():
+            if content != before[path]:
+                (ROOT / path).write_bytes(content)
+                print(f"Synchronized {path}")
+            else:
+                print(f"Already synchronized {path}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--kind", choices=["cargo", "python", "tag"], required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--kind", choices=["cargo", "python", "tag"])
+    mode.add_argument("--sync-local-locks", action="store_true",
+                      help="sync all three path-package locks after a version bump")
+    parser.add_argument("--offline", action="store_true",
+                        help="use the local Cargo cache for lock synchronization")
     args = parser.parse_args()
+    if args.sync_local_locks:
+        sync_local_locks(offline=args.offline)
+        return
+    if args.offline:
+        parser.error("--offline requires --sync-local-locks")
     cargo, python = verify_source()
     print({"cargo": cargo, "python": python, "tag": f"v{cargo}"}[args.kind])
 

@@ -35,8 +35,8 @@ sha2 = "0.10"
 anyhow = "1.0"
 cmake = "0.1"
 pkg-config = "0.3"
-reqwest = { version = "0.11", features = ["blocking"] } 
-zip = "0.6"
+reqwest = { version = "0.13.6", default-features = false, features = ["blocking", "native-tls", "http2", "system-proxy"] }
+zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
 sha2 = "0.10"
 
 [dev-dependencies]
@@ -53,4 +53,4 @@ browser-transport = []
 rawmocs-native = ["dep:rawmocs_mpfr", "high-precision-gpmc"]
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-rawmocs_mpfr = { package = "rawmocs", version = "=0.5.1", optional = true }
+rawmocs_mpfr = { package = "rawmocs", version = "=0.5.4", optional = true }

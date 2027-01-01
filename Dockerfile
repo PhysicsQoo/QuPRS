@@ -2,18 +2,19 @@
 # SPDX-License-Identifier: MIT
 
 # =================================================================
-# Planner Stage: Prepare Rust dependency cache for cargo-chef
+# Common Rust stage: one rolling stable compiler and cargo-chef install
 # =================================================================
-FROM python:3.12-slim AS planner
+FROM python:3.12-slim AS chef
 WORKDIR /app
 
-# Install rustup, cargo-chef, and required certificates
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    curl ca-certificates build-essential\
-    && curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+    curl ca-certificates build-essential \
+    && rm -rf /var/lib/apt/lists/* \
+    && curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
 ENV PATH="/root/.cargo/bin:${PATH}"
-RUN cargo install cargo-chef
+RUN cargo install --locked cargo-chef
 
+FROM chef AS planner
 COPY . .
 WORKDIR /app/rust
 RUN cargo chef prepare --recipe-path /app/recipe.json
@@ -21,17 +22,14 @@ RUN cargo chef prepare --recipe-path /app/recipe.json
 # =================================================================
 # Builder Stage: Build the Python wheel
 # =================================================================
-FROM python:3.12-slim AS builder
+FROM chef AS builder
 WORKDIR /app
 
-# Install build dependencies, C headers, and Rust toolchain
+# Install only additional build dependencies.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential git cmake libgmp-dev libmpfr-dev zlib1g-dev curl ca-certificates \
+    git cmake libgmp-dev libmpfr-dev zlib1g-dev \
     pkg-config libssl-dev patchelf \
-    && rm -rf /var/lib/apt/lists/* \
-    && curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-ENV PATH="/root/.cargo/bin:${PATH}"
-RUN cargo install cargo-chef
+    && rm -rf /var/lib/apt/lists/*
 
 # Utilize Docker layer caching to build Rust dependencies
 COPY --from=planner /app/recipe.json /app/recipe.json

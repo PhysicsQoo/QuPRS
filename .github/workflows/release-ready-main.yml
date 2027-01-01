@@ -15,12 +15,14 @@ permissions:
 jobs:
   source-correctness:
     name: Source correctness
+    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.title == 'Release publisher-only repair') }}
     uses: ./.github/workflows/pytest.yml
     with:
       allow_dev_reuse: true
 
   installed-artifacts:
     name: Installed artifacts
+    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.title == 'Release publisher-only repair') }}
     # Independent source and built-artifact suites start together; the final
     # fail-closed aggregator still requires both full matrices to pass.
     uses: ./.github/workflows/release-artifact-ci.yml
@@ -30,7 +32,7 @@ jobs:
     if: ${{ always() }}
     needs: [source-correctness, installed-artifacts]
     outputs:
-      delivery: ${{ steps.delivery-plan.outputs.delivery }}
+      delivery: ${{ steps.delivery-repair.outputs.delivery || steps.delivery-plan.outputs.delivery }}
       browser_run: ${{ steps.delivery-plan.outputs.browser_run }}
     runs-on: ubuntu-latest
     permissions:
@@ -38,6 +40,7 @@ jobs:
       actions: read
     steps:
       - name: Check branch provenance and exact complete successful job matrix
+        if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.title == 'Release publisher-only repair') }}
         uses: actions/github-script@v7
         env:
           SOURCE_RESULT: ${{ needs.source-correctness.result }}
@@ -147,11 +150,28 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Select exact existing Browser producer for new release
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && github.event.pull_request.title != 'Release publisher-only repair'
         id: delivery-plan
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/prepare_release_candidate.py plan
+      # The title is only a routing hint, never approval. This existing
+      # Required lane verifies unchanged product source and the original
+      # successful release producer before reusing its immutable artifacts.
+      - name: Reuse exact approved producer for publisher-only repair
+        if: github.event_name == 'pull_request' && github.event.pull_request.title == 'Release publisher-only repair'
+        id: delivery-repair
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RESULT: ${{ needs.source-correctness.result }}
+          ARTIFACT_RESULT: ${{ needs.installed-artifacts.result }}
+        run: |
+          set -euo pipefail
+          test "$SOURCE_RESULT" = skipped
+          test "$ARTIFACT_RESULT" = skipped
+          python3 scripts/test_release_relink_delta.py -q
+          python3 scripts/prepare_admitted_release.py --verify-publisher-repair
+          echo 'delivery=false' >> "$GITHUB_OUTPUT"
 
   browser-fallback:
     name: Release Browser

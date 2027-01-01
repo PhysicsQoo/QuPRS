@@ -1233,6 +1233,27 @@ class SignedScopeAdmissionTests(unittest.TestCase):
         with patch("prepare_admitted_release.run",return_value=b"NOTICE.md\n"),self.assertRaisesRegex(ValueError,"unadmitted source change"):
             bind_current_review(a,{"revision":"c"*40},"d"*40,review)
 
+    def test_existing_release_gate_reuses_only_exact_publisher_repair(self):
+        from prepare_admitted_release import verify_publisher_repair
+        head,base,revision="a"*40,"b"*40,"c"*40
+        repo={"full_name":"PhysicsQoo/QuPRS"}
+        event={"pull_request":{"head":{"ref":"dev","sha":head,"repo":repo},
+                               "base":{"ref":"main","sha":base,"repo":repo}}}
+        found={"revision":revision,"producer_run":42,"engineering_tree":"d"*40}
+        version=b'[workspace.package]\nversion="0.18.8"\n'
+        with patch("prepare_admitted_release.discover_candidate",return_value=found) as discover, \
+             patch("prepare_admitted_release.run",side_effect=[version,b"scripts/prepare_admitted_release.py\n.github/workflows/release-ready-main.yml\n"]):
+            verify_publisher_repair("0.18.8",head,event)
+            discover.assert_called_once_with("0.18.8",base)
+        for forbidden in (b"NOTICE.md\n",b"rust/quprs/src/lib.rs\n",b""):
+            with patch("prepare_admitted_release.discover_candidate",return_value=found), \
+                 patch("prepare_admitted_release.run",side_effect=[version,forbidden]),self.assertRaises(ValueError):
+                verify_publisher_repair("0.18.8",head,event)
+        with patch("prepare_admitted_release.discover_candidate") as discover, \
+             patch("prepare_admitted_release.run",return_value=version),self.assertRaises(ValueError):
+            verify_publisher_repair("0.18.9",head,event)
+        discover.assert_not_called()
+
     def test_signed_tag_rejects_wrong_source_and_signature(self):
         import os
         from prepare_admitted_release import signed_tag

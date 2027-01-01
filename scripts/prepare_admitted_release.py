@@ -20,6 +20,7 @@ REPO="PhysicsQoo/QuPRS"
 REQUEST_PATH=Path("releases/stable-request.json")
 PUBLISHER_PATHS={
     ".github/workflows/python-publish.yml",
+    ".github/workflows/release-ready-main.yml",
     ".github/workflows/release-artifact-ci.yml",
     "scripts/test_release_ready_policy.js",
     "scripts/prepare_admitted_release.py",
@@ -884,7 +885,31 @@ def prepare(a,out,root,*,publish_source=False,stage_only=False):
     complete_admission(a,r,out,publish_source=publish_source)
 
 
+def verify_publisher_repair(version,head,event):
+    """Reuse the original successful promotion only for publisher-only repair."""
+    pr=event["pull_request"]
+    require(pr["head"]["ref"]=="dev" and pr["base"]["ref"]=="main" and
+            pr["head"]["repo"]["full_name"]==pr["base"]["repo"]["full_name"]==REPO and
+            pr["head"]["sha"]==head,"publisher repair must be same-repository dev-to-main")
+    base=pr["base"]["sha"]
+    require(re.fullmatch(r"[a-f0-9]{40}",base) is not None,"publisher repair base")
+    require(tomllib.loads(run("git","show",base+":rust/Cargo.toml").decode())["workspace"]["package"]["version"]==version,
+            "publisher repair cannot change version")
+    found=discover_candidate(version,base)
+    changes=set(run("git","diff","--name-only","--no-renames",found["revision"],head).decode().splitlines())
+    require(changes and changes<=PUBLISHER_PATHS,"publisher repair modifies engineering source: "+str(changes-PUBLISHER_PATHS))
+    print("Publisher-only repair: reuse verified Release-Ready",found["producer_run"],
+          "engineering tree",found["engineering_tree"],flush=True)
+
+
 def main():
+    if sys.argv[1:]==["--verify-publisher-repair"]:
+        from release_version import verify_source
+        require(os.environ.get("GITHUB_EVENT_NAME")=="pull_request","publisher repair PR required")
+        version,_=verify_source()
+        head=run("git","rev-parse","HEAD").decode().strip()
+        verify_publisher_repair(version,head,json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes()))
+        return
     if len(sys.argv)==4 and sys.argv[1]=="--publish-github-release":
         publish_github_release(Path(sys.argv[2]).resolve(),Path(sys.argv[3]).resolve())
         return

@@ -1214,6 +1214,25 @@ class SignedScopeAdmissionTests(unittest.TestCase):
         with patch("prepare_admitted_release.run",return_value=b"rust/quprs/src/wmc.rs\0"):
             require_unchanged_distribution_scope("old","new","0.18.2","0.18.3")
 
+    def test_explicit_signed_current_review_pin_and_fail_closed(self):
+        from prepare_admitted_release import current_tag_review,bind_current_review
+        review={"promotion":"a"*40,"delivery_sha256":"b"*64}
+        message=("QuPRS v0.18.8\n\nQuPRS-Reviewed-Delivery-SHA256: "+"b"*64+
+                 "\nQuPRS-Reviewed-Promotion: "+"a"*40+"\n").encode()
+        with patch("prepare_admitted_release.run",return_value=message):
+            self.assertEqual(current_tag_review("0.18.8"),review)
+        for invalid in (message+message, message.replace(b"b"*64,b"bad")):
+            with patch("prepare_admitted_release.run",return_value=invalid),self.assertRaises(ValueError):
+                current_tag_review("0.18.8")
+        a={"delivery":{"sha256":"b"*64},"publisher_files":{}}
+        with patch("prepare_admitted_release.run",return_value=b"" ):
+            bind_current_review(a,{"revision":"c"*40},"d"*40,review)
+        self.assertEqual(a["current_review"],review)
+        with self.assertRaisesRegex(ValueError,"delivery digest mismatch"):
+            bind_current_review(a,{"revision":"c"*40},"d"*40,{**review,"delivery_sha256":"f"*64})
+        with patch("prepare_admitted_release.run",return_value=b"NOTICE.md\n"),self.assertRaisesRegex(ValueError,"unadmitted source change"):
+            bind_current_review(a,{"revision":"c"*40},"d"*40,review)
+
     def test_signed_tag_rejects_wrong_source_and_signature(self):
         import os
         from prepare_admitted_release import signed_tag
@@ -1254,7 +1273,7 @@ class SignedScopeAdmissionTests(unittest.TestCase):
         ref={"object":{"type":"tag","sha":old_obj}}
         old={"sha":old_obj,"tag":"v0.18.2","object":{"type":"commit","sha":anchor},
              "verification":{"verified":True,"reason":"valid"}}
-        r={"version":"0.18.3"}
+        r={"version":"0.18.3","revision":"f"*40}
         draft={"version":"0.18.3","request":{"sha256":sha(encode(r))},
                "crate":{"sha256":"e"*64,"rust_toolchain":"1.100.0"},
                "delivery":{"sha256":"e"*64,"guide_sha256":"e"*64,"browser_sha256":"e"*64,
@@ -1283,6 +1302,20 @@ class SignedScopeAdmissionTests(unittest.TestCase):
                 self.assertEqual(request,r)
                 self.assertTrue(approved["publication_authorized"])
                 self.assertIn(obj,approved["review_reference"])
+            review={"promotion":anchor,"delivery_sha256":draft["delivery"]["sha256"]}
+            with patch("prepare_admitted_release.current_tag_review",return_value=review), \
+                 patch("prepare_admitted_release.signed_tag",return_value=obj), \
+                 patch("prepare_admitted_release.require_unchanged_distribution_scope") as scope, \
+                 patch("prepare_admitted_release.discover_candidate",return_value={"exact_promotion":{"merged_head":anchor}}) as discover, \
+                 patch("prepare_admitted_release.replay_candidate",return_value=dict(draft)), \
+                 patch("prepare_admitted_release.run",return_value=b""), \
+                 patch("prepare_admitted_release.check_tree") as check:
+                approved,request=admit_signed_candidate(previous,"0.18.3",head,out,root)
+                scope.assert_not_called()
+                discover.assert_called_once_with("0.18.3",anchor)
+                self.assertEqual(approved["current_review"],review)
+                self.assertTrue(approved["publication_authorized"])
+                self.assertEqual(check.call_args.kwargs,{"exact_promotion":{"merged_head":anchor}})
             with patch("prepare_admitted_release.signed_tag",return_value=obj), \
                  patch("prepare_admitted_release.api",side_effect=[ref,old]), \
                  patch("prepare_admitted_release.run",return_value=encode(previous)), \
@@ -1377,6 +1410,32 @@ class SquashPublicationScopeTests(unittest.TestCase):
                     check_source_scope({"publisher_files": {}}, r, parent,
                                        exact_promotion={**verified, "merged_head": parent})
                 check_source_scope({"publisher_files": {}}, r, revision)
+
+            # Same original successful squash tree, with only the publisher
+            # repaired; original exact candidate and product bytes stay valid.
+            import os
+            cwd=os.getcwd()
+            try:
+                os.chdir(tmp)
+                git("checkout","--detach",head)
+                rel="scripts/prepare_admitted_release.py"
+                Path(rel).parent.mkdir();Path(rel).write_bytes(b"publisher repair\n")
+                git("add",rel);git("commit","-qm","publisher repair")
+                repair=git("rev-parse","HEAD").decode().strip()
+                a={"current_review":{"promotion":head,"delivery_sha256":"b"*64},
+                   "publisher_files":{rel:sha(Path(rel).read_bytes())}}
+                with patch("prepare_admitted_release.run",side_effect=lambda *cmd: git(*cmd[1:])), \
+                     patch("prepare_admitted_release.subprocess.run",side_effect=lambda cmd, **kw: git(*cmd[1:])):
+                    check_source_scope(a,r,repair,exact_promotion=verified)
+                    with self.assertRaises(ValueError):
+                        check_source_scope({"publisher_files":a["publisher_files"]},r,repair,exact_promotion=verified)
+                    Path("base.txt").write_text("different product\n")
+                    git("commit","-qam","product change")
+                    bad=git("rev-parse","HEAD").decode().strip()
+                    with self.assertRaisesRegex(ValueError,"unadmitted source change"):
+                        check_source_scope(a,r,bad,exact_promotion=verified)
+            finally:
+                os.chdir(cwd)
 
 
 class BrowserSquashReplayTests(unittest.TestCase):

@@ -187,3 +187,101 @@ fn authentic_tof3_bilateral_effective_rank_and_weighted_witness(){
     assert_eq!(ranks,vec![1,1,2]);assert!(dag_min(&neg,&prices).is_none());
     println!("R72 all-bad ranks={ranks:?} refusal true elapsed_us={}",begin.elapsed().as_micros());
 }
+
+// Bounded source-only stage proof. Every map is extracted from actual
+// borrowed unreduced PathSum columns, and must be a +1 permutation.
+fn permutation(p:&PathSum,n:usize)->Option<Vec<usize>>{
+    if n>5{return None}
+    let mut out=Vec::new();
+    for x in 0..1u64<<n{
+        let (h,c)=column(p,x)?;if h%2!=0||c.len()!=1{return None}
+        let (&y,&v)=c.iter().next()?;
+        if v!=[1i64<<(h/2),0,0,0]{return None}out.push(y as usize);
+    }
+    let mut check=out.clone();check.sort_unstable();if check!=(0..1usize<<n).collect::<Vec<_>>(){return None}Some(out)
+}
+#[derive(Clone)]
+struct Stage { a:Vec<usize>, b:Vec<usize> }
+fn push_vec(s:&Stage,v:&[i64],diff:bool)->Vec<i64>{
+    let mut x=vec![0;v.len()];for i in 0..v.len(){
+        if diff{x[s.b[i]]+=v[i];x[s.a[i]]-=v[i]}else{x[s.a[i]]+=v[i]}
+    }x
+}
+fn pull_vec(s:&Stage,v:&[i64],diff:bool)->Vec<i64>{
+    (0..v.len()).map(|i|if diff{v[s.b[i]]-v[s.a[i]]}else{v[s.a[i]]}).collect()
+}
+fn dot(a:&[i64],b:&[i64])->i64{a.iter().zip(b).map(|(x,y)|x*y).sum()}
+fn basis(v:Vec<Vec<i64>>)->Vec<Vec<i64>>{
+    // Incremental exact echelon test, retain the original integer generators.
+    let mut b=Vec::new();let mut echelon:Vec<(usize,Vec<Q>)>=Vec::new();
+    for x in v{
+        let mut y=x.iter().map(|&v|q(v,1)).collect::<Vec<_>>();
+        for (pivot,row) in &echelon{let a=y[*pivot].clone();if a.is_zero(){continue}
+            for j in *pivot..y.len(){if !row[j].is_zero(){y[j]-=a.clone()*row[j].clone();}}
+        }
+        if let Some(p)=y.iter().position(|v|!v.is_zero()){
+            let z=y[p].clone();for j in p..y.len(){y[j]/=z.clone()}
+            // Pivot order is insertion order: each later row was reduced by all earlier ones.
+            echelon.push((p,y));b.push(x);
+        }
+    }b
+}
+fn span_step(s:&Stage,b:&[Vec<i64>],pull:bool)->Vec<Vec<i64>>{
+    basis(b.iter().flat_map(|v|[false,true].map(|d|if pull{pull_vec(s,v,d)}else{push_vec(s,v,d)})).collect())
+}
+fn some_pair(l:&[Vec<i64>],r:&[Vec<i64>])->bool{l.iter().any(|a|r.iter().any(|b|dot(a,b)!=0))}
+fn shortest_edges(edge:&[Vec<bool>],prices:&[u64])->Option<(u64,u32,usize)>{
+    let k=prices.len();let mut dp=vec![None;k+2];dp[0]=Some((0u64,0u32,0usize));
+    for i in 0..=k{let Some((cost,card,mask))=dp[i] else{continue};for j in i+1..=k+1{if edge[i][j]{
+        let cand=if j==k+1{(cost,card,mask)}else{(cost.checked_add(prices[j-1])?,card+1,mask|(1<<(j-1)))};
+        if dp[j].is_none_or(|p|cand<p){dp[j]=Some(cand)}
+    }}}dp[k+1]
+}
+// R_i = span of prefix coefficient vectors and L_i = span of suffix
+// coefficient rows. Their generators are propagated A and D=B-A, not masks.
+// Rank and edges computed by nonzero pairings; exact only for this bounded
+// permutation experiment. k<=12, n<=5, safe i64 magnitude <=2^k per entry.
+fn compressed_dag(st:&[Stage],initial:Vec<i64>,projector:Vec<Vec<i64>>,prices:&[u64])->Option<(Vec<usize>,Vec<usize>,Vec<usize>,Option<(u64,u32,usize)>)>{
+    let k=st.len();if k==0||k>12||prices.len()!=k||initial.len()>32||initial.iter().any(|&x|x!=0&&x!=1)||projector.is_empty()||projector.iter().any(|r|r.len()!=initial.len()||r.iter().any(|&x|x!=0&&x!=1)){return None}
+    let mut r=vec![basis(vec![initial.clone()])];for s in st{r.push(span_step(s,r.last()?,false));}
+    let mut l=vec![Vec::new();k+1];l[k]=basis(projector);
+    for i in (0..k).rev(){l[i]=span_step(&st[i],&l[i+1],true)}
+    let ranks=(0..k).map(|i|{
+        let m=r[i].iter().map(|v|l[i+1].iter().map(|w|dot(w,&push_vec(&st[i],v,true))).collect::<Vec<_>>()).collect::<Vec<_>>();
+        if m.is_empty()||m[0].is_empty(){0}else{rank_rational(&m)}
+    }).collect::<Vec<_>>();
+    let rd=r.iter().map(Vec::len).collect::<Vec<_>>();let ld=l.iter().map(Vec::len).collect::<Vec<_>>();
+    if ranks.iter().any(|&x|x>1){return Some((ranks,rd,ld,None))}
+    let mut edge=vec![vec![false;k+2];k+2];let mut nom=initial;
+    for j in 0..k{edge[0][j+1]=some_pair(&l[j+1],&[push_vec(&st[j],&nom,true)]);nom=push_vec(&st[j],&nom,false)}
+    edge[0][k+1]=some_pair(&l[k],&[nom]);
+    for i in 0..k{
+        let mut v=r[i].iter().map(|x|push_vec(&st[i],x,true)).collect::<Vec<_>>();
+        for j in i+1..k{let delta=v.iter().map(|x|push_vec(&st[j],x,true)).collect::<Vec<_>>();
+            edge[i+1][j+1]=some_pair(&l[j+1],&delta);
+            v=v.iter().map(|x|push_vec(&st[j],x,false)).collect();}
+        edge[i+1][k+1]=some_pair(&l[k],&v);
+    }
+    println!("R73 edge list {:?}",edge.iter().enumerate().flat_map(|(i,row)|row.iter().enumerate().filter(|(_,v)|**v).map(move |(j,_)|(i,j))).collect::<Vec<_>>());
+    let min=shortest_edges(&edge,prices);Some((ranks,rd,ld,min))
+}
+#[test]
+#[ignore = "opt-in stage-wise exact rank and DAG construction; Q73_SOURCE_DIR"]
+fn authentic_tof3_rank_dag_without_mask_enumeration(){
+    use sha2::{Digest,Sha256};let dir=std::path::PathBuf::from(std::env::var("Q73_SOURCE_DIR").unwrap());
+    let text=std::fs::read_to_string(dir.join("tof_3.qasm")).unwrap();
+    assert_eq!(format!("{:x}",Sha256::digest(text.as_bytes())),"68903280e338ac920da6177eef589267c416e23c63babd33442724e3dc2b21f1");
+    let (ops,n)=parse_qasm_str(&text).unwrap();assert_eq!((n,ops.len()),(5,15));let prices=[2,10,3];assert!(spec_valid(&ops,&[2,7,12],&prices));
+    let begin=std::time::Instant::now();let mut st=Vec::new();
+    for seg in ops.chunks_exact(5){let a=permutation(&build(seg,n),n).unwrap();let b=permutation(&build(&[seg[0].clone(),seg[1].clone(),seg[3].clone(),seg[4].clone()],n),n).unwrap();
+        assert_eq!(b,(0..32).collect::<Vec<_>>());st.push(Stage{a,b});}
+    let extraction_us=begin.elapsed().as_micros();let e=|i|{let mut v=vec![0;32];v[i]=1;v};
+    let time=std::time::Instant::now();let pos=compressed_dag(&st,e(7),vec![e(7)],&prices).unwrap();
+    assert_eq!(pos.0,vec![1,1,1]);assert_eq!(pos.3,Some((5,2,5)));
+    let neg=compressed_dag(&st,e(7),(0..32).filter(|&i|i!=15).map(e).collect(),&prices).unwrap();assert_eq!(neg.0,vec![1,1,2]);assert!(neg.3.is_none());
+    println!("R73 + {pos:?} negative {neg:?} stage_columns={} extraction_us={extraction_us} basis_dag_us={} masks_evaluated=0",6*32,time.elapsed().as_micros());
+    // Verify only the returned physical witness and no-failure nominal, not all masks.
+    let returned=pos.3.unwrap().2;let mut x=7;for (i,s) in st.iter().enumerate(){x=if returned&(1<<i)!=0{s.b[x]}else{s.a[x]}}assert_eq!(x,7);
+    // A non-permutation phase gate is explicitly refused by the extractor.
+    assert!(permutation(&build(&[QuantumOp::Z(0)],1),1).is_none());
+}

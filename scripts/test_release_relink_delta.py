@@ -901,6 +901,14 @@ class AutoCandidateProducerTests(unittest.TestCase):
                  "status":"completed","conclusion":"success"}
         final={**required,"steps":[summary]}
         self.assertEqual(require_release_ready(r,producer,jobs=inventory(matrices,final)),42)
+        # GitHub can dynamically associate an old run with the new dev PR;
+        # immutable run head SHA and exact original promotion still control.
+        mutable={**producer,"repository":{"id":7,"full_name":"PhysicsQoo/QuPRS"},
+                 "head_repository":{"id":7,"full_name":"PhysicsQoo/QuPRS"},
+                 "pull_requests":[{**pr,"number":999,"head":{**branch,"sha":"d"*40}}]}
+        self.assertEqual(require_release_ready(r,mutable,jobs=inventory(matrices,final),exact_promotion=True),42)
+        with self.assertRaises(ValueError):
+            require_release_ready(r,mutable,jobs=inventory(matrices,final))
         for bad in (inventory(matrices,required),
                     inventory(matrices,{**final,"steps":[{**summary,"conclusion":"skipped"}]}),
                     inventory({**matrices,"conclusion":"failure"},final),
@@ -1216,9 +1224,9 @@ class SignedScopeAdmissionTests(unittest.TestCase):
 
     def test_explicit_signed_current_review_pin_and_fail_closed(self):
         from prepare_admitted_release import current_tag_review,bind_current_review
-        review={"promotion":"a"*40,"delivery_sha256":"b"*64}
+        review={"promotion":"a"*40,"delivery_sha256":"b"*64,"producer_run":42}
         message=("QuPRS v0.18.8\n\nQuPRS-Reviewed-Delivery-SHA256: "+"b"*64+
-                 "\nQuPRS-Reviewed-Promotion: "+"a"*40+"\n").encode()
+                 "\nQuPRS-Reviewed-Promotion: "+"a"*40+"\nQuPRS-Reviewed-Run: 42\n").encode()
         with patch("prepare_admitted_release.run",return_value=message):
             self.assertEqual(current_tag_review("0.18.8"),review)
         for invalid in (message+message, message.replace(b"b"*64,b"bad")):
@@ -1237,14 +1245,14 @@ class SignedScopeAdmissionTests(unittest.TestCase):
         from prepare_admitted_release import verify_publisher_repair
         head,base,revision="a"*40,"b"*40,"c"*40
         repo={"full_name":"PhysicsQoo/QuPRS"}
-        event={"pull_request":{"head":{"ref":"dev","sha":head,"repo":repo},
+        event={"pull_request":{"body":"QuPRS-Reviewed-Run: 42\n","head":{"ref":"dev","sha":head,"repo":repo},
                                "base":{"ref":"main","sha":base,"repo":repo}}}
         found={"revision":revision,"producer_run":42,"engineering_tree":"d"*40}
         version=b'[workspace.package]\nversion="0.18.8"\n'
         with patch("prepare_admitted_release.discover_candidate",return_value=found) as discover, \
              patch("prepare_admitted_release.run",side_effect=[version,b"scripts/prepare_admitted_release.py\n.github/workflows/release-ready-main.yml\n"]):
             verify_publisher_repair("0.18.8",head,event)
-            discover.assert_called_once_with("0.18.8",base)
+            discover.assert_called_once_with("0.18.8",base,42)
         for forbidden in (b"NOTICE.md\n",b"rust/quprs/src/lib.rs\n",b""):
             with patch("prepare_admitted_release.discover_candidate",return_value=found), \
                  patch("prepare_admitted_release.run",side_effect=[version,forbidden]),self.assertRaises(ValueError):
@@ -1323,7 +1331,7 @@ class SignedScopeAdmissionTests(unittest.TestCase):
                 self.assertEqual(request,r)
                 self.assertTrue(approved["publication_authorized"])
                 self.assertIn(obj,approved["review_reference"])
-            review={"promotion":anchor,"delivery_sha256":draft["delivery"]["sha256"]}
+            review={"promotion":anchor,"delivery_sha256":draft["delivery"]["sha256"],"producer_run":42}
             with patch("prepare_admitted_release.current_tag_review",return_value=review), \
                  patch("prepare_admitted_release.signed_tag",return_value=obj), \
                  patch("prepare_admitted_release.require_unchanged_distribution_scope") as scope, \
@@ -1333,7 +1341,7 @@ class SignedScopeAdmissionTests(unittest.TestCase):
                  patch("prepare_admitted_release.check_tree") as check:
                 approved,request=admit_signed_candidate(previous,"0.18.3",head,out,root)
                 scope.assert_not_called()
-                discover.assert_called_once_with("0.18.3",anchor)
+                discover.assert_called_once_with("0.18.3",anchor,42)
                 self.assertEqual(approved["current_review"],review)
                 self.assertTrue(approved["publication_authorized"])
                 self.assertEqual(check.call_args.kwargs,{"exact_promotion":{"merged_head":anchor}})

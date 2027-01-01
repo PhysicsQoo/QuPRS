@@ -132,6 +132,11 @@ def require_release_ready(r,producer,*,jobs=None,allow_delivery_skip=False,exact
             "untrusted package producer")
     repo_id=producer["repository"]["id"]
     pulls=producer.get("pull_requests") or []
+    if exact_promotion:
+        # GitHub's run pull_requests field is mutable: when dev is promoted
+        # again it can list the *new* PR/head even on an old immutable run.
+        # Only associations with this run's exact revision are relevant.
+        pulls=[p for p in pulls if p.get("head",{}).get("sha")==r["revision"]]
     require((exact_promotion and not pulls and
              producer["repository"]["full_name"]==producer["head_repository"]["full_name"]==REPO
              and producer["status"]=="completed" and producer["conclusion"]=="success") or
@@ -235,7 +240,7 @@ def original_delivery_attempt(producer,delivery):
     return attempt
 
 
-def discover_candidate(version,head):
+def discover_candidate(version,head,producer_run_id=None):
     """Find the current merged dev-to-main producer, without granting authority.
 
     Missing/expired artifacts are distinct from contradictory provenance.
@@ -256,24 +261,29 @@ def discover_candidate(version,head):
     tree=run("git","rev-parse",head+"^{tree}").decode().strip()
     if run("git","rev-parse",revision+"^{tree}").decode().strip()!=tree:
         raise CandidateUnavailable("previous candidate tree differs from the signed Tag")
-    found=api("actions/workflows/release-ready-main.yml/runs?head_sha="+revision+
-              "&event=pull_request&branch=dev&status=success&per_page=100")
-    require(found["total_count"]==len(found["workflow_runs"]),"incomplete release producer inventory")
-    candidates=[x for x in found["workflow_runs"]
-                if any(p["number"]==pr["number"] for p in x.get("pull_requests") or [])]
-    if candidates:
-        selected=max(candidates,key=lambda x:x["id"])
+    if producer_run_id is not None:
+        require(type(producer_run_id) is int and producer_run_id>0,"invalid reviewed producer run")
+        selected={"id":producer_run_id}
     else:
-        # GitHub may omit pull_requests on a completed merged PR run.
-        # The exact merged dev revision/tree and main-only workflow are known.
-        unlinked=[x for x in found["workflow_runs"] if not x.get("pull_requests")]
-        require(len(unlinked)<=1,"ambiguous unlinked release producer")
-        if not unlinked:
-            raise CandidateUnavailable("no successful Release-Ready run for the promotion")
-        selected=unlinked[0]
+        found=api("actions/workflows/release-ready-main.yml/runs?head_sha="+revision+
+                  "&event=pull_request&branch=dev&status=success&per_page=100")
+        require(found["total_count"]==len(found["workflow_runs"]),"incomplete release producer inventory")
+        candidates=[x for x in found["workflow_runs"]
+                    if any(p["number"]==pr["number"] for p in x.get("pull_requests") or [])]
+        if candidates:
+            selected=max(candidates,key=lambda x:x["id"])
+        else:
+            # GitHub may omit pull_requests on a completed merged PR run.
+            # The exact merged dev revision/tree and main-only workflow are known.
+            unlinked=[x for x in found["workflow_runs"] if not x.get("pull_requests")]
+            require(len(unlinked)<=1,"ambiguous unlinked release producer")
+            if not unlinked:
+                raise CandidateUnavailable("no successful Release-Ready run for the promotion")
+            selected=unlinked[0]
     producer=successful_run(selected["id"],revision)
-    require(not producer.get("pull_requests") or
-            (len(producer["pull_requests"])==1 and producer["pull_requests"][0]["number"]==pr["number"]),
+    associations=[p for p in producer.get("pull_requests") or []
+                  if p.get("head",{}).get("sha")==revision]
+    require(not associations or (len(associations)==1 and associations[0]["number"]==pr["number"]),
             "release producer PR mismatch")
     run_id=producer["id"]
     jobs=api(f"actions/runs/{run_id}/jobs?filter=latest&per_page=100")
@@ -741,9 +751,10 @@ def current_tag_review(version):
         return None
     delivery=re.findall(r"^QuPRS-Reviewed-Delivery-SHA256: ([a-f0-9]{64})$",message,re.M)
     promotion=re.findall(r"^QuPRS-Reviewed-Promotion: ([a-f0-9]{40})$",message,re.M)
-    require(len(delivery)==len(promotion)==1 and message.count("QuPRS-Reviewed-")==2,
+    producer=re.findall(r"^QuPRS-Reviewed-Run: ([1-9][0-9]*)$",message,re.M)
+    require(len(delivery)==len(promotion)==len(producer)==1 and message.count("QuPRS-Reviewed-")==3,
             "malformed or ambiguous current signed review")
-    return {"promotion":promotion[0],"delivery_sha256":delivery[0]}
+    return {"promotion":promotion[0],"delivery_sha256":delivery[0],"producer_run":int(producer[0])}
 
 
 def bind_current_review(a,r,head,review):
@@ -796,7 +807,8 @@ def admit_signed_candidate(previous,version,head,out,root):
         require(version_key(version)>version_key(previous["version"]),"new release version required")
         obj=signed_tag(version,head)
         promotion=review["promotion"]
-    found=discover_candidate(version,promotion)
+    found=(discover_candidate(version,promotion,review["producer_run"]) if review is not None
+           else discover_candidate(version,promotion))
     a=replay_candidate(found,out,root)
     r=json.loads((out/"source"/"release-request.json").read_bytes())
     if review is not None:
@@ -848,7 +860,9 @@ def verify_staged_tag_provenance(a,r):
         if review is not None:
             require(current_tag_review(a["version"])==review and
                     a["delivery"]["sha256"]==review["delivery_sha256"],"signed current review mismatch")
-        exact_promotion=discover_candidate(a["version"],review["promotion"] if review else head)["exact_promotion"]
+        found=(discover_candidate(a["version"],review["promotion"],review["producer_run"]) if review else
+               discover_candidate(a["version"],head))
+        exact_promotion=found["exact_promotion"]
     check_tree(a,r,exact_promotion=exact_promotion)
     return exact_promotion is not None
 
@@ -895,7 +909,9 @@ def verify_publisher_repair(version,head,event):
     require(re.fullmatch(r"[a-f0-9]{40}",base) is not None,"publisher repair base")
     require(tomllib.loads(run("git","show",base+":rust/Cargo.toml").decode())["workspace"]["package"]["version"]==version,
             "publisher repair cannot change version")
-    found=discover_candidate(version,base)
+    pins=re.findall(r"^QuPRS-Reviewed-Run: ([1-9][0-9]*)$",pr.get("body") or "",re.M)
+    require(len(pins)==1,"explicit prior producer run required for publisher repair")
+    found=discover_candidate(version,base,int(pins[0]))
     changes=set(run("git","diff","--name-only","--no-renames",found["revision"],head).decode().splitlines())
     require(changes and changes<=PUBLISHER_PATHS,"publisher repair modifies engineering source: "+str(changes-PUBLISHER_PATHS))
     print("Publisher-only repair: reuse verified Release-Ready",found["producer_run"],

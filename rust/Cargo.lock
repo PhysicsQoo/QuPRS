@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "QuPRS_cli"
-version = "0.18.8"
+version = "0.18.9"
 dependencies = [
  "anyhow",
  "clap",
@@ -1247,7 +1247,7 @@ dependencies = [
 
 [[package]]
 name = "quprs"
-version = "0.18.8"
+version = "0.18.9"
 dependencies = [
  "anyhow",
  "cmake",
@@ -1271,7 +1271,7 @@ dependencies = [
 
 [[package]]
 name = "quprs-web"
-version = "0.18.8"
+version = "0.18.9"
 dependencies = [
  "anyhow",
  "console_error_panic_hook",
@@ -1287,7 +1287,7 @@ dependencies = [
 
 [[package]]
 name = "quprs_python"
-version = "0.18.8"
+version = "0.18.9"
 dependencies = [
  "pyo3",
  "quprs",

@@ -5,13 +5,14 @@
 A Path-sum represents the action of a quantum circuit on a computational-basis state as a finite sum of amplitudes indexed by Boolean path variables:
 
 $$
+\tag{1}\label{eq:quprs-pathsum}
 U|x\rangle = \alpha\!\!\sum_{y\in\{0,1\}^{m}}
  e^{2\pi i P(x,y)}\,|f(x,y)\rangle.
 $$
 
 Here, \(x\) is the input bit string, \(y\) is the path-variable string, \(P\) is a real-valued phase polynomial measured in **cycles** (one cycle is \(2\pi\) radians), \(f\) gives the output bit string, and \(\alpha\) accounts for normalization. The exact representation and allowed coefficient domains depend on the constructed PathSum; not every circuit is a sum with unit coefficients.
 
-For a comparison, QuPRS builds an expression reflecting the input and output circuit composition. The reduction engine rewrites the Path-sum while attempting to preserve the represented operation.
+For a comparison, QuPRS builds an expression reflecting the input and output circuit composition using equation \(\eqref{eq:quprs-pathsum}\). See the [executable examples](examples.md) for the three exact reduction-rule controls. The reduction engine rewrites the Path-sum while attempting to preserve the represented operation.
 
 ## Exact algebraic identities underlying the rules
 

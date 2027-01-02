@@ -4,6 +4,8 @@ These complete examples use the public interfaces. Each Python block is run inde
 
 All examples use one qubit so that their expected classifications are easy to audit. A timeout, solver error or `unknown` status is **not** equivalent to a successful inequality result.
 
+![Verification verdicts and their evidence boundaries](images/equivalence-verdicts.svg)
+
 ## 1. Exact-equivalence control (reduction rules)
 
 Two Hadamard gates cancel. This comparison needs no external model counter.

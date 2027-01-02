@@ -26,7 +26,7 @@ EXPECTED_PAGES = (
     "path-sum/index.html",
     "weighted-model-counting/index.html",
 )
-ALLOWED_SUFFIXES = {".md", ".js", ".css"}
+ALLOWED_SUFFIXES = {".md", ".js", ".css", ".svg"}
 PRIVATE_TRACKER_KEY = re.compile(r"\b[A-Z]{2,8}-[0-9]{1,6}\b")
 
 

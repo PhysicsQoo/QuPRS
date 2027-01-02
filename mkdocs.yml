@@ -16,6 +16,12 @@ theme:
 
 plugins:
   - search
+  - mkdocs-jupyter:
+      include: ["*.ipynb"]
+      execute: false
+      include_source: true
+      markdown_cell_processor: mkdocs
+      mathjax_version: 3
   - mkdocstrings:
       default_handler: python
       handlers:
@@ -36,6 +42,7 @@ nav:
       - Native Rust and external solvers: rust-native.md
       - Browser Playground: browser-workbench.md
       - Executable examples: examples.md
+      - Equivalence notebook: notebooks/equivalence.ipynb
       - Verification methods: verification.md
   - Theory:
       - Overview: theory.md

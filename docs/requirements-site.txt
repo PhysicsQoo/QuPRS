@@ -1,3 +1,5 @@
-zensical==0.1.2
+zensical==0.1.8
 mkdocstrings==1.0.8
-mkdocstrings-python==2.0.9
+mkdocstrings-python==2.0.12
+nbconvert==7.18.0
+jupytext==1.19.8

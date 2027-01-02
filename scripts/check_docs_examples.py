@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import json
 from contextlib import nullcontext
 from pathlib import Path
 import os
@@ -16,6 +17,7 @@ from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 PAGE = ROOT / "docs" / "site" / "examples.md"
+NOTEBOOK = ROOT / "docs" / "site" / "notebooks" / "equivalence.ipynb"
 API_SOURCE = ROOT / "src" / "QuPRS" / "interface" / "load_qiskit.py"
 FENCES = re.compile(r"(?ms)^```(python|bash)\n(.*?)^```[ \t]*$")
 
@@ -23,7 +25,10 @@ FENCES = re.compile(r"(?ms)^```(python|bash)\n(.*?)^```[ \t]*$")
 def examples() -> tuple[list[str], list[str]]:
     page = PAGE.read_text(encoding="utf-8")
     blocks = [(language, code) for language, code in FENCES.findall(page)]
-    python_blocks = [code for language, code in blocks if language == "python"]
+    notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
+    notebook_blocks = ["".join(cell["source"]) for cell in notebook["cells"]
+                       if cell["cell_type"] == "code"]
+    python_blocks = notebook_blocks + [code for language, code in blocks if language == "python"]
     shell_blocks = [code for language, code in blocks if language == "bash"]
     if len(python_blocks) != 6 or len(shell_blocks) != 1:
         raise AssertionError("Expected six standalone Python and one CLI shell example")

@@ -69,25 +69,47 @@ fn push_row(echelon:&mut Vec<(usize,Vec<Q>)>,x:&[i64])->bool{
         echelon.push((p,y));true
     }else{false}
 }
+const MODULUS:i64=65537;
+fn mod_pow(mut a:i64,mut n:i64)->i64{
+    let mut z=1;while n>0{if n&1!=0{z=z*a%MODULUS}a=a*a%MODULUS;n>>=1;}z
+}
+fn push_mod(rows:&mut Vec<(usize,Vec<i64>)>,x:&[i64])->bool{
+    // 16^4=-1 mod 65537, so evaluation is a ring homomorphism.
+    let mut y=x.chunks_exact(4).map(|a|a.iter().zip([1,16,256,4096]).map(|(&u,v)|u.rem_euclid(MODULUS)*v).sum::<i64>()%MODULUS).collect::<Vec<_>>();
+    for (p,row) in rows.iter(){let a=y[*p];if a==0{continue}for j in *p..y.len(){y[j]=(y[j]-a*row[j]).rem_euclid(MODULUS)}}
+    if let Some(p)=y.iter().position(|&u|u!=0){let inv=mod_pow(y[p],MODULUS-2);for j in p..y.len(){y[j]=y[j]*inv%MODULUS}rows.push((p,y));true}else{false}
+}
+fn push_closed(rows:&mut Vec<(usize,Vec<Q>)>,x:&[i64])->bool{
+    if !push_row(rows,x){return false}
+    let mut rotated=x.to_vec();for _ in 1..4{for a in rotated.chunks_exact_mut(4){let v=[-a[3],a[0],a[1],a[2]];a.copy_from_slice(&v);}assert!(push_row(rows,&rotated));}true
+}
 fn basis(v:Vec<Vec<i64>>)->Vec<Vec<i64>>{
-    // K=Q(zeta_8). A product stage and zero-support query are K-linear.
-    // Keep only real labelled witnesses, closing their span under the four
-    // rational basis scalars. No rescaling of a returned witness.
-    let mut b=Vec::new();let mut echelon:Vec<(usize,Vec<Q>)>=Vec::new();
+    // Modular rank increase proves exact K independence only while rank
+    // equals the number of accepted original vectors. Dependence is never
+    // a modular certificate. A rank drop switches the stage to exact-only.
+    let mut b:Vec<Vec<i64>>=Vec::new();let mut screen=Some(Vec::new());let mut exact=Vec::new();let mut loaded=0;
     for x in v{
-        if !push_row(&mut echelon,&x){continue}
-        let mut rotated=x.clone();
-        for _ in 1..4{
-            for a in rotated.chunks_exact_mut(4){
-                let v=[-a[3],a[0],a[1],a[2]];
-                a.copy_from_slice(&v);
-            }
-            // [x,zeta*x,zeta^2*x,zeta^3*x] are independent over Q
-            // modulo a K-closed span whenever x is not in that span.
-            let _=push_row(&mut echelon,&rotated);
-        }
-        b.push(x);
+        if screen.as_mut().is_some_and(|r|push_mod(r,&x)){b.push(x);continue}
+        while loaded<b.len(){assert!(push_closed(&mut exact,&b[loaded]));loaded+=1;}
+        if push_closed(&mut exact,&x){b.push(x);loaded+=1;screen=None;}
     }b
+}
+#[cfg(test)]
+mod modular_screen_controls{
+    use super::*;
+    #[test]
+    fn rank_drop_must_disable_modular_acceptance(){
+        let a=vec![1,0,0,0,0,0,0,0];let b=vec![1,0,0,0,MODULUS,0,0,0];let c=vec![0,0,0,0,1,0,0,0];
+        let mut r=Vec::new();assert!(push_mod(&mut r,&a));assert!(!push_mod(&mut r,&b));assert!(push_mod(&mut r,&c));
+        // b is independent over K; c is dependent on a,b even though it
+        // looks independent of the deficient modular span. Keep a,b only.
+        assert_eq!(basis(vec![a.clone(),b.clone(),c]),vec![a,b]);
+    }
+    #[test]
+    fn cyclotomic_rotation_is_exactly_dependent(){
+        let a=vec![1,0,0,0,2,0,0,0];let ax=vec![0,1,0,0,0,2,0,0];let b=vec![0,0,0,0,1,0,0,0];
+        assert_eq!(basis(vec![a.clone(),ax,b.clone()]),vec![a,b]);
+    }
 }
 type Key=(u64,u32,usize);
 fn one_hot(p:&PathSum,x:usize,budget:&mut Budget)->Option<usize>{

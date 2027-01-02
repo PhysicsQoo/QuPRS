@@ -313,6 +313,14 @@ ignored. A second regeneration must produce identical output. CI does
 **not** commit or overwrite your generated stub.
 
 
+For an ordinary code PR, use the existing Rust, Python and E2E correctness
+checks for the affected source. The separate native QASM installed-wheel
+workflow is manual: its Rust and Python regression cases already run in
+Dev Fast CI. Use it when the separately resolved wheel environment matters.
+Keep CodSpeed performance measurements, documented release artifact checks
+and optional historical research experiments distinct; research-only
+experiments are not routine release requirements.
+
 Keep public documentation focused on installation, supported interfaces,
 scientific behavior, configuration, reproducibility and contribution
 instructions. Update relevant documentation when user-visible behavior changes.

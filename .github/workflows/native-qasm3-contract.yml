@@ -1,26 +1,14 @@
 name: Native QASM3 and Rust source scientific contracts
+# Ordinary QASM and phase regressions already run in Dev Fast (Rust and
+# Python). Use this existing installed-wheel workflow only when qualification
+# of the independently resolved environment is needed.
 on:
-  pull_request:
-    branches: [dev]
-    paths:
-      - 'rust/quprs/src/qasm.rs'
-      - 'rust/quprs/src/ir.rs'
-      - 'rust/quprs/src/rational.rs'
-      - 'rust/quprs/src/gates.rs'
-      - 'src/QuPRS/interface/load_qiskit.py'
-      - 'test/test_qasm3_python_global_phase.py'
-      - 'test/test_rust_qasm3_subset.py'
-      - 'test/test_rust_qasm_fail_closed.py'
-      - 'test/test_rust_p_phase_semantics.py'
-      - 'test/test_graphstate16_qiskit_provenance.py'
-      - '.github/workflows/native-qasm3-contract.yml'
-      - '.github/scripts/test-native-qasm-gate-unification.cjs'
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   build-native:
     name: Single source-pinned wheel and native parser unit tests

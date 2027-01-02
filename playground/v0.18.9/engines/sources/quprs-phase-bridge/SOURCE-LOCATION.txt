@@ -1,0 +1,2 @@
+GNU sources and licenses: ../gpmc-mpfr-browser-source.tar.gz
+See REBUILD.md for phase bridge linking commands.

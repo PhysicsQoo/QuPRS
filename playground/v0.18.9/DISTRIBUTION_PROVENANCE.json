@@ -1,0 +1,8 @@
+{
+  "engineering_tree": "bca7264d222f84dbce29aac4b44d4a8933c22037",
+  "offline_receipt_sha256": "bb765bdd01144b6c81689241048950888b5270f30cba8b66f6fa010ce2bc0294",
+  "publication_authorized": false,
+  "source_revision": "583bb7f168ea85d10fef6d8cefed4646a65d21e7",
+  "status": "BROWSER_RECIPIENT_CANDIDATE_ONLY",
+  "tested_site_zip_sha256": "752859dbf96ec482df33094019bf4c814ab9c576218a78768a2ec679e312c197"
+}

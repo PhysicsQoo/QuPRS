@@ -1207,21 +1207,6 @@ class PublicSourceDeliveryTests(unittest.TestCase):
 
 
 class SignedScopeAdmissionTests(unittest.TestCase):
-    def test_only_local_version_changes_are_allowed(self):
-        from prepare_admitted_release import require_unchanged_distribution_scope
-        old=b'[[package]]\nname="quprs"\nversion="0.18.2"\n[[package]]\nname="dep"\nversion="1.0.0"\nsource="registry+test"\n'
-        new=old.replace(b"0.18.2",b"0.18.3")
-        changed=b"rust/Cargo.lock\0"
-        with patch("prepare_admitted_release.run",side_effect=[changed,old,new]):
-            require_unchanged_distribution_scope("old","new","0.18.2","0.18.3")
-        with patch("prepare_admitted_release.run",side_effect=[changed,old,new.replace(b"1.0.0",b"2.0.0")]),self.assertRaises(ValueError):
-            require_unchanged_distribution_scope("old","new","0.18.2","0.18.3")
-        for path in (b"NOTICE.md\0",b"rust/web/Cargo.toml\0",b"src/QuPRS/utils/gpmc-release.txt\0",b"scripts/web/rawmocs-release.json\0"):
-            with patch("prepare_admitted_release.run",return_value=path),self.assertRaises(ValueError):
-                require_unchanged_distribution_scope("old","new","0.18.2","0.18.3")
-        with patch("prepare_admitted_release.run",return_value=b"rust/quprs/src/wmc.rs\0"):
-            require_unchanged_distribution_scope("old","new","0.18.2","0.18.3")
-
     def test_explicit_signed_current_review_pin_and_fail_closed(self):
         from prepare_admitted_release import current_tag_review,bind_current_review
         review={"promotion":"a"*40,"delivery_sha256":"b"*64,"producer_run":42}
@@ -1229,7 +1214,7 @@ class SignedScopeAdmissionTests(unittest.TestCase):
                  "\nQuPRS-Reviewed-Promotion: "+"a"*40+"\nQuPRS-Reviewed-Run: 42\n").encode()
         with patch("prepare_admitted_release.run",return_value=message):
             self.assertEqual(current_tag_review("0.18.8"),review)
-        for invalid in (message+message, message.replace(b"b"*64,b"bad")):
+        for invalid in (b"QuPRS v0.18.8\n", message+message, message.replace(b"b"*64,b"bad")):
             with patch("prepare_admitted_release.run",return_value=invalid),self.assertRaises(ValueError):
                 current_tag_review("0.18.8")
         a={"delivery":{"sha256":"b"*64},"publisher_files":{}}
@@ -1295,13 +1280,10 @@ class SignedScopeAdmissionTests(unittest.TestCase):
                     signed_tag("0.18.3",head)
 
 
-    def test_automatic_authority_only_after_scope_and_replay(self):
+    def test_current_authority_only_after_review_and_replay(self):
         from prepare_admitted_release import admit_signed_candidate
-        head="a"*40;anchor="b"*40;obj="c"*40;old_obj="d"*40
+        head="a"*40;anchor="b"*40;obj="c"*40
         previous={"version":"0.18.2"}
-        ref={"object":{"type":"tag","sha":old_obj}}
-        old={"sha":old_obj,"tag":"v0.18.2","object":{"type":"commit","sha":anchor},
-             "verification":{"verified":True,"reason":"valid"}}
         r={"version":"0.18.3","revision":"f"*40}
         draft={"version":"0.18.3","request":{"sha256":sha(encode(r))},
                "crate":{"sha256":"e"*64,"rust_toolchain":"1.100.0"},
@@ -1314,50 +1296,24 @@ class SignedScopeAdmissionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);out=root/"out";(out/"source").mkdir(parents=True)
             (out/"source"/"release-request.json").write_bytes(encode(r))
-            with patch("prepare_admitted_release.signed_tag",return_value=obj), \
-                 patch("prepare_admitted_release.api",side_effect=[ref,old]), \
-                 patch("prepare_admitted_release.run",return_value=encode(previous)), \
-                 patch("prepare_admitted_release.subprocess.run"), \
-                 patch("prepare_admitted_release.require_unchanged_distribution_scope") as scope, \
-                 patch("prepare_admitted_release.discover_candidate",return_value={"version":"0.18.3","exact_promotion":{"merged_head":head}}) as discover, \
-                 patch("prepare_admitted_release.replay_candidate",return_value=dict(draft)) as replay, \
-                 patch("prepare_admitted_release.check_tree") as check:
-                approved,request=admit_signed_candidate(previous,"0.18.3",head,out,root)
-                scope.assert_called_once_with(anchor,head,"0.18.2","0.18.3")
-                discover.assert_called_once_with("0.18.3",head)
-                replay.assert_called_once()
-                check.assert_called_once()
-                self.assertEqual(check.call_args.kwargs,{"exact_promotion":{"merged_head":head}})
-                self.assertEqual(request,r)
-                self.assertTrue(approved["publication_authorized"])
-                self.assertIn(obj,approved["review_reference"])
             review={"promotion":anchor,"delivery_sha256":draft["delivery"]["sha256"],"producer_run":42}
             with patch("prepare_admitted_release.current_tag_review",return_value=review), \
                  patch("prepare_admitted_release.signed_tag",return_value=obj), \
-                 patch("prepare_admitted_release.require_unchanged_distribution_scope") as scope, \
                  patch("prepare_admitted_release.discover_candidate",return_value={"exact_promotion":{"merged_head":anchor}}) as discover, \
                  patch("prepare_admitted_release.replay_candidate",return_value=dict(draft)), \
                  patch("prepare_admitted_release.run",return_value=b""), \
                  patch("prepare_admitted_release.check_tree") as check:
                 approved,request=admit_signed_candidate(previous,"0.18.3",head,out,root)
-                scope.assert_not_called()
                 discover.assert_called_once_with("0.18.3",anchor,42)
                 self.assertEqual(approved["current_review"],review)
                 self.assertTrue(approved["publication_authorized"])
                 self.assertEqual(check.call_args.kwargs,{"exact_promotion":{"merged_head":anchor}})
-            with patch("prepare_admitted_release.signed_tag",return_value=obj), \
-                 patch("prepare_admitted_release.api",side_effect=[ref,old]), \
-                 patch("prepare_admitted_release.run",return_value=encode(previous)), \
-                 patch("prepare_admitted_release.subprocess.run"), \
-                 patch("prepare_admitted_release.require_unchanged_distribution_scope",side_effect=ValueError("scope changed")), \
-                 patch("prepare_admitted_release.replay_candidate") as replay,self.assertRaisesRegex(ValueError,"scope changed"):
+            with patch("prepare_admitted_release.run",return_value=b"QuPRS v0.18.3"), \
+                 patch("prepare_admitted_release.replay_candidate") as replay,self.assertRaisesRegex(ValueError,"signed current review"):
                 admit_signed_candidate(previous,"0.18.3",head,out,root)
             replay.assert_not_called()
-            with patch("prepare_admitted_release.signed_tag",return_value=obj), \
-                 patch("prepare_admitted_release.api",side_effect=[ref,old]), \
-                 patch("prepare_admitted_release.run",return_value=encode(previous)), \
-                 patch("prepare_admitted_release.subprocess.run"), \
-                 patch("prepare_admitted_release.require_unchanged_distribution_scope"), \
+            with patch("prepare_admitted_release.current_tag_review",return_value=review), \
+                 patch("prepare_admitted_release.signed_tag",return_value=obj), \
                  patch("prepare_admitted_release.discover_candidate"), \
                  patch("prepare_admitted_release.replay_candidate",side_effect=ValueError("replay failed")), \
                  patch("prepare_admitted_release.validate_approval") as approve,self.assertRaisesRegex(ValueError,"replay failed"):
@@ -1371,7 +1327,9 @@ class SquashPublicationScopeTests(unittest.TestCase):
         head="a"*40
         request={"version":"0.18.6","status":"RELEASE_REQUEST_CANDIDATE_ONLY",
                  "distribution_authorized":False,"publication_authorized":False}
-        a={"version":"0.18.6","request":{"sha256":sha(encode(request))}}
+        review={"promotion":head,"delivery_sha256":"b"*64,"producer_run":42}
+        a={"version":"0.18.6","request":{"sha256":sha(encode(request))},
+           "current_review":review,"delivery":{"sha256":"b"*64}}
         proof={"merged_head":head}
         with tempfile.TemporaryDirectory() as tmp:
             out=Path(tmp)
@@ -1383,6 +1341,7 @@ class SquashPublicationScopeTests(unittest.TestCase):
             with patch("prepare_admitted_release.approval",side_effect=[a,{"version":"0.18.2"}]), \
                  patch("prepare_admitted_release.os.environ",{"GITHUB_SHA":head}), \
                  patch("prepare_admitted_release.signed_tag") as tag, \
+                 patch("prepare_admitted_release.current_tag_review",return_value=review), \
                  patch("prepare_admitted_release.discover_candidate",return_value={"exact_promotion":proof}) as discover, \
                  patch("prepare_admitted_release.check_tree") as check, \
                  patch("release_delivery.check_receipt"), \
@@ -1393,7 +1352,7 @@ class SquashPublicationScopeTests(unittest.TestCase):
                 (out/"source"/"release-request.json").write_bytes(request_bytes)
                 publish_staged_source(out,sha(b"admitted"))
                 tag.assert_called_once_with("0.18.6",head)
-                discover.assert_called_once_with("0.18.6",head)
+                discover.assert_called_once_with("0.18.6",head,42)
                 check.assert_called_once_with(a,request,exact_promotion=proof)
                 public.assert_called_once()
 
@@ -1468,7 +1427,7 @@ class SquashPublicationScopeTests(unittest.TestCase):
 
 
 class BrowserSquashReplayTests(unittest.TestCase):
-    def run_stage(self, *, use_automatic=True, signature=True, stale_proof=False, wrong_browser=False, legacy_ancestor=False):
+    def run_stage(self, *, use_automatic=True, signature=True, stale_proof=False, wrong_browser=False, legacy_ancestor=False, missing_review=False):
         import os
         import subprocess
         from release_delivery import stage_released_browser
@@ -1479,7 +1438,10 @@ class BrowserSquashReplayTests(unittest.TestCase):
         a = {"version": "0.18.6", "publisher_files": {}, "request": {"sha256": sha(raw)},
              "source_delivery_url": "https://example.test/source",
              "source_guide_url": "https://example.test/guide",
-             "delivery": {"guide_sha256": "e" * 64}}
+             "delivery": {"guide_sha256": "e" * 64,"sha256":"f"*64}}
+        review={"promotion":head,"delivery_sha256":"f"*64,"producer_run":42}
+        if not missing_review:
+            a["current_review"]=review
         proof = {"revision": revision, "merged_head": head, "engineering_tree": tree,
                  "producer_run": 17 if stale_proof else 42}
         browser = {"name": "site.zip", "source_revision": "f" * 40 if wrong_browser else revision}
@@ -1509,6 +1471,7 @@ class BrowserSquashReplayTests(unittest.TestCase):
                        side_effect=lambda p: {"version": "0.18.2"} if p == Path("releases/stable-request.json") else a), \
                  patch("prepare_admitted_release.signed_tag",
                        side_effect=None if signature else ValueError("unsigned")) as signing, \
+                 patch("prepare_admitted_release.current_tag_review",return_value=review), \
                  patch("prepare_admitted_release.discover_candidate",
                        return_value={"exact_promotion": proof}) as discovery, \
                  patch("prepare_admitted_release.run", side_effect=source_git), \
@@ -1518,14 +1481,14 @@ class BrowserSquashReplayTests(unittest.TestCase):
                  patch("release_delivery.check_receipt", return_value={"browser": browser}), \
                  patch("release_delivery.check_site", return_value={"index.html": b"exact"}):
                 args = (root, root / "staged", root / "admitted.json")
-                if legacy_ancestor or (use_automatic and signature and not stale_proof and not wrong_browser):
+                if legacy_ancestor or (use_automatic and signature and not stale_proof and not wrong_browser and not missing_review):
                     stage_released_browser(*args)
                     self.assertEqual((root / "staged/index.html").read_bytes(), b"exact")
                     if legacy_ancestor:
                         discovery.assert_not_called()
                         signing.assert_not_called()
                     else:
-                        discovery.assert_called_once_with("0.18.6", head)
+                        discovery.assert_called_once_with("0.18.6", head, 42)
                         signing.assert_called_once_with("0.18.6", head)
                     self.assertEqual(public_source.call_count, 2)
                 else:
@@ -1533,7 +1496,7 @@ class BrowserSquashReplayTests(unittest.TestCase):
                         stage_released_browser(*args)
                     self.assertFalse((root / "staged").exists())
                     public_source.assert_not_called()
-                    if not use_automatic or not signature:
+                    if not use_automatic or not signature or missing_review:
                         discovery.assert_not_called()
 
     def test_bound_squash_admission_stages_exact_browser(self):
@@ -1544,7 +1507,7 @@ class BrowserSquashReplayTests(unittest.TestCase):
 
     def test_manual_unsigned_mismatched_producer_and_wrong_browser_remain_fail_closed(self):
         for kw in ({"use_automatic": False}, {"signature": False}, {"stale_proof": True},
-                   {"wrong_browser": True}):
+                   {"wrong_browser": True}, {"missing_review": True}):
             with self.subTest(kw=kw):
                 self.run_stage(**kw)
 

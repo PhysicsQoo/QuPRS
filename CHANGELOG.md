@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v0.18.9 — Release maintenance
+
+- Simplify current release review to one explicit, exact owner decision and avoid duplicate historical authorization paths. Preserve signed promotion, exact reviewed artifact identity, immutable public readbacks, existing solver versions and supported platforms. No solver, verification tolerance, or API change.
+
 ## v0.18.8 — Phase correctness and solver/toolchain maintenance
 
 - Correct the order of the bra-side Pauli-Y operations so the conjugate phase is preserved; add an unreduced matrix regression. Add test-only QASM source-line binding checks without changing the public parser API.

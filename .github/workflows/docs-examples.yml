@@ -9,7 +9,6 @@ on:
     branches: [dev]
     paths:
       - 'docs/site/examples.md'
-      - 'docs/site/notebooks/**'
       - 'scripts/check_docs_examples.py'
       - 'scripts/check_docs_scoped_contract.py'
       - 'src/QuPRS/pathsum/pattern_match.py'

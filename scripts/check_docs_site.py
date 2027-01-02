@@ -23,11 +23,10 @@ EXPECTED_PAGES = (
     "pathsum-api/index.html",
     "architecture/index.html",
     "examples/index.html",
-    "notebooks/equivalence/index.html",
     "path-sum/index.html",
     "weighted-model-counting/index.html",
 )
-ALLOWED_SUFFIXES = {".md", ".js", ".css", ".ipynb", ".svg"}
+ALLOWED_SUFFIXES = {".md", ".js", ".css", ".svg"}
 PRIVATE_TRACKER_KEY = re.compile(r"\b[A-Z]{2,8}-[0-9]{1,6}\b")
 
 
@@ -79,16 +78,6 @@ def verify_site(site_dir: Path) -> None:
         rendered = (site_dir / relative).read_text(encoding="utf-8")
         if expected not in rendered:
             raise AssertionError(f"Missing scientific content on {relative}")
-    notebook = (site_dir / "notebooks" / "equivalence" / "index.html").read_text(encoding="utf-8")
-    for value in ("Verdict:", "not_equivalent", "equivalent*", "QuPRS:"):
-        if value not in notebook:
-            raise AssertionError(f"Missing saved notebook content: {value}")
-    if not (site_dir / "images" / "equivalence-verdicts.svg").is_file():
-        raise AssertionError("Missing notebook verdict diagram")
-    published_nb = site_dir / "notebooks" / "equivalence" / "equivalence.ipynb"
-    source_nb = DOCS_DIR / "notebooks" / "equivalence.ipynb"
-    if not published_nb.is_file() or published_nb.read_bytes() != source_nb.read_bytes():
-        raise AssertionError("Missing or changed downloadable canonical notebook")
     if not (site_dir / "javascripts" / "mathjax.js").is_file():
         raise AssertionError("MathJax configuration was not included")
     config = (ROOT / "mkdocs.yml").read_text(encoding="utf-8")

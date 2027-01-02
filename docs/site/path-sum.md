@@ -12,7 +12,7 @@ $$
 
 Here, \(x\) is the input bit string, \(y\) is the path-variable string, \(P\) is a real-valued phase polynomial measured in **cycles** (one cycle is \(2\pi\) radians), \(f\) gives the output bit string, and \(\alpha\) accounts for normalization. The exact representation and allowed coefficient domains depend on the constructed PathSum; not every circuit is a sum with unit coefficients.
 
-For a comparison, QuPRS builds an expression reflecting the input and output circuit composition using equation \(\eqref{eq:quprs-pathsum}\). See the [equivalence Notebook](notebooks/equivalence.ipynb) for the three exact reduction-rule controls. The reduction engine rewrites the Path-sum while attempting to preserve the represented operation.
+For a comparison, QuPRS builds an expression reflecting the input and output circuit composition using equation \(\eqref{eq:quprs-pathsum}\). See the [executable examples](examples.md) for the three exact reduction-rule controls. The reduction engine rewrites the Path-sum while attempting to preserve the represented operation.
 
 ## Exact algebraic identities underlying the rules
 

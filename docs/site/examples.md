@@ -4,9 +4,61 @@ These complete examples use the public interfaces. Each Python block is run inde
 
 All examples use one qubit so that their expected classifications are easy to audit. A timeout, solver error or `unknown` status is **not** equivalent to a successful inequality result.
 
-## 1–3. Exact, inequivalent and global-phase controls
+![Verification verdicts and their evidence boundaries](images/equivalence-verdicts.svg)
 
-The [equivalence notebook](notebooks/equivalence.ipynb) is the canonical lesson for these three independent reduction-rule controls. The rendered notebook includes verified saved output; the matching `equivalence.ipynb` source is published alongside its HTML page. Documentation builds do not rerun the circuits.
+## 1. Exact-equivalence control (reduction rules)
+
+Two Hadamard gates cancel. This comparison needs no external model counter.
+
+```python
+from qiskit import QuantumCircuit
+from QuPRS import check_equivalence
+
+original = QuantumCircuit(1)
+optimized = QuantumCircuit(1)
+optimized.h(0)
+optimized.h(0)
+
+result = check_equivalence(original, optimized, method="reduction_rules",
+                           backend="python", timeout=30)
+assert result.equivalent == "equivalent", result.equivalent
+assert result.wmc_solver_invoked is False
+```
+
+## 2. Inequivalent control (reduction rules)
+
+An X gate changes the basis-state mapping relative to the identity. This is not a global phase.
+
+```python
+from qiskit import QuantumCircuit
+from QuPRS import check_equivalence
+
+original = QuantumCircuit(1)
+different = QuantumCircuit(1)
+different.x(0)
+
+result = check_equivalence(original, different, method="reduction_rules",
+                           backend="python", timeout=30)
+assert result.equivalent == "not_equivalent", result.equivalent
+```
+
+## 3. Global phase is a separate classification
+
+A scalar phase changes the operator but not its action on measurement probabilities. `equivalent*` is distinct from exact `equivalent`.
+
+```python
+from math import pi
+from qiskit import QuantumCircuit
+from QuPRS import check_equivalence
+
+original = QuantumCircuit(1)
+phase_shifted = QuantumCircuit(1)
+phase_shifted.global_phase = pi / 2
+
+result = check_equivalence(original, phase_shifted, method="reduction_rules",
+                           backend="python", timeout=30)
+assert result.equivalent == "equivalent*", result.equivalent
+```
 
 ## 4. WMC-only and explicit solver selection
 

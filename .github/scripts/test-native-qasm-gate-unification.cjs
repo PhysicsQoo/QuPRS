@@ -3,15 +3,12 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const active=fs.readFileSync('.github/workflows/native-qasm3-contract.yml','utf8');
 const optin=fs.readFileSync('.github/workflows/rust-one-qubit-matrix-oracle.yml','utf8');
-const manifest=active.split('  workflow_dispatch:')[0];
-for(const path of [
-  'rust/quprs/src/qasm.rs','rust/quprs/src/ir.rs',
-  'rust/quprs/src/rational.rs','rust/quprs/src/gates.rs',
-  'src/QuPRS/interface/load_qiskit.py',
-  'test/test_qasm3_python_global_phase.py','test/test_rust_qasm3_subset.py',
-  'test/test_rust_qasm_fail_closed.py','test/test_rust_p_phase_semantics.py',
-  'test/test_graphstate16_qiskit_provenance.py'
-])assert.ok(manifest.includes("- '"+path+"'"),'missing PR trigger: '+path);
+const manifest=active.split(/^permissions:/m)[0];
+const dev=fs.readFileSync('.github/workflows/dev-fast.yml','utf8');
+assert.doesNotMatch(manifest,/^  pull_request:|^  push:/m,'independent installed-wheel qualification is opt-in');
+assert.match(manifest,/^  workflow_dispatch:/m);
+assert.match(dev,/cargo test --locked --manifest-path rust\/Cargo\.toml -p quprs -p QuPRS_cli/);
+assert.match(dev,/python -m pytest -n auto -q -ra/);
 for(const test of [
   'qasm::tests','gates::tests::test_apply_p',
   'gates::tests::test_p_u1_relative_phase_unit_contract',
@@ -34,4 +31,4 @@ for(const name of [
   'test_issue21_register_partitions.py'
 ])assert.ok(optin.includes('test/'+name),'missing historical compatibility test '+name);
 for(const name of ["rust-cp-two-qubit-oracle","rust-global-phase-exact","rust-global-phase-source-contract","rust-qasm-cp-exact","rust-qasm-source-guard","rust-u2-semantics"])assert.ok(!fs.existsSync('.github/workflows/'+name+'.yml'),'retired duplicate workflow still exists '+name);
-process.stdout.write('native-qasm-consolidation: one resolved-wheel owner and one manual pinned-version owner OK\n');
+process.stdout.write('native-qasm-consolidation: ordinary source CI plus opt-in resolved-wheel and pinned-version diagnosis OK\n');

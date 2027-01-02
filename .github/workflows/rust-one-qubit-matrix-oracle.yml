@@ -1,6 +1,6 @@
 # One manual owner of historical pinned-Qiskit native semantic diagnostics.
-# Ordinary resolved-dependency regressions remain in native-qasm3-contract
-# and Dev Fast. Old research branches retain their historical workflows.
+# Ordinary resolved-dependency regressions run in Dev Fast; the independent
+# installed-wheel qualification is available via native-qasm3-contract manually.
 name: Opt-in Native QASM and Qiskit Compatibility
 
 on:
